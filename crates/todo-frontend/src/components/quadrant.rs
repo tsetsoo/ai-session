@@ -21,6 +21,7 @@ pub fn Quadrant(
     section: Section,
     refresh: ReadSignal<usize>,
     set_refresh: WriteSignal<usize>,
+    on_open: Callback<Section>,
 ) -> impl IntoView {
     let (title, set_title) = create_signal(String::new());
     let (importance, set_importance) = create_signal(Importance::Medium);
@@ -33,7 +34,7 @@ pub fn Quadrant(
     let todos_resource = create_resource(
         move || refresh.get(),
         move |_| async move {
-            api::fetch_todos(Some(section.as_str())).await.unwrap_or_default()
+            api::fetch_todos(Some(section.as_str()), Some("importance_date"), None).await.unwrap_or_default()
         },
     );
 
@@ -93,9 +94,10 @@ pub fn Quadrant(
 
     view! {
         <div class="quadrant">
-            <div class="quadrant-header">
+            <div class="quadrant-header" style="cursor:pointer" on:click=move |_| on_open.call(section)>
                 <h2>{label}</h2>
                 <span class="quadrant-count">{count}</span>
+                <span class="open-arrow">"\u{2192}"</span>
             </div>
             <div class="quadrant-add">
                 <input
