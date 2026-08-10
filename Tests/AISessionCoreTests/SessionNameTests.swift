@@ -4,7 +4,7 @@ import XCTest
 final class SessionNameTests: XCTestCase {
     func testTmuxNameFormat() {
         let name = SessionName(tool: .claude, slug: "globex-revenue")
-        XCTAssertEqual(name.tmuxName, "ai/claude/globex-revenue")
+        XCTAssertEqual(name?.tmuxName, "ai/claude/globex-revenue")
     }
 
     func testParseValid() {
@@ -18,10 +18,27 @@ final class SessionNameTests: XCTestCase {
         XCTAssertNil(SessionName.parse("ai/unknown/x"))
     }
 
+    func testParseRejectsInvalidSlug() {
+        XCTAssertNil(SessionName.parse("ai/claude/App"))
+        XCTAssertNil(SessionName.parse("ai/claude/"))
+        XCTAssertNil(SessionName.parse("ai/claude/café"))
+    }
+
+    func testInitRejectsInvalidSlug() {
+        XCTAssertNil(SessionName(tool: .claude, slug: ""))
+        XCTAssertNil(SessionName(tool: .claude, slug: "App"))
+        XCTAssertNil(SessionName(tool: .claude, slug: "café"))
+    }
+
     func testMakeUniqueSuffixes() {
         let existing = Set(["ai/claude/app", "ai/claude/app-2"])
         let name = SessionName.makeUnique(tool: .claude, slug: "app", existing: existing)
-        XCTAssertEqual(name.tmuxName, "ai/claude/app-3")
+        XCTAssertEqual(name?.tmuxName, "ai/claude/app-3")
+    }
+
+    func testMakeUniqueRejectsInvalidSlug() {
+        XCTAssertNil(SessionName.makeUnique(tool: .claude, slug: "", existing: []))
+        XCTAssertNil(SessionName.makeUnique(tool: .claude, slug: "App", existing: []))
     }
 
     func testDefaultBinaries() {
