@@ -23,9 +23,9 @@ pub(crate) fn seed_computers(conn: &Connection) {
              ('mac', '<mac>', 'mac.tailnet', 'me'),
              ('fabrikam', '<mac2>', 'sundial.tailnet', 'me'),
              ('contoso', '<mac3>', 'contoso.tailnet', '<user>');
-         INSERT INTO section_computers (section, computer_id, cwd) VALUES
-             ('Si', 'mac', '~/programming'), ('P', 'mac', '~/programming'),
-             ('Sp', 'fabrikam', '~/Sundial/Repository'), ('I', 'contoso', '~/Repositories');",
+         INSERT INTO section_computers (section, computer_id) VALUES
+             ('Si', 'mac'), ('P', 'mac'),
+             ('Sp', 'fabrikam'), ('I', 'contoso');",
     )
     .unwrap();
 }
