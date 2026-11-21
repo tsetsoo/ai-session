@@ -536,7 +536,7 @@ pub(crate) mod tests {
             todo_id: Some("t1".into()),
             session_id: Some("sess-1".into()),
             title: "Fix invoice export".into(),
-            subtitle: "Si · <mac>".into(),
+            subtitle: "<mac>".into(),
             kind: PushKind::Waiting,
             passive: false,
         }
@@ -607,7 +607,7 @@ pub(crate) mod tests {
             payload,
             serde_json::json!({
                 "aps": {
-                    "alert": {"title": "Fix invoice export", "subtitle": "Si · <mac>", "body": "Needs you"},
+                    "alert": {"title": "Fix invoice export", "subtitle": "<mac>", "body": "Needs you"},
                     "sound": "default",
                     "thread-id": "t1",
                     "category": "TODO_CONVERSATION",
