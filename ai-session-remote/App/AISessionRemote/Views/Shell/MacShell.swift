@@ -344,6 +344,8 @@ struct MacShell: View {
                                  onOpen: { open($0) })
         case .todos:
             todoList()
+        case .computers:
+            ComputerListView { model.sidebarSelection = .computer($0.id) }
         case let .project(id):
             if let project = store.project(id: id) {
                 todoList(project)

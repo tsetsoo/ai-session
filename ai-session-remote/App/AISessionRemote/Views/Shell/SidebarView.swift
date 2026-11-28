@@ -51,6 +51,9 @@ struct SidebarView: View {
             SidebarRow(title: "Todos", systemImage: "checkmark.square", count: 0)
                 .tag(AppModel.SidebarItem.todos)
                 .skinnedSidebarRow(selected: isSelected(AppModel.SidebarItem.todos))
+            SidebarRow(title: "Computers", systemImage: "desktopcomputer", count: 0)
+                .tag(AppModel.SidebarItem.computers)
+                .skinnedSidebarRow(selected: isSelected(AppModel.SidebarItem.computers))
             if !counts.computers.isEmpty {
                 Section {
                     ForEach(counts.computers, id: \.id) { row in
@@ -81,8 +84,6 @@ struct SidebarView: View {
                         .tag(AppModel.SidebarItem.computer(row.id))
                         .skinnedSidebarRow(selected: isSelected(AppModel.SidebarItem.computer(row.id)))
                     }
-                } header: {
-                    Text("Computers").skinnedHeading()
                 }
             }
         }

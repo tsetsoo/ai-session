@@ -44,7 +44,7 @@ struct ComputerListView: View {
                 }
             } footer: {
                 if !store.computers.isEmpty {
-                    Text("Tap a computer for its conversations, other sessions, conversations you can link, and a shell.")
+                    Text("Open a computer for its conversations and shell. In Health, you can update tools and restart idle conversations.")
                 }
             }
             if !others.isEmpty {
