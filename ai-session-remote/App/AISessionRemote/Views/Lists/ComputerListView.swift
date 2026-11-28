@@ -6,13 +6,15 @@ import SwiftUI
 /// computer calls `onOpen`.
 struct ComputerListView: View {
     let onOpen: (Computer) -> Void
+    let onOpenHealth: ((Computer) -> Void)?
 
     @Environment(AppModel.self) private var model
     @Query(sort: \HostEntity.displayName) private var hosts: [HostEntity]
     @State private var setUpPrefill: HostEditorPrefill?
 
-    init(onOpen: @escaping (Computer) -> Void) {
+    init(onOpenHealth: ((Computer) -> Void)? = nil, onOpen: @escaping (Computer) -> Void) {
         self.onOpen = onOpen
+        self.onOpenHealth = onOpenHealth
     }
 
     private var store: TodoHubStore { model.store }
@@ -31,20 +33,19 @@ struct ComputerListView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(store.computers) { computer in
-                    ComputerRow(
-                        computer: computer,
-                        working: board.workingCount(computerID: computer.id),
-                        review: board.reviewCount(computerID: computer.id),
-                        needsYou: board.needsYouCount(computerID: computer.id),
-                        hasAccess: HostLookup.host(for: computer, in: hosts) != nil,
-                        onSetUp: { setUpPrefill = HostEditorPrefill(computer: computer) }
-                    )
-                    .rowTap { onOpen(computer) }
+                    HStack(spacing: DS.spacing.m) {
+                        ComputerRow(
+                            computer: computer,
+                            working: board.workingCount(computerID: computer.id),
+                            review: board.reviewCount(computerID: computer.id),
+                            needsYou: board.needsYouCount(computerID: computer.id),
+                            hasAccess: HostLookup.host(for: computer, in: hosts) != nil,
+                            onSetUp: { setUpPrefill = HostEditorPrefill(computer: computer) }
+                        )
+                        .rowTap { onOpen(computer) }
+                        healthLink(for: computer)
+                    }
                     .contextMenu { ComputerOrderActions(computerID: computer.id, store: store) }
-                }
-            } footer: {
-                if !store.computers.isEmpty {
-                    Text("Open a computer for its conversations and shell. In Health, you can update tools and restart idle conversations.")
                 }
             }
             if !others.isEmpty {
@@ -72,6 +73,26 @@ struct ComputerListView: View {
             // Create mode: the host and its key are saved together, and Cancel leaves nothing.
             HostEditorView(prefill: prefill)
         }
+    }
+
+    @ViewBuilder
+    private func healthLink(for computer: Computer) -> some View {
+        Group {
+            if let onOpenHealth {
+                Button { onOpenHealth(computer) } label: {
+                    Text("Health & Updates")
+                }
+            } else {
+                NavigationLink {
+                    ComputerHealthView(computer: computer)
+                } label: {
+                    Text("Health & Updates")
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .font(.callout)
+        .accessibilityLabel("Health & Updates for \(computer.name)")
     }
 
     /// Saved hosts that match none of the hub's computers.

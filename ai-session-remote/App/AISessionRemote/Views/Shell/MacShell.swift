@@ -366,7 +366,7 @@ struct MacShell: View {
         case .todos:
             todoList()
         case .computers:
-            ComputerListView { model.sidebarSelection = .computer($0.id) }
+            ComputerListView(onOpenHealth: openComputerHealth) { model.sidebarSelection = .computer($0.id) }
         case let .project(id):
             if let project = store.project(id: id) {
                 todoList(project)
@@ -489,6 +489,12 @@ struct MacShell: View {
         #endif
     }
 
+    private func openComputerHealth(_ computer: Computer) {
+        model.appMode = .sessions
+        model.sidebarSelection = .computer(computer.id)
+        selection.wrappedValue = ComputerPage.health.tag
+    }
+
     /// A palette row: ⏎ opens it here, ⌘⏎ a conversation or todo in its own window.
     private func activate(_ item: PaletteItem, newWindow: Bool) {
         switch item {
@@ -515,9 +521,7 @@ struct MacShell: View {
             model.appMode = .sessions
             model.sidebarSelection = .computers
         case let .computerHealth(computer):
-            model.appMode = .sessions
-            model.sidebarSelection = .computer(computer.id)
-            selection.wrappedValue = ComputerPage.health.tag
+            openComputerHealth(computer)
         case .action(.newTodo):
             showingAdd = true
         case let .action(.linkConversation(todoID, _)):
