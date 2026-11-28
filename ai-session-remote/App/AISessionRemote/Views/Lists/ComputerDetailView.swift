@@ -33,18 +33,20 @@ enum ComputerPage: String, CaseIterable {
     }
 
     @MainActor @ViewBuilder
-    func destination(computer: Computer, host: HostEntity) -> some View {
+    func destination(computer: Computer, host: HostEntity?) -> some View {
         switch self {
-        case .otherSessions: SessionsListView(host: host)
+        case .otherSessions:
+            if let host { SessionsListView(host: host) }
         case .onThisComputer: OnThisComputerView(computer: computer)
         case .health: ComputerHealthView(computer: computer)
-        case .shell: ShellScreen(host: host)
+        case .shell:
+            if let host { ShellScreen(host: host) }
         }
     }
 }
 
 /// One computer: its running conversations, then Other sessions, On this computer and Open
-/// Shell. Without access on this device it offers Set Up Access instead. Given a `selection`
+/// Shell. Without direct access it offers Health and Set Up Access. Given a `selection`
 /// (the Mac list column) running conversations select by todo id instead of being tapped, and
 /// the pages select by `ComputerPage.tag` for the shell to show in its detail column.
 struct ComputerDetailView: View {
@@ -114,26 +116,28 @@ struct ComputerDetailView: View {
                     .todoStatusDropTarget(store: store, status: .active)
             }
             .skinnedRows()
-            if let host {
-                Section {
-                    ForEach(ComputerPage.allCases, id: \.self) { page in
-                        if selection != nil {
+            Section {
+                ForEach(host == nil ? [.health] : ComputerPage.allCases, id: \.self) { page in
+                    if let selection {
+                        Button {
+                            selection.wrappedValue = page.tag
+                        } label: {
                             Label(page.title, systemImage: page.systemImage)
-                                .tag(page.tag)
-                        } else {
-                            NavigationLink {
-                                page.destination(computer: computer, host: host)
-                            } label: {
-                                Label(page.title, systemImage: page.systemImage)
-                            }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .tag(page.tag)
+                    } else {
+                        NavigationLink {
+                            page.destination(computer: computer, host: host)
+                        } label: {
+                            Label(page.title, systemImage: page.systemImage)
                         }
                     }
-                } footer: {
-                    Text("Manage other sessions, link conversations to todos, check the computer's health, or open a shell that keeps running when you leave.")
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .skinnedRows()
             }
+            .skinnedRows()
             ForEach([TodoWorkStatus.waiting, .onHold], id: \.self) { status in
                 let items = running.filter { board.workStatus(of: $0) == status }
                 if showsWorkStatusSection(hasItems: !items.isEmpty) {

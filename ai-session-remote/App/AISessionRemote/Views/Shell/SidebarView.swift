@@ -51,9 +51,6 @@ struct SidebarView: View {
             SidebarRow(title: "Todos", systemImage: "checkmark.square", count: 0)
                 .tag(AppModel.SidebarItem.todos)
                 .skinnedSidebarRow(selected: isSelected(AppModel.SidebarItem.todos))
-            SidebarRow(title: "Computers", systemImage: "desktopcomputer", count: 0)
-                .tag(AppModel.SidebarItem.computers)
-                .skinnedSidebarRow(selected: isSelected(AppModel.SidebarItem.computers))
             if !counts.computers.isEmpty {
                 Section {
                     ForEach(counts.computers, id: \.id) { row in
@@ -104,6 +101,15 @@ struct SidebarView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: DS.spacing.s) {
             Divider()
+            Button {
+                selection = .computers
+            } label: {
+                SidebarRow(title: "Computers", systemImage: "desktopcomputer", count: 0)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected(.computers) ? .isSelected : [])
+            .padding(.horizontal, DS.spacing.m)
             TimelineView(.everyMinute) { context in
                 let line = SyncLine.make(
                     isConfigured: model.isConfigured,

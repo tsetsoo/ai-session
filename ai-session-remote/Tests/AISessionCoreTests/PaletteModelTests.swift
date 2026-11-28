@@ -55,9 +55,19 @@ final class PaletteModelTests: XCTestCase {
 
     func testEmptyQueryShowsConversationsNeedsYouFirstThenActions() {
         let result = groups("")
-        XCTAssertEqual(result.map(\.kind), [.conversations, .actions])
+        XCTAssertEqual(result.map(\.kind), [.conversations, .computers, .actions])
+        XCTAssertEqual(ids(result, .computers), ["computers"])
         XCTAssertEqual(ids(result, .conversations), ["c:t1", "c:t3", "c:t2", "c:t4", "c:t5"])
         XCTAssertEqual(ids(result, .actions), ["a:newTodo", "a:newTodoFromConversation", "a:openSettings"])
+    }
+
+    func testComputerHealthSearchFindsHostAndUpgradeTerms() {
+        for (query, expected) in [("computers", ["computers"]), ("mac-studio health", ["health:m1"]),
+                                  ("upgrade", ["health:m1", "health:m2"])] {
+            let result = PaletteModel.groups(query: query, board: board, todos: todos, projects: projects,
+                                             selectedTodoID: nil, canEdit: false, computers: [studio, box])
+            XCTAssertEqual(ids(result, .computers), expected, query)
+        }
     }
 
     func testConversationsCarryStatusAndTheirOpenListShortcut() {
