@@ -125,6 +125,14 @@ struct PhoneShell: View {
             .badge(store.pendingMemoryCount)
             .tag(Tab.projects)
 
+            NavigationStack(path: $computersPath) {
+                computersRoot
+                    .phoneTab("Computers", openSettings: openSettings)
+                    .navigationDestination(for: Route.self) { destination($0, path: $computersPath, in: .computers) }
+            }
+            .tabItem { Label("Computers", systemImage: "desktopcomputer") }
+            .tag(Tab.computers)
+
             NavigationStack {
                 Group {
                     if isConfigured {
@@ -155,14 +163,6 @@ struct PhoneShell: View {
             .tabItem { Label("Today", systemImage: "sun.max") }
             .badge(store.dueReminderCount)
             .tag(Tab.today)
-
-            NavigationStack(path: $computersPath) {
-                computersRoot
-                    .phoneTab("Computers", openSettings: openSettings)
-                    .navigationDestination(for: Route.self) { destination($0, path: $computersPath, in: .computers) }
-            }
-            .tabItem { Label("Computers", systemImage: "desktopcomputer") }
-            .tag(Tab.computers)
         }
         .tint(DS.accent)
         .onChange(of: model.appMode, initial: true) { _, mode in

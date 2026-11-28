@@ -83,6 +83,7 @@ enum ContentHeader {
         case .review: "To review"
         case .working: "Working"
         case .todos: "Todos"
+        case .computers: "Computers"
         case let .project(id): projects.first { $0.id == id }?.name ?? "Project"
         case let .computer(id): computers.first { $0.id == id }?.name ?? "Computer"
         }
@@ -98,7 +99,7 @@ enum ContentHeader {
             return conversations(board.review.count)
         case .working:
             return conversations(board.working.count)
-        case .todos:
+        case .todos, .computers:
             return ""
         case let .project(id):
             guard let project = projects.first(where: { $0.id == id }) else { return "" }
