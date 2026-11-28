@@ -27,6 +27,8 @@ public enum PaletteItem: Equatable, Sendable, Identifiable {
     /// A todo with no running conversation (none, or a closed one).
     case todo(Todo, conversation: Conversation?, status: ConversationDisplayStatus?)
     case project(Project)
+    case computers
+    case computerHealth(Computer)
     case action(PaletteAction)
 
     public var id: String {
@@ -35,6 +37,8 @@ public enum PaletteItem: Equatable, Sendable, Identifiable {
         case let .conversation(_, conversation, _, _): return "c:\(conversation.listKey)"
         case let .todo(todo, _, _): return "t:\(todo.id)"
         case let .project(project): return "p:\(project.id)"
+        case .computers: return "computers"
+        case let .computerHealth(computer): return "health:\(computer.id)"
         case .action(.newTodo): return "a:newTodo"
         case let .action(.linkConversation(todoID, _)): return "a:link:\(todoID)"
         case .action(.newTodoFromConversation): return "a:newTodoFromConversation"
@@ -50,6 +54,8 @@ public enum PaletteItem: Equatable, Sendable, Identifiable {
             return RowText.conversationTitle(todoTitle: todo.title, label: conversation.label)
         case let .todo(todo, _, _): return todo.title
         case let .project(project): return project.name
+        case .computers: return "Computers"
+        case let .computerHealth(computer): return "\(computer.name) · Health & Updates"
         case let .action(action): return action.title
         }
     }
@@ -57,7 +63,7 @@ public enum PaletteItem: Equatable, Sendable, Identifiable {
 
 public struct PaletteGroup: Equatable, Sendable, Identifiable {
     public enum Kind: String, Sendable {
-        case conversations, todos, projects, actions
+        case conversations, todos, projects, computers, actions
     }
 
     public let kind: Kind
@@ -79,6 +85,7 @@ public struct PaletteGroup: Equatable, Sendable, Identifiable {
         case .conversations: return "Conversations"
         case .todos: return "Todos"
         case .projects: return "Projects"
+        case .computers: return "Computers"
         case .actions: return "Actions"
         }
     }
@@ -94,7 +101,7 @@ public enum PaletteModel {
     /// projects: name and folder):
     /// contiguous matches first, then scattered ones, which a query of three or more characters
     /// drops whenever something in the group matches contiguously. Ties keep the empty-query
-    /// order. An empty query lists only the conversations and the actions. Each group shows at
+    /// order. An empty query lists conversations, Computers and actions. Each group shows at
     /// most `maxPerGroup`; empty groups are left out.
     ///
     /// The actions are a short fixed list, so they stay whatever the query. `canEdit` false
@@ -102,7 +109,7 @@ public enum PaletteModel {
     /// - Parameter shortcutList: the list ⌘1–⌘9 number (the one on screen); the open
     ///   conversations by default.
     public static func groups(query: String, board: ConversationBoard, todos: [Todo], projects: [Project],
-                              selectedTodoID: String?, canEdit: Bool,
+                              selectedTodoID: String?, canEdit: Bool, computers: [Computer] = [],
                               shortcutList: [Conversation]? = nil) -> [PaletteGroup] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let todosByID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -135,6 +142,12 @@ public enum PaletteModel {
             groups.append(ranked(conversationItems, kind: .conversations, query: query))
             groups.append(ranked(todoItems, kind: .todos, query: query))
             groups.append(ranked(projects.map(PaletteItem.project), kind: .projects, query: query))
+        }
+        if query.isEmpty {
+            groups.append(PaletteGroup(kind: .computers, items: [.computers]))
+        } else {
+            let destinations = [.computers] + computers.map(PaletteItem.computerHealth)
+            groups.append(ranked(destinations, kind: .computers, query: query))
         }
         groups.append(PaletteGroup(kind: .actions, items: actions(
             selected: selectedTodoID.flatMap { todosByID[$0] }, board: board, canEdit: canEdit
@@ -184,6 +197,10 @@ public enum PaletteModel {
             return [todo.title] + (conversation.map { [$0.computer.name] } ?? [])
         case let .project(project):
             return [project.name, project.folder]
+        case .computers:
+            return [item.title]
+        case let .computerHealth(computer):
+            return [item.title, computer.hostname, "upgrade tools", "restart idle"]
         case .action:
             return []
         }

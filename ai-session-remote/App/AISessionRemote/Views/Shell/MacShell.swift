@@ -73,8 +73,22 @@ struct MacShell: View {
     @State private var frameRequest: FrameRequest?
     @State private var toolbarRequest: ConversationToolbarRequest?
     @State private var projectEditor: ProjectEditorSheet.Mode?
-    /// A computer's Other Sessions, On This Computer or Open Shell, shown in the detail column.
-    @State private var computerPage: ComputerPage?
+    @State private var selectedComputerPage: (computerID: String, page: ComputerPage)?
+
+    private var computerPage: ComputerPage? {
+        get {
+            guard case let .computer(id) = model.sidebarSelection,
+                  selectedComputerPage?.computerID == id else { return nil }
+            return selectedComputerPage?.page
+        }
+        nonmutating set {
+            guard case let .computer(id) = model.sidebarSelection, let newValue else {
+                selectedComputerPage = nil
+                return
+            }
+            selectedComputerPage = (id, newValue)
+        }
+    }
     /// The sidebar row picked for the user at launch, until they pick one or it moves to Needs you.
     @State private var defaultSidebar: AppModel.SidebarItem?
     /// ⌘⌫ on the selected todo: asks before it goes.
@@ -241,7 +255,7 @@ struct MacShell: View {
         }
         .onChange(of: model.sidebarSelection) { _, item in
             query = ""
-            computerPage = nil
+            if computerPage == nil { selectedComputerPage = nil }
             model.shells.selectedID = nil
             if case let .project(id) = item,
                let todoID = model.selectedTodoID,
@@ -305,6 +319,13 @@ struct MacShell: View {
                 }
             }
             if case let .computer(id) = item {
+                if store.computers.contains(where: { $0.id == id }) {
+                    ToolbarItem(id: "list.computerHealth", placement: .primaryAction) {
+                        Button("Health & Updates", systemImage: "stethoscope") {
+                            selection.wrappedValue = ComputerPage.health.tag
+                        }
+                    }
+                }
                 ToolbarItem(id: "list.addProject", placement: .primaryAction) {
                     Button("Add Project", systemImage: "folder.badge.plus") { addProject(id) }
                         .disabled(!store.canCreateProject(on: id))
@@ -490,6 +511,13 @@ struct MacShell: View {
         case let .project(project):
             model.sidebarSelection = .project(project.id)
             model.selectedProjectID = project.id
+        case .computers:
+            model.appMode = .sessions
+            model.sidebarSelection = .computers
+        case let .computerHealth(computer):
+            model.appMode = .sessions
+            model.sidebarSelection = .computer(computer.id)
+            selection.wrappedValue = ComputerPage.health.tag
         case .action(.newTodo):
             showingAdd = true
         case let .action(.linkConversation(todoID, _)):
@@ -733,8 +761,8 @@ private struct ShellDetail: View {
                 }
             case let .computerPage(page):
                 if case let .computer(id) = model.sidebarSelection,
-                   let computer = store.computers.first(where: { $0.id == id }),
-                   let host = HostLookup.host(for: computer, in: hosts) {
+                   let computer = store.computers.first(where: { $0.id == id }) {
+                    let host = HostLookup.host(for: computer, in: hosts)
                     NavigationStack {
                         page.destination(computer: computer, host: host)
                     }

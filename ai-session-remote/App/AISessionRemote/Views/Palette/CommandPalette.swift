@@ -34,7 +34,7 @@ struct CommandPalette: View {
 
     private static let width: CGFloat = 600
     private static let maxResultsHeight: CGFloat = 460
-    private static let searchPrompt = "Search conversations, todos and actions"
+    private static let searchPrompt = "Search conversations, todos, computers and actions"
 
     init(isPresented: Binding<Bool>, selectedTodoID: String? = nil, shortcutList: [Conversation]? = nil,
          initialQuery: String = "",
@@ -53,7 +53,7 @@ struct CommandPalette: View {
         let groups = PaletteModel.groups(
             query: query, board: model.board, todos: store.todos, projects: store.projects,
             selectedTodoID: selectedTodoID, canEdit: model.isConfigured && !store.isOffline,
-            shortcutList: shortcutList
+            computers: store.computers, shortcutList: shortcutList
         )
         let items = groups.flatMap(\.items)
         let current = items.first { $0.id == highlighted }?.id ?? items.first?.id
@@ -304,6 +304,10 @@ private struct PaletteRow: View {
             Image(systemName: "circle").foregroundStyle(.secondary)
         case .project:
             Image(systemName: "folder").foregroundStyle(.secondary)
+        case .computers:
+            Image(systemName: "desktopcomputer").foregroundStyle(.secondary)
+        case .computerHealth:
+            Image(systemName: "stethoscope").foregroundStyle(.secondary)
         case let .action(action):
             Image(systemName: action.systemImage)
         }
@@ -330,7 +334,7 @@ private struct PaletteRow: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
-        case .project:
+        case .project, .computers, .computerHealth:
             EmptyView()
         case let .action(action):
             if let shortcut = action.shortcutHint {
@@ -352,7 +356,7 @@ private struct PaletteRow: View {
             return conversation?.computer.name ?? "No conversation yet"
         case let .project(project):
             return "\(project.computer.name) · \(project.folder)"
-        case .action:
+        case .action, .computers, .computerHealth:
             return nil
         }
     }
@@ -380,6 +384,8 @@ private struct PaletteRow: View {
             if let status { parts.append(status.label) }
         case .project:
             parts.append("Project")
+        case .computers, .computerHealth:
+            break
         case let .action(action):
             if action == .newTodo { parts.append("Command N") }
         }
