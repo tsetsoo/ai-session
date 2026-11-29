@@ -4,7 +4,7 @@ computer, the way it was installed. Only on the user's request (the app's Health
     upgrade claude|codex|cursor|antigravity
 
 It runs the CLI's own updater for the installs it owns (doctor.update_plan): `claude update`
-`agent update` and `agy update` for the native installers, `codex app-server daemon update --yes` for
+`agent update` and `agy update` for the native installers, `codex app-server daemon update` for
 Codex's managed package, which also moves Codex's shared server to the new version (todo
 conversations have their own backends). Anything else (npm, Homebrew, an app bundle) is
 not run: the result says so and carries the command to run there.
