@@ -19,6 +19,7 @@ import ai_todo_upgrade as upgrade
 FAKE = r"""#!/bin/sh
 case "$*" in
   --version) echo "@VERSION@ (fake)"; exit 0 ;;
+  "app-server daemon update --yes") printf '%s\n' 'error: missing required argument --from-cli' >&2; exit 2 ;;
   "app-server daemon version") echo '{"status":"running","appServerVersion":"'"$(cat "$FAKE_DAEMON" 2>/dev/null || echo @VERSION@)"'"}'; exit 0 ;;
 esac
 echo "$*" >> "$FAKE_LOG"
@@ -211,7 +212,7 @@ class UpgradeTests(unittest.TestCase):
         code, result = upgrade.upgrade("codex")
         self.assertEqual((code, result["result"], result["method"], result["before"], result["after"]),
                          (0, "updated", "managed", "0.166.0", "0.167.0"))
-        self.assertEqual(self.updater_calls(), ["app-server daemon update --yes"])
+        self.assertEqual(self.updater_calls(), ["app-server daemon update"])
         self.assertEqual(result["daemon"], "0.167.0")
 
     def test_cursor_native(self):

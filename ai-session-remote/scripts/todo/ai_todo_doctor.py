@@ -73,7 +73,8 @@ def update_plan(tool, binary, resolved, method):
     elif method == "managed" and tool == "codex":
         # The managed package's own updater. It restarts Codex's shared server when that's
         # running; todo conversations have their own backends (terminal()).
-        argv = [binary, "app-server", "daemon", "update", "--yes"]
+        # --yes is only valid with --from-cli, which pins the invoking package.
+        argv = [binary, "app-server", "daemon", "update"]
     else:
         argv = None
     if argv:
