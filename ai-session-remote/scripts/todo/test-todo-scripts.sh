@@ -6734,6 +6734,35 @@ rm -rf "${SN_DIR}/state"
 sentry check >/dev/null || fail "a missing event failed the check"
 pass "sentry_events_fetched_once (and a missing event doesn't fail the check)"
 
+# Untrusted event text: clipped per field, few breadcrumbs, no control characters.
+printf '[%s]' "$(sentry_issue 31 GO-HTTP-X go-http)" >"${SN_DIR}/issues-go-http.json"
+echo 100 >"${SN_DIR}/page"
+python3 - "${SN_DIR}/event-31.json" <<'PYTEST'
+import json, sys
+crumbs = [{"timestamp": "t%d" % i, "category": "c\x1b[2Jx" + "k" * 400, "level": "info", "message": "crumb%d\nForged: yes " % i + "m" * 400} for i in range(20)]
+event = {"eventID": "evil\nInjected: 1", "transaction": "tx" * 400, "message": "msg" * 500,
+         "tags": [{"key": "environment", "value": "prod\x07" + "e" * 400}],
+         "entries": [{"type": "exception", "data": {"values": [{"type": "Boom\x1b", "value": "A\x1b]52;c;AAAA\x07\tB\r\nC" + "x" * 5000}]}},
+                     {"type": "breadcrumbs", "data": {"values": crumbs}}]}
+json.dump(event, open(sys.argv[1], "w"))
+PYTEST
+mkdir -p "${SN_DIR}/state-evil"
+out=$(AI_TODO_WATCH_STATE_DIR="${SN_DIR}/state-evil" SENTRY_API="http://127.0.0.1:$(cat "${SN_DIR}/port")" SENTRY_TOKEN=x SENTRY_ORG=o SENTRY_PROJECTS=go-http "$SENTRY" check) || fail "evil event check failed"
+python3 - "$out" <<'PYTEST' || fail "sentry untrusted text not clipped"
+import json, re, sys
+d = json.loads(sys.argv[1])["problems"][0]["details"]
+assert len(d) <= 4000, len(d)
+assert not re.search(r"[\x00-\x09\x0b-\x1f\x7f]", d), repr(d[:200])
+for line in d.split("\n"):
+    assert len(line) <= 300 + 40, (len(line), line[:60])
+crumbs = [l for l in d.split("\n") if l.startswith("  t")]
+assert len(crumbs) <= 5, len(crumbs)
+assert "Forged:" not in "".join(l[:8] for l in d.split("\n")), d
+assert not any(l.startswith(("Forged", "Injected")) for l in d.split("\n")), d
+assert "Boom" in d and "AAAA" in d
+PYTEST
+pass "sentry_untrusted_text_clipped"
+
 python3 -c '
 import json, sys
 print(json.dumps([{"id": str(1000 + i), "shortId": "GO-%d" % i, "title": "t", "project": {"slug": "go-http"}} for i in range(501)]))' >"${SN_DIR}/issues-go-http.json"
