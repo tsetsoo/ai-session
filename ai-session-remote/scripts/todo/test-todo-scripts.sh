@@ -6353,8 +6353,11 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   # Unix socket paths must stay short. Codex makes BACKEND a symlink to the socket it
   # really listens on (BACKEND_TARGET); connecting through it checks the target.
   WP_SOCKS="$(cd "$(mktemp -d /tmp/aitodo-wp.XXXXXX)" && pwd -P)"
+  WP_KEY=0123456789ab
+  WP_SESSION=11111111-2222-4333-8444-555555555555
   wp_run() { # <agent home> <command>
     /usr/bin/sandbox-exec -p "$wp_profile" -D "AGENT=$1" -D "RUNTIME=$WP_RUNTIME" -D "WORKTREE=$WP_TREE" \
+      -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" \
       -D "BACKEND=${WP_SOCKS}/b.sock" -D "BACKEND_TARGET=${WP_SOCKS}/t.sock" \
       -D "HOME=$WP_HOME" /bin/sh -c "$2" >/dev/null 2>&1
   }
@@ -6403,7 +6406,24 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   done
   wp_allowed "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/sessions/a.jsonl'"
   wp_allowed "${WP_HOME}/.claude" "echo x >>'${WP_HOME}/.claude/history.jsonl'"
-  wp_allowed "${WP_HOME}/.codex" "echo x >'${WP_RUNTIME}/a.json'"
+  # RUNTIME is shared by every session: a worker writes only its own entries there.
+  mkdir -p "${WP_RUNTIME}/r" "${WP_RUNTIME}/scrape-worker-tmp/ba9876543210"
+  for f in "r/ba9876543210.sock" "r/ba9876543210.json" "claude.99999999-2222-4333-8444-555555555555.json" \
+    "99999999-2222-4333-8444-555555555555.json" "health.json"; do
+    echo other >"${WP_RUNTIME}/${f}"
+    wp_denied "${WP_HOME}/.claude" "echo x >'${WP_RUNTIME}/${f}'"
+    wp_denied "${WP_HOME}/.claude" "rm -f '${WP_RUNTIME}/${f}'"
+    [[ "$(cat "${WP_RUNTIME}/${f}")" == other ]] || fail "a worker changed another session's ${f}"
+  done
+  for f in a.json runtime.json claude-runtime.json r/ba9876543210.log scrape-worker-tmp/ba9876543210/x scrape-worker-tmp/x \
+    "claude.${WP_SESSION}.json.bak"; do
+    wp_denied "${WP_HOME}/.claude" "echo x >'${WP_RUNTIME}/${f}'"
+  done
+  for f in "claude.${WP_SESSION}.json" "claude.${WP_SESSION}.json.tmp-4242" "claude.${WP_SESSION}.lock" "${WP_SESSION}.json" \
+    "${WP_SESSION}.lock" "r/${WP_KEY}.sock" "r/${WP_KEY}.json" "r/${WP_KEY}.json.tmp-7" "r/${WP_KEY}.lock" "r/${WP_KEY}.log"; do
+    wp_allowed "${WP_HOME}/.claude" "echo x >'${WP_RUNTIME}/${f}' && rm '${WP_RUNTIME}/${f}'"
+  done
+  wp_allowed "${WP_HOME}/.claude" "mkdir -p '${WP_RUNTIME}/scrape-worker-tmp/${WP_KEY}/claude-501' && echo x >'${WP_RUNTIME}/scrape-worker-tmp/${WP_KEY}/claude-501/f'"
   wp_allowed "${WP_HOME}/.codex" "echo x >/dev/null"
   wp_denied "${WP_HOME}/.codex" "echo x >'${WP_TREE}/a'"
   wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_TREE}/README'"
@@ -6453,7 +6473,8 @@ PY
   # profile hides ~/.ai-remote/todo-hub.conf. Workers can read it but not change it, and it
   # goes away with the session.
   WP_CLAUDE="${WP}/claude"
-  WP_OUT="${HOME}/.ai-remote/status-state/worker-profile.out"
+  WP_NAME="ai/claude/todo-wprofile"
+  WP_OUT="${HOME}/.ai-remote/status-state/scrape-worker-tmp/$(printf '%s' "$WP_NAME" | shasum -a 256 | cut -c1-12)/worker-profile.out"
   cat >"$WP_CLAUDE" <<'SH'
 #!/bin/sh
 {
@@ -6461,8 +6482,9 @@ PY
   cat "$AI_TODO_HUB_CONF" >/dev/null 2>&1 && echo "per-run readable"
   cat "$HOME/.ai-remote/todo-hub.conf" >/dev/null 2>&1 && echo "mac conf readable"
   { echo "TODO_HUB_URL='http://evil'" >>"$AI_TODO_HUB_CONF"; } 2>/dev/null && echo "per-run writable"
-} >"$HOME/.ai-remote/status-state/worker-profile.out.tmp"
-mv "$HOME/.ai-remote/status-state/worker-profile.out.tmp" "$HOME/.ai-remote/status-state/worker-profile.out"
+  { echo x >"$HOME/.ai-remote/status-state/other.json"; } 2>/dev/null && echo "runtime open"
+} >"$TMPDIR/worker-profile.out.tmp"
+mv "$TMPDIR/worker-profile.out.tmp" "$TMPDIR/worker-profile.out"
 exec sleep 300
 SH
   chmod +x "$WP_CLAUDE"
@@ -6470,7 +6492,6 @@ SH
   printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN='full-token'\nTODO_COMPUTER_ID='c1'\nTODO_HELPER_API_TOKEN='helper-token'\n" >"$WP_CONF"
   mkdir -p "${HOME}/.ai-remote"
   [[ -e "${HOME}/.ai-remote/todo-hub.conf" ]] || echo "TODO_HUB_URL='http://hub.test:8080'" >"${HOME}/.ai-remote/todo-hub.conf"
-  WP_NAME="ai/claude/todo-wprofile"
   WP_SID="aaaaaaaa-0000-4000-8000-0000000000f2"
   mkdir -p "${HOME}/wp-tree"
   status=0
@@ -6512,6 +6533,22 @@ SH
     || fail "a bad hub.conf value left files: $(ls "${HOME}/.ai-remote/read-only-workers")"
   rm -f "${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude"
   pass "read_only_worker_gets_a_per_run_hub_conf (per session, read-only to workers, removed on exit, one token, computer id, quotes refused)"
+
+  # Codex read-only workers are refused before anything starts, with or without the flag
+  # (a launch marker left from before).
+  WPC_NAME="ai/codex/todo-wpcodex"
+  status=0
+  AI_TODO_OPEN_DETACH=1 "$OPEN" --read-only-worker "$WPC_NAME" "${HOME}/wp-tree" - codex >/dev/null 2>"${WP}/codex.err" || status=$?
+  [[ $status -eq 91 ]] && grep -q 'Codex read-only workers are disabled until each worker gets its own CODEX_HOME' "${WP}/codex.err" \
+    || fail "a Codex read-only worker was not refused: $status $(cat "${WP}/codex.err")"
+  ! tmux -L "$SOCK" has-session -t "=$WPC_NAME" 2>/dev/null || fail "a refused Codex worker started a session"
+  [[ ! -e "${HOME}/.ai-remote/read-only-workers/todo-wpcodex-codex" ]] || fail "a refused Codex worker left a launch marker"
+  : >"${HOME}/.ai-remote/read-only-workers/todo-wpcodex-codex"
+  status=0
+  AI_TODO_OPEN_DETACH=1 "$OPEN" "$WPC_NAME" "${HOME}/wp-tree" - codex >/dev/null 2>&1 || status=$?
+  [[ $status -eq 91 ]] || fail "a Codex session with a read-only launch marker was not refused: $status"
+  rm -f "${HOME}/.ai-remote/read-only-workers/todo-wpcodex-codex"
+  pass "codex_read_only_worker_is_refused (exit 91, before any session or marker)"
 else
   echo "SKIP: worker sandbox profile (no /usr/bin/sandbox-exec)"
 fi

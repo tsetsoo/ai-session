@@ -63,7 +63,8 @@
 #             did not appear within 30 seconds,
 #             95 another Codex holds that Codex conversation (its writer lock),
 #             96 the conversation's worktree could not be made (--worktree),
-#             97 the running Codex session differs from the linked one.
+#             97 the running Codex session differs from the linked one,
+#             91 --read-only-worker with codex (disabled until each worker gets its own CODEX_HOME).
 #
 # Test hooks (not for normal use):
 #   AI_TODO_TMUX_SOCKET  use a private tmux server (tmux -L <name>)
@@ -107,7 +108,9 @@ usage() {
 }
 
 # The Seatbelt profile unattended agents run in, on stdout. Its parameters: AGENT (the CLI's
-# config folder), RUNTIME (shared status state), WORKTREE, BACKEND (the Codex runtime socket),
+# config folder), RUNTIME (status state shared by every session), RUNTIME_KEY (this session's
+# key: RUNTIME/r/<key>.* and RUNTIME/scrape-worker-tmp/<key>), SESSION (its conversation id:
+# RUNTIME/[claude.]<id>.json|lock), WORKTREE, BACKEND (the Codex runtime socket),
 # BACKEND_TARGET (where Codex really puts that socket: BACKEND is a symlink to
 # /private/tmp/codex-daemon-<uid>/<sha256 of BACKEND>) and HOME, all real paths. Rules are
 # last-match-wins, so the denials come after the allows.
@@ -136,7 +139,14 @@ worker_profile() { # <mode>
   (regex (string-append "^" (param "AGENT") "/(state|logs|goals)_[0-9]+\\.sqlite(-wal|-shm|-journal)?$"))
   (literal (string-append (param "AGENT") "/installation_id"))
   (subpath (string-append (param "AGENT") "/app-server-control"))
-  (subpath (param "RUNTIME"))
+  ; RUNTIME: only this session's entries, never another session's records or sockets.
+  (subpath (string-append (param "RUNTIME") "/scrape-worker-tmp/" (param "RUNTIME_KEY")))
+  (require-all
+    (subpath (param "RUNTIME"))
+    (regex (string-append "^" (param "RUNTIME") "/r/" (param "RUNTIME_KEY") "\\.(sock|json|lock|log)(\\.tmp-[0-9]+)?$")))
+  (require-all
+    (subpath (param "RUNTIME"))
+    (regex (string-append "^" (param "RUNTIME") "/(claude\\.)?" (param "SESSION") "\\.(json|lock)(\\.tmp-[0-9]+)?$")))
   ; The Codex app-server's real socket and lock, and no other session's.
   (literal (param "BACKEND_TARGET"))
   (literal (string-append (param "BACKEND_TARGET") ".lock"))
@@ -323,8 +333,14 @@ worker_policy_dir="$HOME/.ai-remote/read-only-workers"
 worker_policy="$worker_policy_dir/${name##*/}-$tool"
 if [ "$read_only_worker" = 1 ] || [ -f "$worker_policy" ]; then
   read_only_worker=1
-  if [ ! -x /usr/bin/sandbox-exec ] || [ "$tool" = cursor ]; then
-    echo "Read-only scrape-health workers require the macOS sandbox and Claude or Codex" >&2
+  # Codex 0.172 opens its memories and queue databases read-write at startup; the worker
+  # profile keeps those unwritable, since other sessions load them.
+  if [ "$tool" = codex ]; then
+    echo "Codex read-only workers are disabled until each worker gets its own CODEX_HOME; use Claude" >&2
+    exit 91
+  fi
+  if [ ! -x /usr/bin/sandbox-exec ] || [ "$tool" != claude ]; then
+    echo "Read-only scrape-health workers require the macOS sandbox and Claude" >&2
     exit 90
   fi
   if [ ! -f "$worker_policy" ] && tmux_cmd has-session -t "=$name" 2>/dev/null; then
@@ -936,7 +952,9 @@ if [ "$read_only_worker" = 1 ]; then
   # Keep the CLI, status monitor and hub reporting helper functional while
   # denying disk writes outside the agent's runtime state.
   worker_runtime="$HOME/.ai-remote/status-state"
-  worker_temp="$worker_runtime/scrape-worker-tmp"
+  # This session's key: its Codex socket and records under RUNTIME/r, and its own temp folder.
+  worker_key=$(printf '%s' "$name" | shasum -a 256 | cut -c1-12)
+  worker_temp="$worker_runtime/scrape-worker-tmp/$worker_key"
   (umask 077; mkdir -p "$worker_temp")
   worker_profile=$(worker_profile read-only)
   # The profile hides ~/.ai-remote/todo-hub.conf. The worker's helpers (ai-todo-watch,
@@ -982,7 +1000,7 @@ if [ "$read_only_worker" = 1 ]; then
   fi
   worker_cwd=$(cd "$cwd" && pwd -P)
   worker_home=$(cd "$HOME" && pwd -P)
-  worker_socket="$worker_runtime/r/$(printf '%s' "$name" | shasum -a 256 | cut -c1-12).sock"
+  worker_socket="$worker_runtime/r/$worker_key.sock"
   worker_socket_target="/private/tmp/codex-daemon-$(id -u)/$(printf '%s' "$worker_socket" | shasum -a 256 | cut -c1-64)"
   # Codex creates this directory when missing; the worker may write only its own socket in it.
   (umask 077; mkdir -p "${worker_socket_target%/*}")
@@ -991,6 +1009,7 @@ if [ "$read_only_worker" = 1 ]; then
     "AI_TODO_HUB_CONF=$worker_hub_conf" \
     "TMPDIR=$worker_temp" "CLAUDE_CODE_TMPDIR=$worker_temp" /usr/bin/sandbox-exec \
     -D "AGENT=$worker_agent_home" -D "RUNTIME=$worker_runtime" \
+    -D "RUNTIME_KEY=$worker_key" -D "SESSION=$sid" \
     -D "WORKTREE=$worker_cwd" -D "BACKEND=$worker_socket" \
     -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
     -p "$worker_profile" "$@"
