@@ -43,7 +43,9 @@ import urllib.request
 MAX_ISSUES = 500
 PAGE = 100
 # Event text is third-party controlled and becomes the first prompt of an unattended agent, so
-# each field is clipped and the whole is capped. `ai-todo-watch context` still has the full event.
+# each field is clipped and the whole is capped. The hub stores only this clipped summary, so the
+# agent sees at most MAX_DETAILS characters of the event, through the prompt and `ai-todo-watch context` alike.
+# Breadcrumbs are added last so that the cap drops them before the exception and stack frames.
 MAX_FIELD = 300
 MAX_BREADCRUMBS = 5
 MAX_DETAILS = 4000

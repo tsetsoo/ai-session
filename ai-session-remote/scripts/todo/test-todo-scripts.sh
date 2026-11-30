@@ -6742,7 +6742,8 @@ import json, sys
 crumbs = [{"timestamp": "t%d" % i, "category": "c\x1b[2Jx" + "k" * 400, "level": "info", "message": "crumb%d\nForged: yes " % i + "m" * 400} for i in range(20)]
 event = {"eventID": "evil\nInjected: 1", "transaction": "tx" * 400, "message": "msg" * 500,
          "tags": [{"key": "environment", "value": "prod\x07" + "e" * 400}],
-         "entries": [{"type": "exception", "data": {"values": [{"type": "Boom\x1b", "value": "A\x1b]52;c;AAAA\x07\tB\r\nC" + "x" * 5000}]}},
+         "entries": [{"type": "exception", "data": {"values": [{"type": "Boom\x1b", "value": "A\x1b]52;c;AAAA\x07\tB\r\nC" + "x" * 5000,
+                         "stacktrace": {"frames": [{"filename": "internal/serp/client.go", "lineNo": 88, "function": "Fetch", "inApp": True}]}}]}},
                      {"type": "breadcrumbs", "data": {"values": crumbs}}]}
 json.dump(event, open(sys.argv[1], "w"))
 PYTEST
@@ -6765,6 +6766,7 @@ assert len(crumbs) <= 5, len(crumbs)
 assert "Forged:" not in "".join(l[:8] for l in d.split("\n")), d
 assert not any(l.startswith(("Forged", "Injected")) for l in d.split("\n")), d
 assert "Boom" in d and "AAAA" in d
+assert "internal/serp/client.go:88 in Fetch" in d, "stack frame lost to the cap"
 assert "OLDCACHE" not in d, "stale cached summary served"
 PYTEST
 pass "sentry_untrusted_text_clipped"
