@@ -256,9 +256,13 @@ def pct(value):
 AUTO_WEEKLY_CAP = 80
 
 
-def choose_tool():
+def choose_tool(read_only_worker=False):
     """For a job whose tool is `auto` (the assistant): the tool with more weekly headroom.
-    No reading for either: claude. One reading: that tool unless it's above 80% weekly."""
+    No reading for either: claude. One reading: that tool unless it's above 80% weekly.
+    A read-only worker is always claude: ai-todo-open refuses Codex read-only workers
+    (exit 91) until each gets its own CODEX_HOME. A job that names codex keeps it."""
+    if read_only_worker:
+        return "claude"
     weekly = {}
     for tool in ("claude", "codex"):
         reading = read_usage(tool)
@@ -782,7 +786,9 @@ def start_run(hub, computer_id, due, folders):
         if branch:
             body["branch"] = branch
         if action.get("tool") == "auto":
-            body["tool"] = choose_tool()
+            # Only the hub knows which watch runs are read-only (scrape-health), so every run
+            # offered as one gets claude.
+            body["tool"] = choose_tool(read_only_worker=bool(body.get("read_only_worker")))
         started = hub.request("POST", "/api/runs/%s/start" % run["id"], body=body)
         ensure_state()
         fd, prompt_file = tempfile.mkstemp(dir=STATE_DIR, prefix="prompt.")

@@ -3921,6 +3921,31 @@ FAKE_CODEX_EXIT=75 FAKE_WEEK=85 runner tick || fail "tick failed"
 [[ "$(auto_tool)" == codex ]] || fail "claude over 80% with no codex reading did not pick codex: $(posts_to start)"
 pass "runner_auto_without_readings_uses_claude (one reading: that tool unless over 80%)"
 runs_reset
+# A run that may be a read-only worker (a debugging run) never resolves auto to codex, which
+# ai-todo-open refuses for read-only workers; a job that names codex keeps it and fails visibly.
+auto_run ra4-0004
+hub_edit "s['due_runs'][-1]['run']['note'] = 'watch:'"
+FAKE_WEEK=70 FAKE_CODEX_WEEK=20 runner tick || fail "tick failed"
+posts_to start | python3 -c '
+import json, sys
+rows = [json.loads(l) for l in sys.stdin]
+assert len(rows) == 1 and rows[0]["body"].get("read_only_worker") is True and rows[0]["body"].get("tool") == "claude", rows
+' || fail "auto in a read-only debugging run did not pick claude: $(posts_to start)"
+runs_reset
+due_run rro-codex1 proj-app '{"mode":"always"}' 0 codex
+hub_edit "s['due_runs'][-1]['run']['note'] = 'watch:'; s['start_response'] = {'todo_id': 't-ro', 'tmux_name': 'ai/codex/todo-ro1', 'session_id': '', 'tool': 'codex', 'prompt': 'P', 'read_only_worker': True}"
+FAKE_OPEN_EXIT=91 FAKE_WEEK=70 FAKE_CODEX_WEEK=20 runner tick || fail "tick failed"
+[[ "$(posts_to start | python3 -c 'import json,sys; print("tool" in json.loads(sys.stdin.readline())["body"])')" == False ]] \
+  || fail "a job that names codex got a tool chosen for it: $(posts_to start)"
+grep -qx -- "--read-only-worker" "$R_OPEN_LOG" && [[ "$(sed -n '/^---$/{x;p;};h' "$R_OPEN_LOG" | tail -1)" == codex ]] \
+  || fail "the codex read-only worker did not reach ai-todo-open as codex: $(cat "$R_OPEN_LOG")"
+posts_to finish | python3 -c '
+import json, sys
+rows = [json.loads(l) for l in sys.stdin]
+assert len(rows) == 1 and rows[0]["body"]["state"] == "failed" and "exit 91" in rows[0]["body"]["result"], rows
+' || fail "the Codex read-only refusal did not fail the run: $(posts_to finish)"
+pass "runner_read_only_worker_auto_uses_claude (an explicit codex keeps codex and fails with exit 91)"
+runs_reset
 due_run r-model001 proj-app '{"mode":"always"}'
 hub_edit "s['start_response'] = {'todo_id': 't-m', 'tmux_name': 'ai/codex/todo-m1', 'session_id': '', 'tool': 'codex', 'prompt': 'P', 'model': 'gpt-6.1-terra'}"
 runner tick || fail "tick failed"
