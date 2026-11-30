@@ -278,6 +278,32 @@ fi
 # Remove the hub config of every read-only worker whose tmux session is gone (see
 # worker_hub_conf). tmux runs this from a session-closed hook, outside any sandbox; each
 # launch of a read-only worker runs it too.
+# Claude's project folder name for a cwd: every UTF-16 unit that isn't an ASCII letter or
+# digit becomes '-'. A name over 200 characters keeps its first 200, then '-' and the base-36
+# absolute value of the path's 32-bit Java-style string hash (seen live: Claude 2.1.332).
+claude_project_slug() { # <path>
+  python3 -c '
+import sys
+path = sys.argv[1]
+units = path.encode("utf-16-le", "surrogatepass")
+units = [int.from_bytes(units[i:i + 2], "little") for i in range(0, len(units), 2)]
+name = "".join(chr(u) if chr(u).isascii() and chr(u).isalnum() else "-" for u in units)
+if len(name) > 200:
+    h = 0
+    for u in units:
+        h = (h * 31 + u) & 0xFFFFFFFF
+    h = abs(h - (1 << 32) if h >= 1 << 31 else h)
+    digits = ""
+    while True:
+        h, r = divmod(h, 36)
+        digits = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + digits
+        if not h:
+            break
+    name = name[:200] + "-" + digits
+print(name)
+' "$1"
+}
+
 sweep_worker_confs() {
   for conf in "$HOME/.ai-remote/read-only-workers/"*.hub.conf; do
     [ -f "$conf" ] || continue
@@ -1045,8 +1071,10 @@ if [ "$read_only_worker" = 1 ]; then
   worker_runtime_real=$(cd "$worker_runtime" && pwd -P)
   mkdir -p "$worker_agent_home"
   worker_agent_home=$(cd "$worker_agent_home" && pwd -P)
-  # Claude's project folder for this worktree: the path with every other character a '-'.
-  worker_project="$worker_agent_home/projects/$(printf '%s' "$worker_cwd" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
+  # Claude's project folder for this worktree, named as Claude names it.
+  worker_slug=$(claude_project_slug "$worker_cwd") && [ -n "$worker_slug" ] ||
+    { echo "Could not name the read-only worker's Claude project folder" >&2; exit 90; }
+  worker_project="$worker_agent_home/projects/$worker_slug"
   if [ "$tool" = claude ]; then
     mkdir -p "$worker_project"
     worker_project=$(cd "$worker_project" && pwd -P)

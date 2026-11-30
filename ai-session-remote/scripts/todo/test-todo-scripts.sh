@@ -6638,6 +6638,25 @@ PY
   grep -qx "project writable" "$WP_OUT" 2>/dev/null \
     || fail "a worker started through a symlinked HOME lost its runtime or project writes: $(cat "$WP_OUT" 2>/dev/null)"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
+  # Claude names a project folder over 200 characters by its first 200, '-' and a base-36
+  # hash of the path. Vectors seen live (Claude 2.1.332), then a long worktree here.
+  eval "$(sed -n '/^claude_project_slug()/,/^}/p' "$OPEN")"
+  wp_live="/private/tmp/claude-501/-Users-tsvetelinpantev--ai-remote-worktrees-89fdb36c-131c-4bbb-ac83-d8bfbc3c8a10-b16bc16f-41b9-4917-ab30-b938d2a88feb/d31dd4dd-ab64-49a2-91c0-a068d73ec1e5/scratchpad/trees/live/r-livechk-0001"
+  [[ "$(claude_project_slug "$wp_live")" == "$(printf '%s' "$wp_live" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g' | cut -c1-200)-64hfmm" ]] \
+    || fail "a long path's Claude project folder: $(claude_project_slug "$wp_live")"
+  [[ "$(claude_project_slug /Users/x/a.b_c)" == -Users-x-a-b-c ]] || fail "a short path's Claude project folder"
+  wp_long="${HOME}/wp-long/$(printf 'd%.0s' $(seq 1 200))"
+  mkdir -p "$wp_long"
+  wp_long_slug="$(claude_project_slug "$(cd "$wp_long" && pwd -P)")"
+  [[ ${#wp_long_slug} -gt 201 && ${#wp_long_slug} -lt 210 ]] || fail "the long worktree's folder name: $wp_long_slug"
+  status=0
+  AI_TODO_CLAUDE_BIN="$WP_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    "$OPEN" --read-only-worker "$WP_NAME" "$wp_long" "$WP_SID" >/dev/null 2>"${WP}/open.err" || status=$?
+  [[ $status -eq 0 ]] || fail "read-only worker in a long worktree: $status $(cat "${WP}/open.err")"
+  [[ -d "${HOME}/.claude/projects/${wp_long_slug}" ]] || fail "the long worktree's project folder was not made: $(ls "${HOME}/.claude/projects")"
+  [[ ! -e "${HOME}/.claude/projects/$(printf '%s' "$(cd "$wp_long" && pwd -P)" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')" ]] \
+    || fail "the long worktree got an untruncated project folder Claude never uses"
+  tmux -L "$SOCK" kill-session -t "=$WP_NAME"
   # A value that could end its quotes in a sourced file stops the start, leaving no files.
   printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN=\"bad'token\"\n" >"$WP_CONF"
   status=0
@@ -6648,7 +6667,7 @@ PY
   [[ -z "$(find "${HOME}/.ai-remote/read-only-workers" -name 'todo-wprofile-claude.hub.conf*' -print)" ]] \
     || fail "a bad hub.conf value left files: $(ls "${HOME}/.ai-remote/read-only-workers")"
   rm -f "${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude"
-  pass "read_only_worker_gets_a_per_run_hub_conf (per session, read-only to workers, removed on exit, one token, computer id, quotes refused; agent is the pane process; real paths through a symlinked HOME)"
+  pass "read_only_worker_gets_a_per_run_hub_conf (per session, read-only to workers, removed on exit, one token, computer id, quotes refused; agent is the pane process; real paths through a symlinked HOME; long paths named as Claude does)"
 
   # Codex read-only workers are refused before anything starts, with or without the flag
   # (a launch marker left from before).
