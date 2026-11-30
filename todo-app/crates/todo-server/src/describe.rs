@@ -210,7 +210,7 @@ fn base_description() -> Value {
             {
                 "method": "POST",
                 "path": "/api/conversations/{id}/approve",
-                "description": "Queue an approval for a waiting conversation. Send a JSON object with optional {key, text}. Returns {id, status, key}",
+                "description": "Queue an approval for a waiting conversation. Send a JSON object with an optional key, one of 1, 2, 3, y, n or Escape (default 1, or y for Codex); any other key, or text, is a 400. Returns {id, status, key}",
                 "example_request": {"key": "1"}
             },
             {
@@ -222,7 +222,7 @@ fn base_description() -> Value {
             {
                 "method": "POST",
                 "path": "/api/todos/{id}/approve",
-                "description": "Enqueue an approval for the waiting conversation of this todo. Send a JSON object with optional {key, text}. Returns {todo_id, conversation_id, status, key}",
+                "description": "Enqueue an approval for the waiting conversation of this todo. Send a JSON object with an optional key, one of 1, 2, 3, y, n or Escape (default 1, or y for Codex); any other key, or text, is a 400. Returns {todo_id, conversation_id, status, key}",
                 "example_request": {"key": "1"}
             },
             {
