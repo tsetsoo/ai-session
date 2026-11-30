@@ -154,6 +154,13 @@ class StatusTests(unittest.TestCase):
             self.assertEqual(status.send_approval_keys(pane[0], "1", "claude", pane), "release")
             run.assert_not_called()
 
+    def test_send_approval_keys_refuses_unknown_key(self):
+        pane = ["ai/task", "%7", "100", "90", "0"]
+        with patch.object(status, "pane_identity", return_value=pane), \
+                patch.object(status.subprocess, "run") as run:
+            self.assertEqual(status.send_approval_keys(pane[0], "rm -rf ~", "claude", pane), "release")
+            run.assert_not_called()
+
     def test_stale_hook_cannot_replace_newer_completion(self):
         status.publish(self.body("busy"), 100, try_send=False)
         status.publish(self.body("idle"), 300, try_send=False)
