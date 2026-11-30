@@ -48,7 +48,7 @@ MAX_FIELD = 300
 MAX_BREADCRUMBS = 5
 MAX_DETAILS = 4000
 MAX_FRAMES = 32
-SUMMARY_VERSION = 2
+SUMMARY_VERSION = 3
 # Event details fetched per check, and the time spent on them: the runner stops a check at 60 s,
 # so a big backlog fills in over several checks instead of never finishing.
 MAX_EVENTS = int(os.environ.get("SENTRY_MAX_EVENTS") or 20)
