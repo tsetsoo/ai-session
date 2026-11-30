@@ -6330,8 +6330,9 @@ pass "open_mcp_helper_failure_starts_unmanaged"
 # --- worker sandbox profile -----------------------------------------------------------------
 # Unattended read-only workers run inside this Seatbelt profile: they may write only their
 # transcripts, logs and the shared runtime folder, never anything another (unsandboxed)
-# session loads or runs, and may not read SSH keys, cloud or hub credentials, or .env files
-# outside their worktree.
+# session loads or runs, and may not read SSH keys, GnuPG keys, CLI logins (Codex, Claude,
+# gh, gcloud, Docker, npm, kube), cloud or hub credentials, or .env/.envrc files outside
+# their worktree.
 if [[ -x /usr/bin/sandbox-exec ]]; then
   WP="${SANDBOX}/worker-profile"
   WP_HOME="${WP}/home"
@@ -6340,14 +6341,18 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   mkdir -p "${WP_HOME}/.ssh" "${WP_HOME}/.aws" "${WP_HOME}/.config/gh" "${WP_HOME}/Library/Keychains" \
     "${WP_HOME}/.ai-remote/watchers" "${WP_HOME}/.ai-remote/mcp" "${WP_HOME}/.codex/sessions" \
     "${WP_HOME}/.claude/projects" "${WP_HOME}/.codex/plugins" "${WP_HOME}/.codex/skills" "${WP_HOME}/elsewhere" \
+    "${WP_HOME}/.config/gcloud" "${WP_HOME}/.docker" "${WP_HOME}/.kube" "${WP_HOME}/.gnupg/private-keys-v1.d" \
     "$WP_RUNTIME" "$WP_TREE"
   for f in .ssh/id_test .aws/credentials .config/gh/hosts.yml .netrc Library/Keychains/metadata.keychain-db \
     Library/Keychains/login.keychain-db .ai-remote/todo-hub.conf .ai-remote/watchers/env .ai-remote/mcp/env \
-    elsewhere/.env elsewhere/.env.local .codex/config.toml .codex/hooks.json .codex/auth.json .claude/settings.json; do
+    elsewhere/.env elsewhere/.env.local .codex/config.toml .codex/hooks.json .codex/auth.json .claude/settings.json \
+    .claude/.credentials.json .config/gcloud/application_default_credentials.json .docker/config.json .npmrc \
+    .kube/config .gnupg/private-keys-v1.d/k.key elsewhere/.envrc; do
     echo secret >"${WP_HOME}/${f}"
   done
   echo readme >"${WP_TREE}/README"
   echo KEY=1 >"${WP_TREE}/.env"
+  echo 'export KEY=1' >"${WP_TREE}/.envrc"
   wp_profile="$("$OPEN" --print-worker-profile read-only)" || fail "--print-worker-profile read-only failed"
   [[ -n "$wp_profile" ]] || fail "--print-worker-profile read-only printed nothing"
   # Unix socket paths must stay short. Codex makes BACKEND a symlink to the socket it
@@ -6369,9 +6374,17 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   wp_allowed() { wp_run "$1" "$2" || fail "the read-only worker profile denied: $2"; }
   # Each denied read is a real file the same command reads outside the sandbox.
   for f in .ssh/id_test .aws/credentials .config/gh/hosts.yml .netrc Library/Keychains/metadata.keychain-db \
-    .ai-remote/todo-hub.conf .ai-remote/watchers/env .ai-remote/mcp/env elsewhere/.env elsewhere/.env.local; do
+    .ai-remote/todo-hub.conf .ai-remote/watchers/env .ai-remote/mcp/env elsewhere/.env elsewhere/.env.local \
+    .codex/auth.json .claude/.credentials.json .config/gcloud/application_default_credentials.json \
+    .docker/config.json .npmrc .kube/config .gnupg/private-keys-v1.d/k.key elsewhere/.envrc; do
     cat "${WP_HOME}/${f}" >/dev/null || fail "fixture ${f} unreadable outside the sandbox"
     wp_denied "${WP_HOME}/.codex" "cat '${WP_HOME}/${f}'"
+    wp_denied "${WP_HOME}/.claude" "cat '${WP_HOME}/${f}'"
+  done
+  # Whole folders, not just the files above: listing them is denied too.
+  for d in .config/gcloud .kube .gnupg; do
+    ls "${WP_HOME}/${d}" >/dev/null || fail "fixture ${d} unlistable outside the sandbox"
+    wp_denied "${WP_HOME}/.claude" "ls '${WP_HOME}/${d}'"
   done
   wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_HOME}/.ssh/id_test'"
   wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_HOME}/.codex/config.toml'"
@@ -6453,7 +6466,7 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   wp_allowed "${WP_HOME}/.codex" "echo x >/dev/null"
   wp_denied "${WP_HOME}/.codex" "echo x >'${WP_TREE}/a'"
   wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_TREE}/README'"
-  wp_allowed "${WP_HOME}/.codex" "cat '${WP_TREE}/README' '${WP_TREE}/.env'"
+  wp_allowed "${WP_HOME}/.codex" "cat '${WP_TREE}/README' '${WP_TREE}/.env' '${WP_TREE}/.envrc'"
   wp_allowed "${WP_HOME}/.codex" "cat '${WP_HOME}/.codex/config.toml' '${WP_HOME}/.claude/settings.json'"
   pass "worker_profile_read_only (secrets unreadable, CLI config unwritable, transcripts/runtime writable, worktree read-only)"
 
