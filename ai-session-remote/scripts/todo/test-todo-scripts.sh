@@ -6327,6 +6327,160 @@ AI_TODO_CLAUDE_BIN="$MCP_TOOL" AI_TODO_HUB_CONF="$CONF" AI_TODO_OPEN_DETACH=1 \
 ! tmux -L "$SOCK" has-session -t "=ai/claude/todo-mcp9" 2>/dev/null || fail "exit 64 still started the tool"
 pass "open_mcp_helper_failure_starts_unmanaged"
 
+# --- worker sandbox profile -----------------------------------------------------------------
+# Unattended read-only workers run inside this Seatbelt profile: they may write only their
+# transcripts and logs (never the CLI's config or hooks) and the shared runtime folder, and
+# may not read SSH keys, cloud or hub credentials, or .env files outside their worktree.
+if [[ -x /usr/bin/sandbox-exec ]]; then
+  WP="${SANDBOX}/worker-profile"
+  WP_HOME="${WP}/home"
+  WP_RUNTIME="${WP_HOME}/.ai-remote/status-state"
+  WP_TREE="${WP}/tree"
+  mkdir -p "${WP_HOME}/.ssh" "${WP_HOME}/.aws" "${WP_HOME}/.config/gh" "${WP_HOME}/Library/Keychains" \
+    "${WP_HOME}/.ai-remote/watchers" "${WP_HOME}/.ai-remote/mcp" "${WP_HOME}/.codex/sessions" \
+    "${WP_HOME}/.claude/projects" "${WP_HOME}/.codex/plugins" "${WP_HOME}/.codex/skills" "${WP_HOME}/elsewhere" \
+    "$WP_RUNTIME" "$WP_TREE"
+  for f in .ssh/id_test .aws/credentials .config/gh/hosts.yml .netrc Library/Keychains/metadata.keychain-db \
+    Library/Keychains/login.keychain-db .ai-remote/todo-hub.conf .ai-remote/watchers/env .ai-remote/mcp/env \
+    elsewhere/.env elsewhere/.env.local .codex/config.toml .codex/hooks.json .codex/auth.json .claude/settings.json; do
+    echo secret >"${WP_HOME}/${f}"
+  done
+  echo readme >"${WP_TREE}/README"
+  echo KEY=1 >"${WP_TREE}/.env"
+  wp_profile="$("$OPEN" --print-worker-profile read-only)" || fail "--print-worker-profile read-only failed"
+  [[ -n "$wp_profile" ]] || fail "--print-worker-profile read-only printed nothing"
+  # Unix socket paths must stay short. Codex makes BACKEND a symlink to the socket it
+  # really listens on (BACKEND_TARGET); connecting through it checks the target.
+  WP_SOCKS="$(cd "$(mktemp -d /tmp/aitodo-wp.XXXXXX)" && pwd -P)"
+  wp_run() { # <agent home> <command>
+    /usr/bin/sandbox-exec -p "$wp_profile" -D "AGENT=$1" -D "RUNTIME=$WP_RUNTIME" -D "WORKTREE=$WP_TREE" \
+      -D "BACKEND=${WP_SOCKS}/b.sock" -D "BACKEND_TARGET=${WP_SOCKS}/t.sock" \
+      -D "HOME=$WP_HOME" /bin/sh -c "$2" >/dev/null 2>&1
+  }
+  wp_denied() { if wp_run "$1" "$2"; then fail "the read-only worker profile allowed: $2"; fi; }
+  wp_allowed() { wp_run "$1" "$2" || fail "the read-only worker profile denied: $2"; }
+  # Each denied read is a real file the same command reads outside the sandbox.
+  for f in .ssh/id_test .aws/credentials .config/gh/hosts.yml .netrc Library/Keychains/metadata.keychain-db \
+    .ai-remote/todo-hub.conf .ai-remote/watchers/env .ai-remote/mcp/env elsewhere/.env elsewhere/.env.local; do
+    cat "${WP_HOME}/${f}" >/dev/null || fail "fixture ${f} unreadable outside the sandbox"
+    wp_denied "${WP_HOME}/.codex" "cat '${WP_HOME}/${f}'"
+  done
+  wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_HOME}/.ssh/id_test'"
+  wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_HOME}/.codex/config.toml'"
+  wp_denied "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/hooks.json'"
+  wp_denied "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/new-config.toml'"
+  wp_denied "${WP_HOME}/.claude" "echo x >'${WP_HOME}/.claude/settings.json'"
+  wp_denied "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/auth.json'"
+  wp_denied "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/plugins/p.js'"
+  wp_denied "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/skills/SKILL.md'"
+  wp_denied "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/plugins/cache.sqlite'"
+  # Claude's login is in the login keychain, read in-process: readable, never writable.
+  wp_allowed "${WP_HOME}/.claude" "cat '${WP_HOME}/Library/Keychains/login.keychain-db'"
+  wp_denied "${WP_HOME}/.claude" "echo x >>'${WP_HOME}/Library/Keychains/login.keychain-db'"
+  wp_denied "${WP_HOME}/.claude" "echo x >'${WP_HOME}/Library/Keychains/new.keychain-db'"
+  # What the CLIs write at startup (seen live): Claude's hook env and history lock, Codex's
+  # state databases, thread marks and locks.
+  for f in .claude/session-env/s/a .claude/history.jsonl.lock .claude/shell-snapshots/a.sh; do
+    wp_allowed "${WP_HOME}/.claude" "mkdir -p '$(dirname "${WP_HOME}/${f}")' && echo x >'${WP_HOME}/${f}'"
+  done
+  for f in .codex/state_5.sqlite .codex/state_5.sqlite-wal .codex/goals_1.sqlite-shm .codex/installation_id \
+    .codex/session_index.jsonl .codex/session_index.jsonl.lock .codex/.sqlite-maintenance.lock \
+    .codex/app-server-control/app-server-startup.lock .codex/tmp/arg0/x .codex/sqlite/a \
+    .codex/thread-writer-locks/a.lock .codex/tui-thread-reference-capabilities/a .codex/shell_snapshots/a.sh; do
+    wp_allowed "${WP_HOME}/.codex" "mkdir -p '$(dirname "${WP_HOME}/${f}")' && echo x >'${WP_HOME}/${f}'"
+  done
+  wp_allowed "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/sessions/a.jsonl'"
+  wp_allowed "${WP_HOME}/.claude" "echo x >'${WP_HOME}/.claude/projects/a.jsonl'"
+  wp_allowed "${WP_HOME}/.claude" "echo x >>'${WP_HOME}/.claude/history.jsonl'"
+  wp_allowed "${WP_HOME}/.codex" "echo x >'${WP_RUNTIME}/a.json'"
+  wp_allowed "${WP_HOME}/.codex" "echo x >/dev/null"
+  wp_denied "${WP_HOME}/.codex" "echo x >'${WP_TREE}/a'"
+  wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_TREE}/README'"
+  wp_allowed "${WP_HOME}/.codex" "cat '${WP_TREE}/README' '${WP_TREE}/.env'"
+  wp_allowed "${WP_HOME}/.codex" "cat '${WP_HOME}/.codex/config.toml' '${WP_HOME}/.claude/settings.json'"
+  pass "worker_profile_read_only (secrets unreadable, CLI config unwritable, transcripts/runtime writable, worktree read-only)"
+
+  python3 - "${WP_SOCKS}/t.sock" "${WP_SOCKS}/o.sock" <<'PY' &
+import socket, sys, time
+servers = []
+for path in sys.argv[1:]:
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(path)
+    s.listen(8)
+    servers.append(s)
+time.sleep(30)
+PY
+  EXTRA_PIDS="$EXTRA_PIDS $!"
+  ln -s "${WP_SOCKS}/t.sock" "${WP_SOCKS}/b.sock"
+  for _ in $(seq 1 50); do [[ -S "${WP_SOCKS}/o.sock" ]] && break; sleep 0.1; done
+  wp_connect='import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])'
+  python3 -c "$wp_connect" "${WP_SOCKS}/o.sock" || fail "test socket not listening"
+  wp_allowed "${WP_HOME}/.codex" "python3 -c '$wp_connect' '${WP_SOCKS}/b.sock'"
+  wp_denied "${WP_HOME}/.codex" "python3 -c '$wp_connect' '${WP_SOCKS}/o.sock'"
+  rm -rf "$WP_SOCKS"
+  pass "worker_profile_reaches_only_its_codex_backend (through Codex's socket symlink)"
+
+  status=0
+  "$OPEN" --print-worker-profile fix >/dev/null 2>"${WP}/fix.err" || status=$?
+  [[ $status -ne 0 ]] && grep -q 'fix' "${WP}/fix.err" || fail "--print-worker-profile fix: $status $(cat "${WP}/fix.err")"
+  status=0
+  "$OPEN" --print-worker-profile >/dev/null 2>&1 || status=$?
+  [[ $status -eq 64 ]] || fail "--print-worker-profile without a mode: $status"
+  pass "worker_profile_rejects_unknown_modes"
+
+  # A worker reads the hub through a per-run copy of the hub config holding one token (the
+  # full token until Task 5, else the helper token), since the profile hides ~/.ai-remote/todo-hub.conf.
+  WP_CLAUDE="${WP}/claude"
+  WP_OUT="${HOME}/.ai-remote/status-state/worker-profile.out"
+  cat >"$WP_CLAUDE" <<'SH'
+#!/bin/sh
+{
+  echo "conf=${AI_TODO_HUB_CONF:-}"
+  cat "$AI_TODO_HUB_CONF" >/dev/null 2>&1 && echo "per-run readable"
+  cat "$HOME/.ai-remote/todo-hub.conf" >/dev/null 2>&1 && echo "mac conf readable"
+} >"$HOME/.ai-remote/status-state/worker-profile.out.tmp"
+mv "$HOME/.ai-remote/status-state/worker-profile.out.tmp" "$HOME/.ai-remote/status-state/worker-profile.out"
+exec sleep 300
+SH
+  chmod +x "$WP_CLAUDE"
+  WP_CONF="${WP}/todo-hub.conf"
+  printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN='full-token'\nTODO_COMPUTER_ID='c1'\nTODO_HELPER_API_TOKEN='helper-token'\n" >"$WP_CONF"
+  mkdir -p "${HOME}/.ai-remote"
+  [[ -e "${HOME}/.ai-remote/todo-hub.conf" ]] || echo "TODO_HUB_URL='http://hub.test:8080'" >"${HOME}/.ai-remote/todo-hub.conf"
+  WP_NAME="ai/claude/todo-wprofile"
+  WP_SID="aaaaaaaa-0000-4000-8000-0000000000f2"
+  mkdir -p "${HOME}/wp-tree"
+  status=0
+  out="$(AI_TODO_CLAUDE_BIN="$WP_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    "$OPEN" --read-only-worker "$WP_NAME" "${HOME}/wp-tree" "$WP_SID" 2>"${WP}/open.err")" || status=$?
+  [[ $status -eq 0 && "$out" == created ]] || fail "read-only worker open: $status '$out' $(cat "${WP}/open.err")"
+  for _ in $(seq 1 50); do [[ -e "$WP_OUT" ]] && break; sleep 0.1; done
+  WP_HUB="${HOME}/.ai-remote/status-state/hub.conf"
+  [[ "$(cat "$WP_OUT" 2>/dev/null)" == "conf=${WP_HUB}"$'\n'"per-run readable" ]] \
+    || fail "worker hub config inside the sandbox: $(cat "$WP_OUT" 2>/dev/null)"
+  [[ "$(stat -f '%Lp' "$WP_HUB")" == 600 ]] || fail "per-run hub.conf is not mode 600"
+  [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] || fail "per-run hub.conf should hold exactly one token line"
+  grep -qx "TODO_HUB_URL='http://hub.test:8080'" "$WP_HUB" && grep -qx "TODO_API_TOKEN='full-token'" "$WP_HUB" \
+    || fail "per-run hub.conf should hold the URL and the full token (until Task 5)"
+  ! grep -q 'helper-token' "$WP_HUB" || fail "per-run hub.conf holds a second token"
+  ! grep -q 'token' "${WP}/open.err" || fail "a token reached stderr: $(cat "${WP}/open.err")"
+  tmux -L "$SOCK" kill-session -t "=$WP_NAME"
+  # A Mac with only the helper token gets that one line.
+  printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_HELPER_API_TOKEN='helper-token'\n" >"$WP_CONF"
+  rm -f "$WP_OUT"
+  status=0
+  AI_TODO_CLAUDE_BIN="$WP_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    "$OPEN" --read-only-worker "$WP_NAME" "${HOME}/wp-tree" "$WP_SID" >/dev/null 2>"${WP}/open.err" || status=$?
+  [[ $status -eq 0 ]] || fail "read-only worker reopen: $status $(cat "${WP}/open.err")"
+  [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] && grep -qx "TODO_HELPER_API_TOKEN='helper-token'" "$WP_HUB" \
+    || fail "per-run hub.conf with only a helper token: $(sed 's/=.*/=…/' "$WP_HUB")"
+  tmux -L "$SOCK" kill-session -t "=$WP_NAME"
+  rm -f "${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude"
+  pass "read_only_worker_gets_a_per_run_hub_conf (0600, one token, full token until Task 5, Mac conf hidden)"
+else
+  echo "SKIP: worker sandbox profile (no /usr/bin/sandbox-exec)"
+fi
+
 # --- watchers/sentry ----------------------------------------------------------------------
 # A fake Sentry: issues per project from <dir>/issues-<project>.json, PAGE per page with Link
 # cursors, latest events from <dir>/event-<id>.json, PUT resolves logged; <dir>/status forces
