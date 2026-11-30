@@ -6747,6 +6747,11 @@ event = {"eventID": "evil\nInjected: 1", "transaction": "tx" * 400, "message": "
 json.dump(event, open(sys.argv[1], "w"))
 PYTEST
 mkdir -p "${SN_DIR}/state-evil"
+# A summary cached by the old version (unclipped) must be rebuilt, not served.
+python3 - "${SN_DIR}/state-evil/sentry-events.json" <<'PYTEST'
+import json, sys
+json.dump({"31": {"version": 2, "last_seen": "2026-11-02T09:00:00Z", "summary": "OLDCACHE\x1b[2J" + "z" * 5000}}, open(sys.argv[1], "w"))
+PYTEST
 out=$(AI_TODO_WATCH_STATE_DIR="${SN_DIR}/state-evil" SENTRY_API="http://127.0.0.1:$(cat "${SN_DIR}/port")" SENTRY_TOKEN=x SENTRY_ORG=o SENTRY_PROJECTS=go-http "$SENTRY" check) || fail "evil event check failed"
 python3 - "$out" <<'PYTEST' || fail "sentry untrusted text not clipped"
 import json, re, sys
@@ -6760,6 +6765,7 @@ assert len(crumbs) <= 5, len(crumbs)
 assert "Forged:" not in "".join(l[:8] for l in d.split("\n")), d
 assert not any(l.startswith(("Forged", "Injected")) for l in d.split("\n")), d
 assert "Boom" in d and "AAAA" in d
+assert "OLDCACHE" not in d, "stale cached summary served"
 PYTEST
 pass "sentry_untrusted_text_clipped"
 
