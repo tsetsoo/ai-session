@@ -110,7 +110,8 @@ usage() {
 # The Seatbelt profile unattended agents run in, on stdout. Its parameters: AGENT (the CLI's
 # config folder), RUNTIME (status state shared by every session), RUNTIME_KEY (this session's
 # key: RUNTIME/r/<key>.* and RUNTIME/scrape-worker-tmp/<key>), SESSION (its conversation id:
-# RUNTIME/[claude.]<id>.json|lock), WORKTREE, BACKEND (the Codex runtime socket),
+# RUNTIME/[claude.]<id>.json|lock), PROJECT (AGENT/projects/<the worktree's slug>, made by
+# ai-todo-open), WORKTREE, BACKEND (the Codex runtime socket),
 # BACKEND_TARGET (where Codex really puts that socket: BACKEND is a symlink to
 # /private/tmp/codex-daemon-<uid>/<sha256 of BACKEND>) and HOME, all real paths. Rules are
 # last-match-wins, so the denials come after the allows.
@@ -128,7 +129,9 @@ worker_profile() { # <mode>
 (allow file-write*
   ; Claude and Codex: transcripts, logs, history.
   (subpath (string-append (param "AGENT") "/sessions"))
-  (subpath (string-append (param "AGENT") "/projects"))
+  ; Only this worktree's project folder (not the folder itself): never another
+  ; conversation's transcript, which a later unsandboxed resume would load.
+  (subpath (param "PROJECT"))
   (subpath (string-append (param "AGENT") "/log"))
   (subpath (string-append (param "AGENT") "/logs"))
   (subpath (string-append (param "AGENT") "/todos"))
@@ -152,8 +155,11 @@ worker_profile() { # <mode>
   (literal (string-append (param "BACKEND_TARGET") ".lock"))
   (literal "/dev/null")
   (regex #"^/dev/(tty|ttys[0-9]+)$"))
-; Claude loads project memory into later sessions.
-(deny file-write* (regex (string-append "^" (param "AGENT") "/projects/[^/]+/memory(/|$)")))
+; The project folder itself can't be made, removed or renamed, and its memory (loaded into
+; later sessions) can't be made, written, or replaced by renaming something into place.
+(deny file-write*
+  (literal (param "PROJECT"))
+  (subpath (string-append (param "PROJECT") "/memory")))
 (deny file-write* (subpath (param "WORKTREE")))
 (deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (path "/private/var/run/mDNSResponder")))
@@ -229,6 +235,7 @@ while [ "$#" -gt 0 ]; do
       worker_profile "$2" || exit $?
       exit 0
       ;;
+    --sweep-worker-confs) sweep_worker_confs=1; shift ;;
     --model)
       [ "$#" -ge 2 ] || usage
       case "$2" in
@@ -254,6 +261,26 @@ if [ -n "${AI_TODO_TMUX_SOCKET:-}" ]; then
 else
   tmux_cmd() { tmux "$@"; }
   tmux_exec() { exec tmux -u "$@"; }
+fi
+
+# Remove the hub config of every read-only worker whose tmux session is gone (see
+# worker_hub_conf). tmux runs this from a session-closed hook, outside any sandbox; each
+# launch of a read-only worker runs it too.
+sweep_worker_confs() {
+  for conf in "$HOME/.ai-remote/read-only-workers/"*.hub.conf; do
+    [ -f "$conf" ] || continue
+    base=${conf##*/}
+    base=${base%.hub.conf}
+    conf_tool=${base##*-}
+    conf_slug=${base%-*}
+    case "$conf_tool" in claude | codex | cursor | antigravity) ;; *) continue ;; esac
+    printf '%s\n' "$conf_slug" | LC_ALL=C grep -Eqx 'todo-[a-z0-9-]+' || continue
+    tmux_cmd has-session -t "=ai/$conf_tool/$conf_slug" 2>/dev/null || rm -f "$conf"
+  done
+}
+if [ "${sweep_worker_confs:-0}" = 1 ]; then
+  sweep_worker_confs
+  exit 0
 fi
 
 # A Claude conversation that is a background job (~/.claude/jobs) runs its hooks outside
@@ -960,9 +987,10 @@ if [ "$read_only_worker" = 1 ]; then
   # The profile hides ~/.ai-remote/todo-hub.conf. The worker's helpers (ai-todo-watch,
   # ai-todo-hook, which sources it) read a copy for this session: the URL, the computer id
   # and one token. It sits beside the launch marker, which workers can read but not write
-  # (RUNTIME is writable by every worker). Replaced on each start and removed when the
-  # pane's command ends (see the wrapper below).
+  # (RUNTIME is writable by every worker). Replaced on each start and removed once the
+  # session is gone: by the tmux session-closed hook below, else by the next launch's sweep.
   worker_hub_conf="$worker_policy.hub.conf"
+  sweep_worker_confs
   (
     set +eu
     TODO_HUB_URL= TODO_API_TOKEN= TODO_HELPER_API_TOKEN= TODO_COMPUTER_ID=
@@ -1000,6 +1028,9 @@ if [ "$read_only_worker" = 1 ]; then
   fi
   worker_cwd=$(cd "$cwd" && pwd -P)
   worker_home=$(cd "$HOME" && pwd -P)
+  # Claude's project folder for this worktree: the path with every other character a '-'.
+  worker_project="$worker_agent_home/projects/$(printf '%s' "$worker_cwd" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
+  [ "$tool" != claude ] || mkdir -p "$worker_project"
   worker_socket="$worker_runtime/r/$worker_key.sock"
   worker_socket_target="/private/tmp/codex-daemon-$(id -u)/$(printf '%s' "$worker_socket" | shasum -a 256 | cut -c1-64)"
   # Codex creates this directory when missing; the worker may write only its own socket in it.
@@ -1009,19 +1040,10 @@ if [ "$read_only_worker" = 1 ]; then
     "AI_TODO_HUB_CONF=$worker_hub_conf" \
     "TMPDIR=$worker_temp" "CLAUDE_CODE_TMPDIR=$worker_temp" /usr/bin/sandbox-exec \
     -D "AGENT=$worker_agent_home" -D "RUNTIME=$worker_runtime" \
-    -D "RUNTIME_KEY=$worker_key" -D "SESSION=$sid" \
+    -D "RUNTIME_KEY=$worker_key" -D "SESSION=$sid" -D "PROJECT=$worker_project" \
     -D "WORKTREE=$worker_cwd" -D "BACKEND=$worker_socket" \
     -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
     -p "$worker_profile" "$@"
-  # Outside the sandbox: remove this session's hub config once the worker exits or tmux
-  # hangs up on it (kill-session signals only this shell, so it passes the signal on). The
-  # worker runs as a child with the terminal as its stdin. A shell killed outright leaves
-  # the file until the next start for this session replaces it.
-  # shellcheck disable=SC2016
-  set -- /bin/sh -c 'c=$1; shift; "$@" <&0 & child=$!
-    trap '\''kill -HUP "$child" 2>/dev/null; rm -f "$c"; exit 129'\'' HUP
-    trap '\''kill -TERM "$child" 2>/dev/null; rm -f "$c"; exit 143'\'' TERM
-    wait "$child"; status=$?; rm -f "$c"; exit "$status"' ai-todo-worker "$worker_hub_conf" "$@"
 fi
 # The first message: read from its file inside the session, removed there, and appended as
 # the tool's last argument.
@@ -1081,6 +1103,20 @@ else
   if [ "$mode" = created ] || [ "${agy_new:-0}" = 1 ]; then save_launch "$sid"; fi
 fi
 if [ "$read_only_worker" = 1 ]; then
+  # The agent is the pane's process (ai-todo-runner's handoff nudges look for it there), so
+  # the hub config is removed by a server-wide session-closed hook, appended once: tmux runs
+  # session hooks of a closed session against another session, so a per-session hook can't
+  # be trusted to fire for this one. The sweep removes only confs whose session is gone.
+  case "$0" in /*) self=$0 ;; *) self=$PWD/$0 ;; esac
+  case "$self${AI_TODO_TMUX_SOCKET:-}" in
+    *[!A-Za-z0-9/._-]*) ;;
+    *)
+      sweep="${AI_TODO_TMUX_SOCKET:+AI_TODO_TMUX_SOCKET=$AI_TODO_TMUX_SOCKET }$self --sweep-worker-confs"
+      if ! tmux_cmd show-hooks -g session-closed 2>/dev/null | grep -qF -- "$sweep"; then
+        tmux_cmd set-hook -ga session-closed "run-shell -b \"$sweep\"" 2>/dev/null || true
+      fi
+      ;;
+  esac
   # tmux accepts the spawn before the sandbox and CLI finish starting.
   # A new Claude worker with an initial prompt must record it before we acknowledge launch.
   startup_deadline=$(( $(date +%s) + 25 ))

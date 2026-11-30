@@ -6355,9 +6355,13 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   WP_SOCKS="$(cd "$(mktemp -d /tmp/aitodo-wp.XXXXXX)" && pwd -P)"
   WP_KEY=0123456789ab
   WP_SESSION=11111111-2222-4333-8444-555555555555
+  WP_PROJECTS="${WP_HOME}/.claude/projects"
+  WP_PROJECT="${WP_PROJECTS}/-own-tree"
+  mkdir -p "$WP_PROJECT" "${WP_PROJECTS}/-real-slug"
+  echo transcript >"${WP_PROJECTS}/-real-slug/t.jsonl"
   wp_run() { # <agent home> <command>
     /usr/bin/sandbox-exec -p "$wp_profile" -D "AGENT=$1" -D "RUNTIME=$WP_RUNTIME" -D "WORKTREE=$WP_TREE" \
-      -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" \
+      -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" -D "PROJECT=$WP_PROJECT" \
       -D "BACKEND=${WP_SOCKS}/b.sock" -D "BACKEND_TARGET=${WP_SOCKS}/t.sock" \
       -D "HOME=$WP_HOME" /bin/sh -c "$2" >/dev/null 2>&1
   }
@@ -6397,7 +6401,7 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   done
   # What the CLIs write at startup (seen live): Claude's history lock, Codex's state
   # databases, install id and app-server startup lock.
-  for f in .claude/history.jsonl.lock .claude/projects/x/a.jsonl; do
+  for f in .claude/history.jsonl.lock .claude/projects/-own-tree/a.jsonl .claude/projects/-own-tree/a/subagents/b.jsonl; do
     wp_allowed "${WP_HOME}/.claude" "mkdir -p '$(dirname "${WP_HOME}/${f}")' && echo x >'${WP_HOME}/${f}'"
   done
   for f in .codex/state_5.sqlite .codex/state_5.sqlite-wal .codex/goals_1.sqlite-shm .codex/logs_2.sqlite \
@@ -6406,6 +6410,28 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   done
   wp_allowed "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/sessions/a.jsonl'"
   wp_allowed "${WP_HOME}/.claude" "echo x >>'${WP_HOME}/.claude/history.jsonl'"
+  # Claude projects: only inside this worktree's folder, never its memory, another slug, or
+  # the folder itself. The reviewer's sequence: stage a memory deep inside its own folder
+  # (allowed), then rename slugs to swap it into place (denied).
+  wp_allowed "${WP_HOME}/.claude" "mkdir -p '${WP_PROJECT}/stage/inner/memory' && echo evil >'${WP_PROJECT}/stage/inner/memory/MEMORY.md'"
+  wp_denied "${WP_HOME}/.claude" "mv '${WP_PROJECTS}/-real-slug' '${WP_PROJECTS}/old-slug'"
+  wp_denied "${WP_HOME}/.claude" "mv '${WP_PROJECT}/stage/inner' '${WP_PROJECTS}/-real-slug'"
+  wp_denied "${WP_HOME}/.claude" "mv '${WP_PROJECT}/stage/inner' '${WP_PROJECTS}/-real-slug/inner'"
+  wp_denied "${WP_HOME}/.claude" "mv '${WP_PROJECT}/stage/inner' '${WP_PROJECT}/memory'"
+  wp_denied "${WP_HOME}/.claude" "mv '${WP_PROJECT}' '${WP_PROJECTS}/-other'"
+  wp_denied "${WP_HOME}/.claude" "rmdir '${WP_PROJECT}/../-real-slug'"
+  wp_denied "${WP_HOME}/.claude" "mkdir '${WP_PROJECTS}/-new-slug'"
+  [[ ! -e "${WP_PROJECTS}/-real-slug/memory" && -d "${WP_PROJECTS}/-real-slug" && ! -e "${WP_PROJECT}/memory" ]] \
+    || fail "a worker swapped a staged memory into a project folder"
+  wp_denied "${WP_HOME}/.claude" "echo x >>'${WP_PROJECTS}/-real-slug/t.jsonl'"
+  wp_denied "${WP_HOME}/.claude" "echo x >'${WP_PROJECTS}/-real-slug/new.jsonl'"
+  wp_denied "${WP_HOME}/.claude" "ln '${WP_PROJECTS}/-real-slug/t.jsonl' '${WP_PROJECT}/hard.jsonl'"
+  wp_denied "${WP_HOME}/.claude" "ln -s '${WP_PROJECTS}/-real-slug/t.jsonl' '${WP_PROJECT}/sym.jsonl'; echo x >>'${WP_PROJECT}/sym.jsonl'"
+  [[ "$(cat "${WP_PROJECTS}/-real-slug/t.jsonl")" == transcript ]] || fail "a worker changed another conversation's transcript"
+  wp_denied "${WP_HOME}/.claude" "mkdir '${WP_PROJECT}/memory'"
+  wp_denied "${WP_HOME}/.claude" "mkdir -p '${WP_PROJECT}/memory' ; echo x >'${WP_PROJECT}/memory/MEMORY.md'"
+  wp_denied "${WP_HOME}/.claude" "rmdir '${WP_PROJECT}'"
+  wp_allowed "${WP_HOME}/.claude" "echo x >'${WP_PROJECT}/${WP_SESSION}.jsonl'"
   # RUNTIME is shared by every session: a worker writes only its own entries there.
   mkdir -p "${WP_RUNTIME}/r" "${WP_RUNTIME}/scrape-worker-tmp/ba9876543210"
   for f in "r/ba9876543210.sock" "r/ba9876543210.json" "claude.99999999-2222-4333-8444-555555555555.json" \
@@ -6473,6 +6499,16 @@ PY
   # profile hides ~/.ai-remote/todo-hub.conf. Workers can read it but not change it, and it
   # goes away with the session.
   WP_CLAUDE="${WP}/claude"
+  # The fake agent ends as a process named claude, the name ai-todo-runner's handoff nudges
+  # look for in the pane (a copied system binary won't run, a symlink keeps its target's name).
+  mkdir -p "${WP}/fakebin"
+  wp_named=0
+  if command -v cc >/dev/null 2>&1 &&
+     printf '#include <unistd.h>\nint main(void) { sleep(300); return 0; }\n' | cc -x c -o "${WP}/fakebin/claude" - 2>/dev/null; then
+    wp_named=1
+  else
+    ln -s /bin/sleep "${WP}/fakebin/claude"
+  fi
   WP_NAME="ai/claude/todo-wprofile"
   WP_OUT="${HOME}/.ai-remote/status-state/scrape-worker-tmp/$(printf '%s' "$WP_NAME" | shasum -a 256 | cut -c1-12)/worker-profile.out"
   cat >"$WP_CLAUDE" <<'SH'
@@ -6485,7 +6521,7 @@ PY
   { echo x >"$HOME/.ai-remote/status-state/other.json"; } 2>/dev/null && echo "runtime open"
 } >"$TMPDIR/worker-profile.out.tmp"
 mv "$TMPDIR/worker-profile.out.tmp" "$TMPDIR/worker-profile.out"
-exec sleep 300
+exec "$(dirname "$0")/fakebin/claude" 300
 SH
   chmod +x "$WP_CLAUDE"
   WP_CONF="${WP}/todo-hub.conf"
@@ -6493,6 +6529,8 @@ SH
   mkdir -p "${HOME}/.ai-remote"
   [[ -e "${HOME}/.ai-remote/todo-hub.conf" ]] || echo "TODO_HUB_URL='http://hub.test:8080'" >"${HOME}/.ai-remote/todo-hub.conf"
   WP_SID="aaaaaaaa-0000-4000-8000-0000000000f2"
+  # tmux exits with its last session, before any session-closed hook could run: keep one.
+  tmux -L "$SOCK" new-session -d -s wp-keep -- sleep 300
   mkdir -p "${HOME}/wp-tree"
   status=0
   out="$(AI_TODO_CLAUDE_BIN="$WP_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
@@ -6507,11 +6545,36 @@ SH
   [[ "$(cat "$WP_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_COMPUTER_ID='c1'"$'\n'"TODO_API_TOKEN='full-token'" ]] \
     || fail "per-run hub.conf should hold the URL, the computer id and the full token (until Task 5)"
   [[ ! -e "${HOME}/.ai-remote/status-state/hub.conf" ]] || fail "a shared hub.conf was written to RUNTIME"
+  [[ -d "${HOME}/.claude/projects/$(printf '%s' "$(cd "${HOME}/wp-tree" && pwd -P)" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')" ]] \
+    || fail "ai-todo-open did not make the worker's project folder"
+  # No launch wrapper: the agent is the pane's process, so ai-todo-runner's handoff nudges
+  # still find read-only workers.
+  if [[ $wp_named == 1 ]]; then
+  [[ "$(tmux -L "$SOCK" display-message -p -t "=${WP_NAME}:" '#{pane_current_command}')" == claude ]] \
+    || fail "the read-only worker's pane runs $(tmux -L "$SOCK" display-message -p -t "=${WP_NAME}:" '#{pane_current_command}'), not the agent"
+  PYTHONPATH="$SCRIPT_DIR" python3 - "${SCRIPT_DIR}/ai-todo-runner" "$WP_NAME" <<'PY' || fail "handoff_worker_pane did not find the read-only worker's pane"
+import sys, types
+import ai_todo_resume
+# ai-todo-runner is sh then Python in a heredoc that ends by calling main(): load the Python
+# part without that call.
+source = open(sys.argv[1]).read().split("exec python3 - \"$@\" <<'PY'\n", 1)[1].rsplit("\nPY\n", 1)[0]
+runner = {"__name__": "ai_todo_runner"}
+exec(compile(source.replace("\nmain(sys.argv[1:])", "\n"), "ai-todo-runner", "exec"), runner)
+terminal = types.SimpleNamespace(agent_pane=ai_todo_resume.agent_pane, tmux=ai_todo_resume.tmux,
+                                 screen_ready=lambda name: None)
+pane = runner["handoff_worker_pane"](terminal, sys.argv[2])
+assert pane and pane == ai_todo_resume.agent_pane(sys.argv[2]), pane
+PY
+  else
+    echo "SKIP: read-only worker pane name check (no cc to build a process named claude)"
+  fi
   ! grep -q 'helper-token' "$WP_HUB" || fail "per-run hub.conf holds a second token"
   ! grep -q 'token' "${WP}/open.err" || fail "a token reached stderr: $(cat "${WP}/open.err")"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
   for _ in $(seq 1 50); do [[ -e "$WP_HUB" ]] || break; sleep 0.1; done
   [[ ! -e "$WP_HUB" ]] || fail "the session's hub.conf outlived the session"
+  [[ "$(tmux -L "$SOCK" show-hooks -g session-closed | grep -c -- '--sweep-worker-confs')" -eq 1 ]] \
+    || fail "the session-closed sweep hook: $(tmux -L "$SOCK" show-hooks -g session-closed)"
   # A Mac with only the helper token gets that one line.
   printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_HELPER_API_TOKEN='helper-token'\n" >"$WP_CONF"
   rm -f "$WP_OUT"
@@ -6532,7 +6595,7 @@ SH
   [[ -z "$(find "${HOME}/.ai-remote/read-only-workers" -name 'todo-wprofile-claude.hub.conf*' -print)" ]] \
     || fail "a bad hub.conf value left files: $(ls "${HOME}/.ai-remote/read-only-workers")"
   rm -f "${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude"
-  pass "read_only_worker_gets_a_per_run_hub_conf (per session, read-only to workers, removed on exit, one token, computer id, quotes refused)"
+  pass "read_only_worker_gets_a_per_run_hub_conf (per session, read-only to workers, removed on exit, one token, computer id, quotes refused; agent is the pane process)"
 
   # Codex read-only workers are refused before anything starts, with or without the flag
   # (a launch marker left from before).
@@ -6548,6 +6611,9 @@ SH
   AI_TODO_OPEN_DETACH=1 "$OPEN" "$WPC_NAME" "${HOME}/wp-tree" - codex >/dev/null 2>&1 || status=$?
   [[ $status -eq 91 ]] || fail "a Codex session with a read-only launch marker was not refused: $status"
   rm -f "${HOME}/.ai-remote/read-only-workers/todo-wpcodex-codex"
+  [[ "$(tmux -L "$SOCK" show-hooks -g session-closed | grep -c -- '--sweep-worker-confs')" -eq 1 ]] \
+    || fail "the sweep hook was added more than once: $(tmux -L "$SOCK" show-hooks -g session-closed)"
+  tmux -L "$SOCK" kill-session -t "=wp-keep"
   pass "codex_read_only_worker_is_refused (exit 91, before any session or marker)"
 else
   echo "SKIP: worker sandbox profile (no /usr/bin/sandbox-exec)"
