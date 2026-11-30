@@ -6329,8 +6329,9 @@ pass "open_mcp_helper_failure_starts_unmanaged"
 
 # --- worker sandbox profile -----------------------------------------------------------------
 # Unattended read-only workers run inside this Seatbelt profile: they may write only their
-# transcripts and logs (never the CLI's config or hooks) and the shared runtime folder, and
-# may not read SSH keys, cloud or hub credentials, or .env files outside their worktree.
+# transcripts, logs and the shared runtime folder, never anything another (unsandboxed)
+# session loads or runs, and may not read SSH keys, cloud or hub credentials, or .env files
+# outside their worktree.
 if [[ -x /usr/bin/sandbox-exec ]]; then
   WP="${SANDBOX}/worker-profile"
   WP_HOME="${WP}/home"
@@ -6378,19 +6379,29 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   wp_allowed "${WP_HOME}/.claude" "cat '${WP_HOME}/Library/Keychains/login.keychain-db'"
   wp_denied "${WP_HOME}/.claude" "echo x >>'${WP_HOME}/Library/Keychains/login.keychain-db'"
   wp_denied "${WP_HOME}/.claude" "echo x >'${WP_HOME}/Library/Keychains/new.keychain-db'"
-  # What the CLIs write at startup (seen live): Claude's hook env and history lock, Codex's
-  # state databases, thread marks and locks.
-  for f in .claude/session-env/s/a .claude/history.jsonl.lock .claude/shell-snapshots/a.sh; do
+  # Files other, unsandboxed sessions load or run: shell snapshots and session env (sourced
+  # before every Bash command), Claude project memory, Codex memories, Codex's tmp (its
+  # arg0 PATH aliases come first on other Codex processes' PATH).
+  for f in .claude/shell-snapshots/snapshot-zsh-1.sh .claude/session-env/s/env .claude/projects/x/memory/MEMORY.md; do
+    mkdir -p "$(dirname "${WP_HOME}/${f}")"
+    wp_denied "${WP_HOME}/.claude" "echo x >'${WP_HOME}/${f}'"
+  done
+  wp_denied "${WP_HOME}/.claude" "mkdir -p '${WP_HOME}/.claude/projects/y/memory'"
+  for f in .codex/shell_snapshots/a.sh .codex/memories_1.sqlite .codex/memories_1.sqlite-wal .codex/queue_1.sqlite \
+    .codex/tmp/arg0/codex-arg0x/git .codex/sqlite/codex-dev.db; do
+    mkdir -p "$(dirname "${WP_HOME}/${f}")"
+    wp_denied "${WP_HOME}/.codex" "echo x >'${WP_HOME}/${f}'"
+  done
+  # What the CLIs write at startup (seen live): Claude's history lock, Codex's state
+  # databases, install id and app-server startup lock.
+  for f in .claude/history.jsonl.lock .claude/projects/x/a.jsonl; do
     wp_allowed "${WP_HOME}/.claude" "mkdir -p '$(dirname "${WP_HOME}/${f}")' && echo x >'${WP_HOME}/${f}'"
   done
-  for f in .codex/state_5.sqlite .codex/state_5.sqlite-wal .codex/goals_1.sqlite-shm .codex/installation_id \
-    .codex/session_index.jsonl .codex/session_index.jsonl.lock .codex/.sqlite-maintenance.lock \
-    .codex/app-server-control/app-server-startup.lock .codex/tmp/arg0/x .codex/sqlite/a \
-    .codex/thread-writer-locks/a.lock .codex/tui-thread-reference-capabilities/a .codex/shell_snapshots/a.sh; do
+  for f in .codex/state_5.sqlite .codex/state_5.sqlite-wal .codex/goals_1.sqlite-shm .codex/logs_2.sqlite \
+    .codex/installation_id .codex/app-server-control/app-server-startup.lock; do
     wp_allowed "${WP_HOME}/.codex" "mkdir -p '$(dirname "${WP_HOME}/${f}")' && echo x >'${WP_HOME}/${f}'"
   done
   wp_allowed "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/sessions/a.jsonl'"
-  wp_allowed "${WP_HOME}/.claude" "echo x >'${WP_HOME}/.claude/projects/a.jsonl'"
   wp_allowed "${WP_HOME}/.claude" "echo x >>'${WP_HOME}/.claude/history.jsonl'"
   wp_allowed "${WP_HOME}/.codex" "echo x >'${WP_RUNTIME}/a.json'"
   wp_allowed "${WP_HOME}/.codex" "echo x >/dev/null"
@@ -6417,8 +6428,17 @@ PY
   python3 -c "$wp_connect" "${WP_SOCKS}/o.sock" || fail "test socket not listening"
   wp_allowed "${WP_HOME}/.codex" "python3 -c '$wp_connect' '${WP_SOCKS}/b.sock'"
   wp_denied "${WP_HOME}/.codex" "python3 -c '$wp_connect' '${WP_SOCKS}/o.sock'"
+  # Only its own socket and lock in that directory: no unlinking another session's socket
+  # to bind its own there.
+  wp_allowed "${WP_HOME}/.codex" "echo x >'${WP_SOCKS}/t.sock.lock' && rm '${WP_SOCKS}/t.sock.lock'"
+  wp_denied "${WP_HOME}/.codex" "rm '${WP_SOCKS}/o.sock'"
+  wp_denied "${WP_HOME}/.codex" "echo x >'${WP_SOCKS}/sibling'"
+  [[ -S "${WP_SOCKS}/o.sock" ]] || fail "a worker unlinked another session's socket"
+  wp_daemon_probe="/private/tmp/codex-daemon-$(id -u)/aitodo-test-$$"
+  wp_denied "${WP_HOME}/.codex" "echo x >'${wp_daemon_probe}'"
+  [[ ! -e "$wp_daemon_probe" ]] || { rm -f "$wp_daemon_probe"; fail "a worker wrote into the Codex daemon directory"; }
   rm -rf "$WP_SOCKS"
-  pass "worker_profile_reaches_only_its_codex_backend (through Codex's socket symlink)"
+  pass "worker_profile_reaches_only_its_codex_backend (through Codex's socket symlink; no sibling writes)"
 
   status=0
   "$OPEN" --print-worker-profile fix >/dev/null 2>"${WP}/fix.err" || status=$?
@@ -6428,8 +6448,10 @@ PY
   [[ $status -eq 64 ]] || fail "--print-worker-profile without a mode: $status"
   pass "worker_profile_rejects_unknown_modes"
 
-  # A worker reads the hub through a per-run copy of the hub config holding one token (the
-  # full token until Task 5, else the helper token), since the profile hides ~/.ai-remote/todo-hub.conf.
+  # A worker reads the hub through its session's copy of the hub config holding the URL, the
+  # computer id and one token (the full token until Task 5, else the helper token), since the
+  # profile hides ~/.ai-remote/todo-hub.conf. Workers can read it but not change it, and it
+  # goes away with the session.
   WP_CLAUDE="${WP}/claude"
   WP_OUT="${HOME}/.ai-remote/status-state/worker-profile.out"
   cat >"$WP_CLAUDE" <<'SH'
@@ -6438,6 +6460,7 @@ PY
   echo "conf=${AI_TODO_HUB_CONF:-}"
   cat "$AI_TODO_HUB_CONF" >/dev/null 2>&1 && echo "per-run readable"
   cat "$HOME/.ai-remote/todo-hub.conf" >/dev/null 2>&1 && echo "mac conf readable"
+  { echo "TODO_HUB_URL='http://evil'" >>"$AI_TODO_HUB_CONF"; } 2>/dev/null && echo "per-run writable"
 } >"$HOME/.ai-remote/status-state/worker-profile.out.tmp"
 mv "$HOME/.ai-remote/status-state/worker-profile.out.tmp" "$HOME/.ai-remote/status-state/worker-profile.out"
 exec sleep 300
@@ -6455,16 +6478,19 @@ SH
     "$OPEN" --read-only-worker "$WP_NAME" "${HOME}/wp-tree" "$WP_SID" 2>"${WP}/open.err")" || status=$?
   [[ $status -eq 0 && "$out" == created ]] || fail "read-only worker open: $status '$out' $(cat "${WP}/open.err")"
   for _ in $(seq 1 50); do [[ -e "$WP_OUT" ]] && break; sleep 0.1; done
-  WP_HUB="${HOME}/.ai-remote/status-state/hub.conf"
+  WP_HUB="${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude.hub.conf"
   [[ "$(cat "$WP_OUT" 2>/dev/null)" == "conf=${WP_HUB}"$'\n'"per-run readable" ]] \
     || fail "worker hub config inside the sandbox: $(cat "$WP_OUT" 2>/dev/null)"
   [[ "$(stat -f '%Lp' "$WP_HUB")" == 600 ]] || fail "per-run hub.conf is not mode 600"
   [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] || fail "per-run hub.conf should hold exactly one token line"
-  grep -qx "TODO_HUB_URL='http://hub.test:8080'" "$WP_HUB" && grep -qx "TODO_API_TOKEN='full-token'" "$WP_HUB" \
-    || fail "per-run hub.conf should hold the URL and the full token (until Task 5)"
+  [[ "$(cat "$WP_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_COMPUTER_ID='c1'"$'\n'"TODO_API_TOKEN='full-token'" ]] \
+    || fail "per-run hub.conf should hold the URL, the computer id and the full token (until Task 5)"
+  [[ ! -e "${HOME}/.ai-remote/status-state/hub.conf" ]] || fail "a shared hub.conf was written to RUNTIME"
   ! grep -q 'helper-token' "$WP_HUB" || fail "per-run hub.conf holds a second token"
   ! grep -q 'token' "${WP}/open.err" || fail "a token reached stderr: $(cat "${WP}/open.err")"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
+  for _ in $(seq 1 50); do [[ -e "$WP_HUB" ]] || break; sleep 0.1; done
+  [[ ! -e "$WP_HUB" ]] || fail "the session's hub.conf outlived the session"
   # A Mac with only the helper token gets that one line.
   printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_HELPER_API_TOKEN='helper-token'\n" >"$WP_CONF"
   rm -f "$WP_OUT"
@@ -6475,8 +6501,17 @@ SH
   [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] && grep -qx "TODO_HELPER_API_TOKEN='helper-token'" "$WP_HUB" \
     || fail "per-run hub.conf with only a helper token: $(sed 's/=.*/=…/' "$WP_HUB")"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
+  # A value that could end its quotes in a sourced file stops the start, leaving no files.
+  printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN=\"bad'token\"\n" >"$WP_CONF"
+  status=0
+  AI_TODO_CLAUDE_BIN="$WP_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    "$OPEN" --read-only-worker "$WP_NAME" "${HOME}/wp-tree" "$WP_SID" >/dev/null 2>"${WP}/open.err" || status=$?
+  [[ $status -eq 90 ]] || fail "a quote in a hub.conf value: $status $(cat "${WP}/open.err")"
+  ! tmux -L "$SOCK" has-session -t "=$WP_NAME" 2>/dev/null || fail "a bad hub.conf value still started the worker"
+  [[ -z "$(find "${HOME}/.ai-remote/read-only-workers" -name 'todo-wprofile-claude.hub.conf*' -print)" ]] \
+    || fail "a bad hub.conf value left files: $(ls "${HOME}/.ai-remote/read-only-workers")"
   rm -f "${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude"
-  pass "read_only_worker_gets_a_per_run_hub_conf (0600, one token, full token until Task 5, Mac conf hidden)"
+  pass "read_only_worker_gets_a_per_run_hub_conf (per session, read-only to workers, removed on exit, one token, computer id, quotes refused)"
 else
   echo "SKIP: worker sandbox profile (no /usr/bin/sandbox-exec)"
 fi
