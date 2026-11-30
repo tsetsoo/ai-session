@@ -6532,6 +6532,8 @@ PY
   cat "$HOME/.ai-remote/todo-hub.conf" >/dev/null 2>&1 && echo "mac conf readable"
   { echo "TODO_HUB_URL='http://evil'" >>"$AI_TODO_HUB_CONF"; } 2>/dev/null && echo "per-run writable"
   { echo x >"$HOME/.ai-remote/status-state/other.json"; } 2>/dev/null && echo "runtime open"
+  { echo x >"$HOME/.claude/projects/$(pwd -P | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')/probe.jsonl"; } 2>/dev/null \
+    && echo "project writable"
 } >"$TMPDIR/worker-profile.out.tmp"
 mv "$TMPDIR/worker-profile.out.tmp" "$TMPDIR/worker-profile.out"
 exec "$(dirname "$0")/fakebin/claude" 300
@@ -6551,7 +6553,7 @@ SH
   [[ $status -eq 0 && "$out" == created ]] || fail "read-only worker open: $status '$out' $(cat "${WP}/open.err")"
   for _ in $(seq 1 50); do [[ -e "$WP_OUT" ]] && break; sleep 0.1; done
   WP_HUB="${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude.hub.conf"
-  [[ "$(cat "$WP_OUT" 2>/dev/null)" == "conf=${WP_HUB}"$'\n'"per-run readable" ]] \
+  [[ "$(cat "$WP_OUT" 2>/dev/null)" == "conf=${WP_HUB}"$'\n'"per-run readable"$'\n'"project writable" ]] \
     || fail "worker hub config inside the sandbox: $(cat "$WP_OUT" 2>/dev/null)"
   [[ "$(stat -f '%Lp' "$WP_HUB")" == 600 ]] || fail "per-run hub.conf is not mode 600"
   [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] || fail "per-run hub.conf should hold exactly one token line"
@@ -6598,6 +6600,19 @@ PY
   [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] && grep -qx "TODO_HELPER_API_TOKEN='helper-token'" "$WP_HUB" \
     || fail "per-run hub.conf with only a helper token: $(sed 's/=.*/=…/' "$WP_HUB")"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
+  # Seatbelt matches real paths. Started through a symlinked HOME, AGENT, RUNTIME and PROJECT
+  # still go in as real paths, so the worker can write its TMPDIR (in RUNTIME) and its own
+  # project folder.
+  ln -s "$HOME" "${WP}/home-link"
+  rm -f "$WP_OUT"
+  status=0
+  HOME="${WP}/home-link" AI_TODO_CLAUDE_BIN="$WP_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    "$OPEN" --read-only-worker "$WP_NAME" "${WP}/home-link/wp-tree" "$WP_SID" >/dev/null 2>"${WP}/open.err" || status=$?
+  [[ $status -eq 0 ]] || fail "read-only worker through a symlinked HOME: $status $(cat "${WP}/open.err")"
+  for _ in $(seq 1 50); do [[ -e "$WP_OUT" ]] && break; sleep 0.1; done
+  grep -qx "project writable" "$WP_OUT" 2>/dev/null \
+    || fail "a worker started through a symlinked HOME lost its runtime or project writes: $(cat "$WP_OUT" 2>/dev/null)"
+  tmux -L "$SOCK" kill-session -t "=$WP_NAME"
   # A value that could end its quotes in a sourced file stops the start, leaving no files.
   printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN=\"bad'token\"\n" >"$WP_CONF"
   status=0
@@ -6608,7 +6623,7 @@ PY
   [[ -z "$(find "${HOME}/.ai-remote/read-only-workers" -name 'todo-wprofile-claude.hub.conf*' -print)" ]] \
     || fail "a bad hub.conf value left files: $(ls "${HOME}/.ai-remote/read-only-workers")"
   rm -f "${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude"
-  pass "read_only_worker_gets_a_per_run_hub_conf (per session, read-only to workers, removed on exit, one token, computer id, quotes refused; agent is the pane process)"
+  pass "read_only_worker_gets_a_per_run_hub_conf (per session, read-only to workers, removed on exit, one token, computer id, quotes refused; agent is the pane process; real paths through a symlinked HOME)"
 
   # Codex read-only workers are refused before anything starts, with or without the flag
   # (a launch marker left from before).

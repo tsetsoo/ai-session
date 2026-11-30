@@ -1040,9 +1040,18 @@ if [ "$read_only_worker" = 1 ]; then
   fi
   worker_cwd=$(cd "$cwd" && pwd -P)
   worker_home=$(cd "$HOME" && pwd -P)
+  # Seatbelt matches real paths: resolve every path parameter, as for HOME and WORKTREE.
+  # RUNTIME exists (worker_temp was made inside it); the agent home is made if missing.
+  worker_runtime_real=$(cd "$worker_runtime" && pwd -P)
+  mkdir -p "$worker_agent_home"
+  worker_agent_home=$(cd "$worker_agent_home" && pwd -P)
   # Claude's project folder for this worktree: the path with every other character a '-'.
   worker_project="$worker_agent_home/projects/$(printf '%s' "$worker_cwd" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
-  [ "$tool" != claude ] || mkdir -p "$worker_project"
+  if [ "$tool" = claude ]; then
+    mkdir -p "$worker_project"
+    worker_project=$(cd "$worker_project" && pwd -P)
+  fi
+  # The socket keeps the path Codex is given: BACKEND_TARGET is a hash of that exact string.
   worker_socket="$worker_runtime/r/$worker_key.sock"
   worker_socket_target="/private/tmp/codex-daemon-$(id -u)/$(printf '%s' "$worker_socket" | shasum -a 256 | cut -c1-64)"
   # Codex creates this directory when missing; the worker may write only its own socket in it.
@@ -1051,7 +1060,7 @@ if [ "$read_only_worker" = 1 ]; then
   set -- env "AI_TODO_READ_ONLY_WORKER=1" "AI_TODO_TMUX_SESSION=$name" \
     "AI_TODO_HUB_CONF=$worker_hub_conf" \
     "TMPDIR=$worker_temp" "CLAUDE_CODE_TMPDIR=$worker_temp" /usr/bin/sandbox-exec \
-    -D "AGENT=$worker_agent_home" -D "RUNTIME=$worker_runtime" \
+    -D "AGENT=$worker_agent_home" -D "RUNTIME=$worker_runtime_real" \
     -D "RUNTIME_KEY=$worker_key" -D "SESSION=$sid" -D "PROJECT=$worker_project" \
     -D "WORKTREE=$worker_cwd" -D "BACKEND=$worker_socket" \
     -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
