@@ -181,6 +181,15 @@ PROFILE
   (subpath (string-append (param "HOME") "/.aws"))
   (subpath (string-append (param "HOME") "/.config/gh"))
   (literal (string-append (param "HOME") "/.netrc"))
+  ; CLI logins. Codex read-only workers are refused (exit 91), so nothing needs Codex's
+  ; auth.json yet; a future per-worker CODEX_HOME needs its own auth, not this file.
+  (literal (string-append (param "HOME") "/.codex/auth.json"))
+  (literal (string-append (param "HOME") "/.claude/.credentials.json"))
+  (subpath (string-append (param "HOME") "/.config/gcloud"))
+  (literal (string-append (param "HOME") "/.docker/config.json"))
+  (literal (string-append (param "HOME") "/.npmrc"))
+  (subpath (string-append (param "HOME") "/.kube"))
+  (subpath (string-append (param "HOME") "/.gnupg"))
   (require-all
     (subpath (string-append (param "HOME") "/Library/Keychains"))
     (require-not (literal (string-append (param "HOME") "/Library/Keychains")))
@@ -190,6 +199,9 @@ PROFILE
   (literal (string-append (param "HOME") "/.ai-remote/mcp/env"))
   (require-all
     (regex #"/\.env(\..*)?$")
+    (require-not (subpath (param "WORKTREE"))))
+  (require-all
+    (regex #"/\.envrc$")
     (require-not (subpath (param "WORKTREE")))))
 PROFILE
 }
