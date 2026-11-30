@@ -1740,8 +1740,13 @@ def pane_identity(pane):
     return None
 
 
+APPROVAL_KEYS = frozenset({"1", "2", "3", "y", "n", "Escape"})
+
+
 def send_approval_keys(tmux_name, key, tool, pane):
     """Delivers to the recorded agent pane, even if another pane is active."""
+    if key not in APPROVAL_KEYS:
+        return "release"
     if not isinstance(pane, list) or len(pane) != 5 or pane[0] != tmux_name or pane_identity(pane[1]) != pane:
         return "release"
     try:

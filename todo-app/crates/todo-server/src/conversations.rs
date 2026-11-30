@@ -1862,11 +1862,20 @@ pub struct ClaimApprovalRequest {
     pub prompt_id: Option<String>,
 }
 
+/// The only keys the hub will queue for the host to type into an agent's tmux pane.
+const APPROVAL_KEYS: [&str; 6] = ["1", "2", "3", "y", "n", "Escape"];
+
 fn approve_conversation_id(
     conn: &Connection,
     id: &str,
     request: &ApproveConversationRequest,
 ) -> Result<(String, String), OpenError> {
+    if request.text.is_some() {
+        return Err(OpenError::BadRequest("text is not accepted"));
+    }
+    if request.key.as_deref().is_some_and(|k| !APPROVAL_KEYS.contains(&k)) {
+        return Err(OpenError::BadRequest("key is not an approval key"));
+    }
     type ApprovalPrompt = (String, String, i64, Option<String>, Option<String>);
     let row: Option<ApprovalPrompt> = conn
         .query_row(
@@ -1898,7 +1907,6 @@ fn approve_conversation_id(
     };
     let payload = serde_json::json!({
         "key": key,
-        "text": request.text,
         "approved_at": chrono::Utc::now().to_rfc3339(),
         "status_revision": request.status_revision
     })
@@ -3722,6 +3730,77 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn approve_rejects_key_outside_allowlist() {
+        let (_db, pool) = crate::test_support::pool("approve-bad-key");
+        let source = source_in_worktree(&pool).await;
+        let id = source["id"].as_str().unwrap();
+        let (status, _) = post_json(
+            &pool,
+            "/api/conversations/status",
+            serde_json::json!({"session_id": source["session_id"], "tool": "claude", "status": "waiting"}),
+        )
+        .await;
+        assert_eq!(status, actix_web::http::StatusCode::NO_CONTENT);
+        let (status, resp) = post_json(
+            &pool,
+            &format!("/api/conversations/{id}/approve"),
+            serde_json::json!({"key": "custom-key"}),
+        )
+        .await;
+        assert_eq!(status, actix_web::http::StatusCode::BAD_REQUEST, "{resp}");
+    }
+
+    #[actix_web::test]
+    async fn approve_rejects_text_field() {
+        let (_db, pool) = crate::test_support::pool("approve-text");
+        let source = source_in_worktree(&pool).await;
+        let id = source["id"].as_str().unwrap();
+        let (status, _) = post_json(
+            &pool,
+            "/api/conversations/status",
+            serde_json::json!({"session_id": source["session_id"], "tool": "claude", "status": "waiting"}),
+        )
+        .await;
+        assert_eq!(status, actix_web::http::StatusCode::NO_CONTENT);
+        let (status, resp) = post_json(
+            &pool,
+            &format!("/api/conversations/{id}/approve"),
+            serde_json::json!({"text": "anything"}),
+        )
+        .await;
+        assert_eq!(status, actix_web::http::StatusCode::BAD_REQUEST, "{resp}");
+    }
+
+    #[actix_web::test]
+    async fn approve_accepts_allowlisted_key() {
+        let (_db, pool) = crate::test_support::pool("approve-good-key");
+        let source = source_in_worktree(&pool).await;
+        let id = source["id"].as_str().unwrap();
+        let (status, _) = post_json(
+            &pool,
+            "/api/conversations/status",
+            serde_json::json!({"session_id": source["session_id"], "tool": "claude", "status": "waiting"}),
+        )
+        .await;
+        assert_eq!(status, actix_web::http::StatusCode::NO_CONTENT);
+        let (status, resp) = post_json(
+            &pool,
+            &format!("/api/conversations/{id}/approve"),
+            serde_json::json!({"key": "2"}),
+        )
+        .await;
+        assert_eq!(status, actix_web::http::StatusCode::OK, "{resp}");
+        let (status, resp) = post_json(
+            &pool,
+            "/api/conversations/approve",
+            serde_json::json!({"tool": "claude", "session_id": source["session_id"]}),
+        )
+        .await;
+        assert_eq!(status, actix_web::http::StatusCode::OK, "{resp}");
+        assert_eq!(resp["key"], "2");
+    }
+
+    #[actix_web::test]
     async fn conversation_approval_queue_and_claim() {
         let (_db, pool) = crate::test_support::pool("approve");
         let source = source_in_worktree(&pool).await;
@@ -3806,11 +3885,11 @@ mod tests {
         let (status, resp) = post_json(
             &pool,
             "/api/todos/t1/approve",
-            serde_json::json!({"key": "custom-key"}),
+            serde_json::json!({"key": "2"}),
         )
         .await;
         assert_eq!(status, actix_web::http::StatusCode::OK, "{resp}");
-        assert_eq!(resp["key"], "custom-key");
+        assert_eq!(resp["key"], "2");
 
         // Claim again
         let (status, resp) = post_json(
@@ -3824,6 +3903,6 @@ mod tests {
         .await;
         assert_eq!(status, actix_web::http::StatusCode::OK, "{resp}");
         assert_eq!(resp["approved"], true);
-        assert_eq!(resp["key"], "custom-key");
+        assert_eq!(resp["key"], "2");
     }
 }
