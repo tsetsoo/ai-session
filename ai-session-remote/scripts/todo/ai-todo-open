@@ -79,6 +79,7 @@
 #   AI_TODO_WORKSPACE_BIN  ai-todo-workspace path instead of the one next to this script
 #   AI_TODO_HUB_CONF     hub config instead of ~/.ai-remote/todo-hub.conf (for --mcp reports)
 #   AI_TODO_MCP_REPORT_DELAY  seconds between --mcp report attempts after a 404 (default 2)
+#   --print-worker-profile <mode>  print the worker Seatbelt profile (read-only) and exit
 set -eu
 
 # Tool directories a non-interactive SSH session often lacks, ahead of the rest, each
@@ -103,6 +104,84 @@ unset ai_path ai_ifs ai_dir
 usage() {
   echo "usage: $0 [--mcp <names>] [--worktree <folder> <branch>] <ai/<tool>/todo-<slug>> <cwd> <session-uuid> [claude|codex|cursor|antigravity]" >&2
   exit 64
+}
+
+# The Seatbelt profile unattended agents run in, on stdout. Its parameters: AGENT (the CLI's
+# config folder), RUNTIME (shared status state), WORKTREE, BACKEND (the Codex runtime socket),
+# BACKEND_TARGET (where Codex really puts that socket: BACKEND is a symlink to
+# /private/tmp/codex-daemon-<uid>/<sha256 of BACKEND>) and HOME, all real paths. Rules are
+# last-match-wins, so the secret denials come last.
+# read-only: writes only the CLI's transcripts, logs and history and RUNTIME; never its
+# config, hooks or the worktree.
+worker_profile() { # <mode>
+  case "$1" in
+    read-only)
+      cat <<'PROFILE'
+(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+  ; Claude and Codex: transcripts, logs, history, hook scratch files.
+  (subpath (string-append (param "AGENT") "/sessions"))
+  (subpath (string-append (param "AGENT") "/projects"))
+  (subpath (string-append (param "AGENT") "/log"))
+  (subpath (string-append (param "AGENT") "/logs"))
+  (subpath (string-append (param "AGENT") "/shell-snapshots"))
+  (subpath (string-append (param "AGENT") "/shell_snapshots"))
+  (subpath (string-append (param "AGENT") "/todos"))
+  (subpath (string-append (param "AGENT") "/session-env"))
+  (literal (string-append (param "AGENT") "/history.jsonl"))
+  (literal (string-append (param "AGENT") "/history.jsonl.lock"))
+  ; Codex: its state databases, thread locks and app-server control files.
+  (subpath (string-append (param "AGENT") "/app-server-control"))
+  (subpath (string-append (param "AGENT") "/tmp"))
+  (subpath (string-append (param "AGENT") "/sqlite"))
+  (subpath (string-append (param "AGENT") "/thread-writer-locks"))
+  (subpath (string-append (param "AGENT") "/tui-thread-reference-capabilities"))
+  (literal (string-append (param "AGENT") "/session_index.jsonl"))
+  (literal (string-append (param "AGENT") "/session_index.jsonl.lock"))
+  (literal (string-append (param "AGENT") "/.sqlite-maintenance.lock"))
+  (literal (string-append (param "AGENT") "/installation_id"))
+  (require-all
+    (subpath (param "AGENT"))
+    (regex (string-append "^" (param "AGENT") "/[^/]+\\.sqlite(-wal|-shm|-journal)?$")))
+  (subpath (param "RUNTIME"))
+  ; The Codex app-server's real socket and lock (BACKEND_TARGET).
+  (regex #"^/private/tmp/codex-daemon-[0-9]+(/|$)")
+  (literal "/dev/null")
+  (regex #"^/dev/(tty|ttys[0-9]+)$"))
+(deny file-write* (subpath (param "WORKTREE")))
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (remote unix-socket (path "/private/var/run/mDNSResponder")))
+(allow network-outbound (remote unix-socket (path (param "BACKEND"))))
+(allow network-outbound (remote unix-socket (path (param "BACKEND_TARGET"))))
+PROFILE
+      ;;
+    *)
+      echo "ai-todo-open: no worker profile for mode '$1' (only read-only)" >&2
+      return 64
+      ;;
+  esac
+  # login.keychain-db stays readable (never writable) for the Claude CLI's login, which
+  # Security.framework reads in-process; its items stay gated by keychain ACLs.
+  cat <<'PROFILE'
+(deny file-write* (subpath (string-append (param "HOME") "/Library/Keychains")))
+(deny file-read* file-write*
+  (subpath (string-append (param "HOME") "/.ssh"))
+  (subpath (string-append (param "HOME") "/.aws"))
+  (subpath (string-append (param "HOME") "/.config/gh"))
+  (literal (string-append (param "HOME") "/.netrc"))
+  (require-all
+    (subpath (string-append (param "HOME") "/Library/Keychains"))
+    (require-not (literal (string-append (param "HOME") "/Library/Keychains")))
+    (require-not (literal (string-append (param "HOME") "/Library/Keychains/login.keychain-db"))))
+  (literal (string-append (param "HOME") "/.ai-remote/todo-hub.conf"))
+  (literal (string-append (param "HOME") "/.ai-remote/watchers/env"))
+  (literal (string-append (param "HOME") "/.ai-remote/mcp/env"))
+  (require-all
+    (regex #"/\.env(\..*)?$")
+    (require-not (subpath (param "WORKTREE")))))
+PROFILE
 }
 
 mcp_given=0
@@ -141,6 +220,11 @@ while [ "$#" -gt 0 ]; do
     --detached) AI_TODO_OPEN_DETACH=1; shift ;;
     --auto-approve) auto_approve=1; shift ;;
     --read-only-worker) read_only_worker=1; shift ;;
+    --print-worker-profile)
+      [ "$#" -ge 2 ] || usage
+      worker_profile "$2" || exit $?
+      exit 0
+      ;;
     --model)
       [ "$#" -ge 2 ] || usage
       case "$2" in
@@ -860,30 +944,47 @@ if [ "$read_only_worker" = 1 ]; then
   worker_runtime="$HOME/.ai-remote/status-state"
   worker_temp="$worker_runtime/scrape-worker-tmp"
   (umask 077; mkdir -p "$worker_temp")
-  worker_profile='(version 1)
-    (allow default)
-    (deny file-write*)
-    (allow file-write*
-      (subpath (param "AGENT"))
-      (subpath (param "RUNTIME"))
-      (literal "/dev/null")
-      (regex #"^/dev/(tty|ttys[0-9]+)$"))
-    (deny file-write* (subpath (param "WORKTREE")))
-    (deny network-outbound (remote unix-socket))
-    (allow network-outbound (remote unix-socket (path "/private/var/run/mDNSResponder")))
-    (allow network-outbound (remote unix-socket (path (param "BACKEND"))))'
+  worker_profile=$(worker_profile read-only)
+  # The profile hides ~/.ai-remote/todo-hub.conf. The worker's helpers (ai-todo-watch,
+  # ai-todo-hook) read a copy holding the URL and one token. mktemp + mv, so nothing a
+  # worker planted in RUNTIME (a symlink) is written through.
+  worker_hub_conf="$worker_runtime/hub.conf"
+  (
+    set +eu
+    TODO_HUB_URL= TODO_API_TOKEN= TODO_HELPER_API_TOKEN=
+    src=${AI_TODO_HUB_CONF:-$HOME/.ai-remote/todo-hub.conf}
+    # shellcheck source=/dev/null
+    [ ! -r "$src" ] || . "$src" >/dev/null 2>&1
+    umask 077
+    tmp=$(mktemp "$worker_hub_conf.XXXXXX") || exit 1
+    {
+      [ -z "$TODO_HUB_URL" ] || printf "TODO_HUB_URL='%s'\n" "$TODO_HUB_URL"
+      # The full token for now: ai-todo-watch reads only TODO_API_TOKEN and helper tokens
+      # cannot call /api/watch/runs yet. Task 5 switches this to prefer TODO_HELPER_API_TOKEN.
+      if [ -n "$TODO_API_TOKEN" ]; then
+        printf "TODO_API_TOKEN='%s'\n" "$TODO_API_TOKEN"
+      elif [ -n "$TODO_HELPER_API_TOKEN" ]; then
+        printf "TODO_HELPER_API_TOKEN='%s'\n" "$TODO_HELPER_API_TOKEN"
+      fi
+    } >"$tmp" && mv -f "$tmp" "$worker_hub_conf"
+  ) || { echo "Could not write the read-only worker's hub config" >&2; exit 90; }
   if [ "$tool" = codex ]; then
     worker_agent_home=${CODEX_HOME:-"$HOME/.codex"}
   else
     worker_agent_home=${CLAUDE_CONFIG_DIR:-"$HOME/.claude"}
   fi
   worker_cwd=$(cd "$cwd" && pwd -P)
+  worker_home=$(cd "$HOME" && pwd -P)
   worker_socket="$worker_runtime/r/$(printf '%s' "$name" | shasum -a 256 | cut -c1-12).sock"
+  worker_socket_target="/private/tmp/codex-daemon-$(id -u)/$(printf '%s' "$worker_socket" | shasum -a 256 | cut -c1-64)"
   # Claude uses its own override for Bash scratch files on macOS.
   set -- env "AI_TODO_READ_ONLY_WORKER=1" "AI_TODO_TMUX_SESSION=$name" \
+    "AI_TODO_HUB_CONF=$worker_hub_conf" \
     "TMPDIR=$worker_temp" "CLAUDE_CODE_TMPDIR=$worker_temp" /usr/bin/sandbox-exec \
     -D "AGENT=$worker_agent_home" -D "RUNTIME=$worker_runtime" \
-    -D "WORKTREE=$worker_cwd" -D "BACKEND=$worker_socket" -p "$worker_profile" "$@"
+    -D "WORKTREE=$worker_cwd" -D "BACKEND=$worker_socket" \
+    -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
+    -p "$worker_profile" "$@"
 fi
 # The first message: read from its file inside the session, removed there, and appended as
 # the tool's last argument.
