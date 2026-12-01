@@ -6472,12 +6472,13 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
     "${WP_HOME}/.ai-remote/watchers" "${WP_HOME}/.ai-remote/mcp" "${WP_HOME}/.codex/sessions" \
     "${WP_HOME}/.claude/projects" "${WP_HOME}/.codex/plugins" "${WP_HOME}/.codex/skills" "${WP_HOME}/elsewhere" \
     "${WP_HOME}/.config/gcloud" "${WP_HOME}/.docker" "${WP_HOME}/.kube" "${WP_HOME}/.gnupg/private-keys-v1.d" \
-    "${WP_HOME}/Library/Caches/com.apple.python" "$WP_RUNTIME" "$WP_TREE"
+    "${WP_HOME}/.config/git" "${WP_HOME}/Library/Caches/com.apple.python" "$WP_RUNTIME" "$WP_TREE"
   for f in .ssh/id_test .aws/credentials .config/gh/hosts.yml .netrc Library/Keychains/metadata.keychain-db \
     Library/Keychains/login.keychain-db .ai-remote/todo-hub.conf .ai-remote/watchers/env .ai-remote/mcp/env \
     elsewhere/.env elsewhere/.env.local .codex/config.toml .codex/hooks.json .codex/auth.json .claude/settings.json \
     .claude/.credentials.json .config/gcloud/application_default_credentials.json .docker/config.json .npmrc \
-    .kube/config .gnupg/private-keys-v1.d/k.key elsewhere/.envrc; do
+    .kube/config .gnupg/private-keys-v1.d/k.key elsewhere/.envrc .git-credentials .config/git/credentials .pypirc \
+    .sentryclirc; do
     echo secret >"${WP_HOME}/${f}"
   done
   echo readme >"${WP_TREE}/README"
@@ -6507,7 +6508,8 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   for f in .ssh/id_test .aws/credentials .config/gh/hosts.yml .netrc Library/Keychains/metadata.keychain-db \
     .ai-remote/todo-hub.conf .ai-remote/watchers/env .ai-remote/mcp/env elsewhere/.env elsewhere/.env.local \
     .codex/auth.json .claude/.credentials.json .config/gcloud/application_default_credentials.json \
-    .docker/config.json .npmrc .kube/config .gnupg/private-keys-v1.d/k.key elsewhere/.envrc; do
+    .docker/config.json .npmrc .kube/config .gnupg/private-keys-v1.d/k.key elsewhere/.envrc .git-credentials \
+    .config/git/credentials .pypirc .sentryclirc; do
     cat "${WP_HOME}/${f}" >/dev/null || fail "fixture ${f} unreadable outside the sandbox"
     wp_denied "${WP_HOME}/.codex" "cat '${WP_HOME}/${f}'"
     wp_denied "${WP_HOME}/.claude" "cat '${WP_HOME}/${f}'"
@@ -6746,6 +6748,15 @@ PY
   for _ in $(seq 1 50); do [[ -S "${FX}/agent.sock" ]] && break; sleep 0.1; done
   python3 -c "$wp_connect" "${FX}/agent.sock" || fail "test agent socket not listening"
   fx_denied "SSH_AUTH_SOCK='${FX}/agent.sock' python3 -c '$wp_connect' \"\$SSH_AUTH_SOCK\""
+  # Credential stores stay unreadable, ~/.config/git's included (the rest of it is readable).
+  mkdir -p "${FXH}/.config/git"
+  echo '*.log' >"${FXH}/.config/git/ignore"
+  for f in .git-credentials .config/git/credentials .pypirc .sentryclirc; do
+    echo secret >"${FXH}/${f}"
+    cat "${FXH}/${f}" >/dev/null || fail "fixture ${f} unreadable outside the sandbox"
+    fx_denied "cat '${FXH}/${f}'"
+  done
+  fx_allowed "cat '${FXH}/.config/git/ignore'"
   # Tokens inside the caches a fix run may read stay unreadable.
   mkdir -p "${FXH}/.gradle" "${FXH}/.cache/huggingface" "${FXH}/.cargo/bin" "${FXH}/.rustup/toolchains/stable-x/bin" \
     "${FXH}/.rustup/toolchains/stable-x/lib" "${FXH}/.gradle/init.d"
