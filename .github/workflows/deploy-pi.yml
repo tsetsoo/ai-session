@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: deploy-pi
@@ -40,13 +40,13 @@ jobs:
     name: Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb # nightly
         with:
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: todo-app
 
@@ -58,11 +58,11 @@ jobs:
     name: Check released Mac client compatibility
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@nightly
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb # nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: todo-app
       - name: Decode hub responses with released clients
@@ -79,23 +79,25 @@ jobs:
           fi
           ../ai-session-remote/scripts/check-hub-compatibility.sh
 
-  deploy-pi:
-    name: Build armv7 + publish pi-latest
+  build:
+    name: Build armv7
     needs: [clippy, mac-compatibility]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb # nightly
         with:
           targets: armv7-unknown-linux-gnueabihf
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: todo-app
           key: deploy-pi
 
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: "0.16.0"
 
@@ -117,6 +119,33 @@ jobs:
           tar -C "$stage" -czf todo-pi.tar.gz todo-server SHA
           printf '%s\n' "${GITHUB_SHA}" > SHA
           ls -lh todo-pi.tar.gz SHA
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pi-release
+          path: |
+            todo-app/todo-pi.tar.gz
+            todo-app/SHA
+          if-no-files-found: error
+
+  # Holds the signing key and the write token. Runs no third-party action after
+  # checkout: only first-party checkout/download-artifact, then openssl and gh.
+  publish:
+    name: Sign + publish pi-latest
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pi-release
+          path: todo-app
+
+      - name: Verify artifact
+        run: ls -lh todo-pi.tar.gz SHA
 
       - name: Sign release
         env:
