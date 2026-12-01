@@ -983,13 +983,28 @@ pub async fn retry_issue(pool: web::Data<DbPool>, path: web::Path<String>, broad
     done(retry_db(&conn, &path, Utc::now()).map(|_| serde_json::json!({"ok": true})), &broadcaster)
 }
 
+/// A helper token reaches only its own computer's runs; any other run looks like it does not exist.
+fn require_helper_run(conn: &Connection, run_id: &str, helper: &RequestHelper) -> Result<(), WatchError> {
+    let Some(helper) = helper else { return Ok(()) };
+    let own: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM job_runs WHERE id = ?1 AND computer_id = ?2)",
+        params![run_id, helper.0],
+        |r| r.get(0),
+    )?;
+    if own { Ok(()) } else { Err(WatchError::NotFound("Run not found")) }
+}
+
 pub async fn run_outcome(
     pool: web::Data<DbPool>,
     path: web::Path<String>,
     body: web::Json<OutcomeRequest>,
     broadcaster: web::Data<Broadcaster>,
+    helper: RequestHelper,
 ) -> HttpResponse {
     let conn = conn!(pool);
+    if let Err(e) = require_helper_run(&conn, &path, &helper) {
+        return respond(e);
+    }
     done(outcome_db(&conn, &path, &body, Utc::now()).map(|_| serde_json::json!({"ok": true})), &broadcaster)
 }
 
@@ -1026,9 +1041,12 @@ fn sentry_run_issue(
 }
 
 pub async fn run_sentry_context(
-    pool: web::Data<DbPool>, path: web::Path<String>, body: web::Json<RunIssueRequest>,
+    pool: web::Data<DbPool>, path: web::Path<String>, body: web::Json<RunIssueRequest>, helper: RequestHelper,
 ) -> HttpResponse {
     let conn = conn!(pool);
+    if let Err(e) = require_helper_run(&conn, &path, &helper) {
+        return respond(e);
+    }
     match sentry_run_issue(&conn, &path, &body.key, false) {
         Ok(context) => HttpResponse::Ok().json(context),
         Err(error) => respond(error),
@@ -1037,9 +1055,12 @@ pub async fn run_sentry_context(
 
 pub async fn run_sentry_resolve(
     pool: web::Data<DbPool>, path: web::Path<String>, body: web::Json<RunIssueRequest>,
-    broadcaster: web::Data<Broadcaster>,
+    broadcaster: web::Data<Broadcaster>, helper: RequestHelper,
 ) -> HttpResponse {
     let conn = conn!(pool);
+    if let Err(e) = require_helper_run(&conn, &path, &helper) {
+        return respond(e);
+    }
     done(sentry_run_issue(&conn, &path, &body.key, true), &broadcaster)
 }
 
@@ -1070,8 +1091,12 @@ pub async fn run_checkpoint(
     path: web::Path<String>,
     body: web::Json<CheckpointRequest>,
     broadcaster: web::Data<Broadcaster>,
+    helper: RequestHelper,
 ) -> HttpResponse {
     let conn = conn!(pool);
+    if let Err(e) = require_helper_run(&conn, &path, &helper) {
+        return respond(e);
+    }
     done(checkpoint_db(&conn, &path, &body).map(|_| serde_json::json!({"ok": true})), &broadcaster)
 }
 

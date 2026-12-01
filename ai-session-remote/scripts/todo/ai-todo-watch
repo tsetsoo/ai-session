@@ -76,8 +76,9 @@ def request(conf, path, body):
     url = conf["TODO_HUB_URL"].rstrip("/") + path
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST")
     req.add_header("Content-Type", "application/json")
-    if conf.get("TODO_API_TOKEN"):
-        req.add_header("Authorization", "Bearer " + conf["TODO_API_TOKEN"])
+    token = conf.get("TODO_HELPER_API_TOKEN") or conf.get("TODO_API_TOKEN")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(req, timeout=20) as response:
             raw = response.read()
@@ -96,8 +97,9 @@ def redactor(conf):
     except ImportError:
         die("ai_todo_redact.py not found in %s; refusing to send anything" % LIB_DIR, 90)
     secrets = ai_todo_redact.secret_values_from_env(os.environ)
-    if conf.get("TODO_API_TOKEN"):
-        secrets.append(conf["TODO_API_TOKEN"])
+    for key in ("TODO_HELPER_API_TOKEN", "TODO_API_TOKEN"):
+        if conf.get(key):
+            secrets.append(conf[key])
     # The watchers' secrets (the Sentry token) never leave in a note, whatever the agent read.
     try:
         with open(os.path.join(WATCHERS, "env")) as f:

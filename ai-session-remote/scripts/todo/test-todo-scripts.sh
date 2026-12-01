@@ -4256,6 +4256,25 @@ assert (b["name"], b["kind"], b["month"], b["day"], b["year"], b["source"]) == (
 ' || fail "remind person body: $(last_post /api/people)"
 remind list | grep -q "Call the accountant" && remind list | grep -q "Maria" || fail "remind list: $(remind list)"
 pass "remind_person_posts_person (and list shows both)"
+# Which token each agent helper sends: the helper token when the conf has one, else the full one.
+HT_CONF="${SANDBOX}/helper-token-hub.conf"
+last_auth() { python3 -c 'import json, sys; print([json.loads(l)["auth"] for l in open(sys.argv[1])][-1])' "$M_HUB_LOG"; }
+for ht_case in helper-only full-only both; do
+  case "$ht_case" in
+    helper-only) ht_lines="TODO_HELPER_API_TOKEN='helper-tok-1'"; ht_want="Bearer helper-tok-1" ;;
+    full-only) ht_lines="TODO_API_TOKEN='full-tok-1'"; ht_want="Bearer full-tok-1" ;;
+    both) ht_lines="TODO_API_TOKEN='full-tok-1'"$'\n'"TODO_HELPER_API_TOKEN='helper-tok-1'"; ht_want="Bearer helper-tok-1" ;;
+  esac
+  printf "TODO_HUB_URL='%s'\nTODO_COMPUTER_ID='comp-1'\n%s\n" "$M_HUB_URL" "$ht_lines" >"$HT_CONF"
+  runs_reset
+  (cd "$W_TREE" && AI_TODO_HUB_CONF="$HT_CONF" "$WATCH" outcome sentry:1 fixed "x") >/dev/null || fail "$ht_case: watch outcome failed"
+  [[ "$(last_auth)" == "$ht_want" ]] || fail "$ht_case: ai-todo-watch sent $(last_auth)"
+  AI_TODO_HUB_CONF="$HT_CONF" "$IDEA" list --cwd "${HOME}/work/app" >/dev/null || fail "$ht_case: idea list failed"
+  [[ "$(last_auth)" == "$ht_want" ]] || fail "$ht_case: ai-todo-idea sent $(last_auth)"
+  AI_TODO_HUB_CONF="$HT_CONF" "$REMIND" add "Token check" --at "2026-11-06 10:00" >/dev/null || fail "$ht_case: remind add failed"
+  [[ "$(last_auth)" == "$ht_want" ]] || fail "$ht_case: ai-todo-remind sent $(last_auth)"
+done
+pass "agent_helpers_send_the_helper_token_else_the_full_one"
 for bad in 'add' 'add x --at tomorrow' 'add x --at "2026-11-06 10:00" --repeat hourly' 'person y --kind pet --date 03-14' 'person y --date 3/14' 'nope'; do
   status=0; eval "remind $bad" >/dev/null 2>&1 || status=$?
   [[ $status -eq 64 ]] || fail "remind $bad exit $status"
@@ -6582,8 +6601,8 @@ SH
     || fail "worker hub config inside the sandbox: $(cat "$WP_OUT" 2>/dev/null)"
   [[ "$(stat -f '%Lp' "$WP_HUB")" == 600 ]] || fail "per-run hub.conf is not mode 600"
   [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] || fail "per-run hub.conf should hold exactly one token line"
-  [[ "$(cat "$WP_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_COMPUTER_ID='c1'"$'\n'"TODO_API_TOKEN='full-token'" ]] \
-    || fail "per-run hub.conf should hold the URL, the computer id and the full token (until Task 5)"
+  [[ "$(cat "$WP_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_COMPUTER_ID='c1'"$'\n'"TODO_HELPER_API_TOKEN='helper-token'" ]] \
+    || fail "per-run hub.conf should hold the URL, the computer id and only the helper token"
   [[ ! -e "${HOME}/.ai-remote/status-state/hub.conf" ]] || fail "a shared hub.conf was written to RUNTIME"
   [[ -d "${HOME}/.claude/projects/$(printf '%s' "$(cd "${HOME}/wp-tree" && pwd -P)" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')" ]] \
     || fail "ai-todo-open did not make the worker's project folder"
@@ -6608,22 +6627,22 @@ PY
   else
     echo "SKIP: read-only worker pane name check (no cc to build a process named claude)"
   fi
-  ! grep -q 'helper-token' "$WP_HUB" || fail "per-run hub.conf holds a second token"
+  ! grep -q 'full-token' "$WP_HUB" || fail "per-run hub.conf holds the full token"
   ! grep -q 'token' "${WP}/open.err" || fail "a token reached stderr: $(cat "${WP}/open.err")"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
   for _ in $(seq 1 50); do [[ -e "$WP_HUB" ]] || break; sleep 0.1; done
   [[ ! -e "$WP_HUB" ]] || fail "the session's hub.conf outlived the session"
   [[ "$(tmux -L "$SOCK" show-hooks -g session-closed | grep -c -- '--sweep-worker-confs')" -eq 1 ]] \
     || fail "the session-closed sweep hook: $(tmux -L "$SOCK" show-hooks -g session-closed)"
-  # A Mac with only the helper token gets that one line.
-  printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_HELPER_API_TOKEN='helper-token'\n" >"$WP_CONF"
+  # A Mac with only the full token (no helper token yet) gets that one line.
+  printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN='full-token'\n" >"$WP_CONF"
   rm -f "$WP_OUT"
   status=0
   AI_TODO_CLAUDE_BIN="$WP_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
     "$OPEN" --read-only-worker "$WP_NAME" "${HOME}/wp-tree" "$WP_SID" >/dev/null 2>"${WP}/open.err" || status=$?
   [[ $status -eq 0 ]] || fail "read-only worker reopen: $status $(cat "${WP}/open.err")"
-  [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] && grep -qx "TODO_HELPER_API_TOKEN='helper-token'" "$WP_HUB" \
-    || fail "per-run hub.conf with only a helper token: $(sed 's/=.*/=…/' "$WP_HUB")"
+  [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] && grep -qx "TODO_API_TOKEN='full-token'" "$WP_HUB" \
+    || fail "per-run hub.conf with only the full token: $(sed 's/=.*/=…/' "$WP_HUB")"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
   # Seatbelt matches real paths. Started through a symlinked HOME, AGENT, RUNTIME and PROJECT
   # still go in as real paths, so the worker can write its TMPDIR (in RUNTIME) and its own

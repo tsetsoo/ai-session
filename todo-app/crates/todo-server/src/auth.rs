@@ -187,6 +187,7 @@ fn helper_route(method: &actix_web::http::Method, path: &str) -> bool {
     use actix_web::http::Method;
     match (method, path.split('/').collect::<Vec<_>>().as_slice()) {
         (&Method::GET, ["", "api", "conversations" | "projects" | "computers" | "memories" | "todos"])
+        | (&Method::GET | &Method::POST, ["", "api", "reminders" | "people"])
         | (&Method::GET, ["", "api", "runner", "due"])
         | (&Method::GET, ["", "api", "updates", "runner"])
         | (&Method::POST, ["", "api", "updates", "match" | "summaries" | "reports"])
@@ -197,7 +198,7 @@ fn helper_route(method: &actix_web::http::Method, path: &str) -> bool {
         (&Method::PUT, ["", "api", "projects", id, "updates" | "weekly", day]) => !id.is_empty() && !day.is_empty(),
         (&Method::PUT, ["", "api", "conversations", id, "session"])
         | (&Method::POST, ["", "api", "runs", id, "claim" | "wait" | "start" | "finish" | "report"])
-        | (&Method::POST, ["", "api", "watch", "runs", id, "handoff-nudge"])
+        | (&Method::POST, ["", "api", "watch", "runs", id, "handoff-nudge" | "context" | "resolve" | "outcome" | "checkpoint"])
         | (&Method::POST, ["", "api", "watch", "issues", id, "resolve-result"])
         | (&Method::PUT, ["", "api", "computers", id, "watchers" | "job-templates" | "tools" | "health"]) => !id.is_empty(),
         _ => false,
@@ -621,6 +622,66 @@ mod tests {
             (Method::POST, "/api/runs/own/finish", serde_json::json!({"state": "done"}), 200),
         ] {
             assert_eq!(test::call_service(&app, request(method, path, body)).await.status(), status, "{path}");
+        }
+    }
+
+    #[actix_web::test]
+    async fn helper_reports_for_own_runs_and_uses_reminders_and_people() {
+        use actix_web::http::Method;
+        const MAC: &str = "helper-token-mac-0000000000000000";
+        const SPREAD: &str = "helper-token-spread-0000000000000";
+        let (_db, pool) = crate::test_support::pool("helper-watch");
+        {
+            let conn = pool.get().unwrap();
+            crate::watch::tests::seed_watch(&conn, None);
+            crate::watch::tests::running_check(&conn, "r1");
+            conn.execute(
+                "INSERT INTO watch_issues (id, watcher, key, job_id, project_id, title, folder, taken_run_id)
+                 VALUES ('mine', 'sentry', 'mine', 'w', 'ps', 'mine', 'backend', 'r1')", [],
+            ).unwrap();
+        }
+        let admin = ApiToken(Some("admin".into()));
+        let tokens = serde_json::json!({(MAC): {"helper_computer_id": "mac"}, (SPREAD): {"helper_computer_id": "spread"}});
+        let scoped = ScopedTokens::parse(tokens.to_string().as_bytes(), &admin).unwrap();
+        let app = test::init_service(App::new()
+            .wrap(from_fn(require_token))
+            .app_data(web::Data::new(admin))
+            .app_data(web::Data::new(scoped))
+            .app_data(web::Data::new(pool.clone()))
+            .app_data(web::Data::new(crate::broadcast::Broadcaster::new()))
+            .app_data(web::Data::new(crate::push::PushNotifier::disabled()))
+            .configure(crate::api_routes)).await;
+        let call = |token: &str, method: Method, path: &str, body: serde_json::Value| test::TestRequest::default()
+            .method(method).uri(path)
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .set_json(body).to_request();
+        let outcome = serde_json::json!({"key": "mine", "outcome": "needs_you", "note": "look"});
+        let key = serde_json::json!({"key": "mine"});
+        for (token, path, body, status) in [
+            (SPREAD, "/api/watch/runs/r1/outcome", outcome.clone(), 404),
+            (SPREAD, "/api/watch/runs/r1/context", key.clone(), 404),
+            (SPREAD, "/api/watch/runs/r1/resolve", key.clone(), 404),
+            (SPREAD, "/api/watch/runs/r1/checkpoint", serde_json::json!({"key": "mine", "note": "x"}), 404),
+            (MAC, "/api/watch/runs/missing/outcome", outcome.clone(), 404),
+            (MAC, "/api/watch/runs/r1/context", key.clone(), 200),
+            (MAC, "/api/watch/runs/r1/outcome", outcome, 200),
+        ] {
+            assert_eq!(test::call_service(&app, call(token, Method::POST, path, body)).await.status(), status, "{path}");
+        }
+        let at = serde_json::json!({"title": "Call", "at": "2030-01-01 09:00"});
+        assert_eq!(test::call_service(&app, call(MAC, Method::POST, "/api/reminders", at)).await.status(), 200);
+        let reminders: Vec<serde_json::Value> = test::call_and_read_body_json(&app,
+            call(MAC, Method::GET, "/api/reminders", serde_json::Value::Null)).await;
+        assert_eq!(reminders.len(), 1);
+        let id = reminders[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(test::call_service(&app, call(MAC, Method::GET, "/api/people", serde_json::Value::Null)).await.status(), 200);
+        for (method, path) in [
+            (Method::DELETE, format!("/api/reminders/{id}")),
+            (Method::PATCH, format!("/api/reminders/{id}")),
+            (Method::POST, format!("/api/reminders/{id}/done")),
+            (Method::DELETE, "/api/people/x".to_string()),
+        ] {
+            assert_eq!(test::call_service(&app, call(MAC, method, &path, serde_json::json!({}))).await.status(), 403, "{path}");
         }
     }
 

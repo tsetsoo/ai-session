@@ -1055,12 +1055,12 @@ if [ "$read_only_worker" = 1 ]; then
     src=${AI_TODO_HUB_CONF:-$HOME/.ai-remote/todo-hub.conf}
     # shellcheck source=/dev/null
     [ ! -r "$src" ] || . "$src" >/dev/null 2>&1
-    # The full token for now: ai-todo-watch reads only TODO_API_TOKEN and helper tokens
-    # cannot call /api/watch/runs yet. Task 5 switches this to prefer TODO_HELPER_API_TOKEN.
-    if [ -n "$TODO_API_TOKEN" ]; then
-      token_key=TODO_API_TOKEN token=$TODO_API_TOKEN
-    else
+    # The helper token when the conf has one (it can report outcomes, reminders and
+    # people for this computer); the full token only when it does not.
+    if [ -n "$TODO_HELPER_API_TOKEN" ]; then
       token_key=TODO_HELPER_API_TOKEN token=$TODO_HELPER_API_TOKEN
+    else
+      token_key=TODO_API_TOKEN token=$TODO_API_TOKEN
     fi
     # Single-quoted in a file that gets sourced: refuse a value that could end the quote.
     for value in "$TODO_HUB_URL" "$TODO_COMPUTER_ID" "$token"; do
