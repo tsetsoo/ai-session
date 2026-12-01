@@ -81,6 +81,9 @@ pub struct WaitRequest {
 pub struct StartRequest {
     #[serde(default)]
     pub read_only_worker: bool,
+    /// The runner can start a Sentry fix run in the allow-list sandbox (`--guarded-worker`).
+    #[serde(default)]
+    pub guarded_worker: bool,
     /// `~` form.
     pub cwd: String,
     pub is_git: bool,
@@ -96,9 +99,7 @@ pub struct StartRequest {
 pub struct StartResponse {
     pub read_only_worker: bool,
     /// A Sentry fix run: the runner starts it inside the allow-list Seatbelt profile
-    /// (`ai-todo-open --guarded-worker`). Older runners ignore it; clients read a missing
-    /// field as `false`.
-    #[serde(default)]
+    /// (`ai-todo-open --guarded-worker`). Only runners that send `guarded_worker` get one.
     pub guarded: bool,
     pub todo_id: String,
     pub tmux_name: String,
@@ -535,6 +536,9 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
     let watcher = if watch_folder.is_some() { debug_job_watcher(&tx, &job.id)?.unwrap_or_default() } else { String::new() };
     let read_only_worker = watcher == "scrape-health";
     let guarded = watcher == "sentry";
+    if guarded && !req.guarded_worker {
+        return Err(RunError::Conflict("Update the runner before starting a Sentry fix run"));
+    }
     if read_only_worker && !req.read_only_worker {
         return Err(RunError::Conflict("Update the runner before starting a scrape-health investigation"));
     }
@@ -1831,8 +1835,14 @@ mod watch_runner_tests {
         report_db(&conn, &running_check(&conn, "c1"), &report_of(vec![problem("b1", "B1", Some("backend"))]), now()).ok().unwrap();
         let run = debug_runs(&conn)[0].clone();
         assert_eq!(post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await.0, StatusCode::OK);
+        // A runner that can't start it in the sandbox (an older one) is refused, taking nothing.
         let (status, v) = post(&pool, &format!("/api/runs/{run}/start"),
             json!({"cwd": "~/.ai-remote/worktrees/ps/x", "is_git": true, "read_only_worker": true})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{v}");
+        assert!(v.to_string().contains("Update the runner"), "{v}");
+        assert_eq!(issue(&conn, "b1").1, None, "a refused start takes no issue");
+        let (status, v) = post(&pool, &format!("/api/runs/{run}/start"),
+            json!({"cwd": "~/.ai-remote/worktrees/ps/x", "is_git": true, "read_only_worker": true, "guarded_worker": true})).await;
         assert_eq!(status, StatusCode::OK, "{v}");
         assert_eq!((v["guarded"].as_bool(), v["read_only_worker"].as_bool()), (Some(true), Some(false)), "{v}");
 
@@ -1866,7 +1876,7 @@ mod watch_runner_tests {
         report_db(&conn, &running_check(&conn, "c1"), &report_of(problems), now()).ok().unwrap();
         let run = debug_runs(&conn)[0].clone();
         assert_eq!(post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await.0, StatusCode::OK);
-        let (status, v) = post(&pool, &format!("/api/runs/{run}/start"), json!({"cwd": "~/.ai-remote/worktrees/ps/x", "is_git": true})).await;
+        let (status, v) = post(&pool, &format!("/api/runs/{run}/start"), json!({"cwd": "~/.ai-remote/worktrees/ps/x", "is_git": true, "guarded_worker": true})).await;
         assert_eq!(status, StatusCode::OK, "{v}");
         let prompt = v["prompt"].as_str().unwrap();
         assert!(prompt.contains("b1 · B1") && prompt.contains("b2 · B2") && !prompt.contains("w1"), "{prompt}");
@@ -1900,7 +1910,7 @@ mod watch_runner_tests {
         for run in [first.as_str(), "second"] {
             post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await;
         }
-        let body = json!({"cwd": "~/w", "is_git": true});
+        let body = json!({"cwd": "~/w", "is_git": true, "guarded_worker": true});
         assert_eq!(post(&pool, &format!("/api/runs/{first}/start"), body.clone()).await.0, StatusCode::OK);
         assert_eq!(post(&pool, "/api/runs/second/start", body).await.0, StatusCode::CONFLICT);
     }
@@ -1917,9 +1927,9 @@ mod watch_runner_tests {
         for run in &runs {
             post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await;
         }
-        let with = json!({"cwd": "~/w", "is_git": true, "branch": "scheduled/debug-sentry-1"});
+        let with = json!({"cwd": "~/w", "is_git": true, "guarded_worker": true, "branch": "scheduled/debug-sentry-1"});
         assert_eq!(post(&pool, &format!("/api/runs/{}/start", runs[0]), with).await.0, StatusCode::OK);
-        assert_eq!(post(&pool, &format!("/api/runs/{}/start", runs[1]), json!({"cwd": "~/w2", "is_git": true})).await.0, StatusCode::OK);
+        assert_eq!(post(&pool, &format!("/api/runs/{}/start", runs[1]), json!({"cwd": "~/w2", "is_git": true, "guarded_worker": true})).await.0, StatusCode::OK);
         let branch = |id: &str| -> Option<String> { conn.query_row("SELECT branch FROM job_runs WHERE id = ?1", params![id], |r| r.get(0)).unwrap() };
         assert_eq!(branch(&runs[0]).as_deref(), Some("scheduled/debug-sentry-1"));
         assert_eq!(branch(&runs[1]), None, "an older runner sends no branch");
@@ -1934,7 +1944,7 @@ mod watch_runner_tests {
         let run = debug_runs(&conn)[0].clone();
         conn.execute("UPDATE watch_issues SET state = 'cleared'", []).unwrap();
         post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await;
-        assert_eq!(post(&pool, &format!("/api/runs/{run}/start"), json!({"cwd": "~/w", "is_git": true})).await.0, StatusCode::CONFLICT);
+        assert_eq!(post(&pool, &format!("/api/runs/{run}/start"), json!({"cwd": "~/w", "is_git": true, "guarded_worker": true})).await.0, StatusCode::CONFLICT);
         let state: String = conn.query_row("SELECT state FROM job_runs WHERE id = ?1", params![run], |r| r.get(0)).unwrap();
         assert_eq!(state, "skipped", "nothing left to take is not a failure (a failure pauses the folder)");
     }

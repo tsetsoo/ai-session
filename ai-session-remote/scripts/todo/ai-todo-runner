@@ -783,6 +783,9 @@ def start_run(hub, computer_id, due, folders):
         body = {"cwd": tilde(path), "is_git": is_git}
         if (run.get("note") or "").startswith("watch:"):
             body["read_only_worker"] = True
+            # This runner starts Sentry fix runs in the allow-list sandbox; the hub refuses
+            # them to runners that don't say so.
+            body["guarded_worker"] = True
         if branch:
             body["branch"] = branch
         if action.get("tool") == "auto":

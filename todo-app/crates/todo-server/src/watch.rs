@@ -1461,7 +1461,7 @@ pub(crate) mod tests {
         assert_eq!(debug_job_id(&conn, "sentry").unwrap().as_deref(), Some(debug.as_str()));
         let run: String = conn.query_row("SELECT id FROM job_runs WHERE job_id = ?1", params![debug], |r| r.get(0)).unwrap();
         post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await;
-        let (status, v) = post(&pool, &format!("/api/runs/{run}/start"), json!({"cwd": "~/w", "is_git": true})).await;
+        let (status, v) = post(&pool, &format!("/api/runs/{run}/start"), json!({"cwd": "~/w", "is_git": true, "guarded_worker": true})).await;
         assert_eq!(status, StatusCode::OK, "a renamed Debug job still knows its watcher: {v}");
     }
 

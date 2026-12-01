@@ -121,7 +121,8 @@ usage() {
 # RUNTIME/[claude.]<id>.json|lock), PROJECT (AGENT/projects/<the worktree's slug>, made by
 # ai-todo-open), WORKTREE, BACKEND (the Codex runtime socket),
 # BACKEND_TARGET (where Codex really puts that socket: BACKEND is a symlink to
-# /private/tmp/codex-daemon-<uid>/<sha256 of BACKEND>) and HOME, all real paths. Rules are
+# /private/tmp/codex-daemon-<uid>/<sha256 of BACKEND>), HOME, HUB_CONF (this run's hub config
+# beside its launch marker) and, for fix, GITDIR, all real paths. Rules are
 # last-match-wins, so the denials come after the allows.
 # read-only: writes only the CLI's transcripts, logs, history, the state Codex needs to
 # start, and RUNTIME. Never anything another, unsandboxed session loads or runs: config,
@@ -135,12 +136,16 @@ usage() {
 # The Seatbelt rules for ~/.ai-remote/sandbox-allow.conf, on stdout: one rule per line,
 # `read PATH` or `write PATH` (absolute or ~/..., real paths after symlinks), blank lines and
 # lines starting with # ignored. `write` also reads. Exit 64, naming the line, for anything
-# else, and for a rule naming HOME, a folder above it or a shell startup file. The secret
+# else, and for a rule naming HOME, a folder above it, a shell startup file, or
+# ~/.ai-remote/bin, ~/Library/LaunchAgents or the agent's folder (or above or inside them,
+# so ~/.ai-remote itself too). The secret
 # paths stay denied whatever a rule says: their denial comes after these rules.
 sandbox_allow_rules() {
   allow_conf="$HOME/.ai-remote/sandbox-allow.conf"
   [ -f "$allow_conf" ] || return 0
   allow_home=$(cd "$HOME" && pwd -P) || return 64
+  allow_agent=${CLAUDE_CONFIG_DIR:-"$HOME/.claude"}
+  [ ! -d "$allow_agent" ] || allow_agent=$(cd "$allow_agent" && pwd -P)
   allow_n=0
   while IFS= read -r allow_line || [ -n "$allow_line" ]; do
     allow_n=$((allow_n + 1))
@@ -190,6 +195,16 @@ sandbox_allow_rules() {
           "$HOME"/.bash_logout | "$HOME"/.profile)
             allow_bad="names a shell startup file" allow_path= ;;
         esac
+        # Folders whose files run outside the sandbox (helpers, launch agents, the agent's
+        # config): never the folder, anything in it, or a folder above it.
+        for allow_q in "$allow_home/.ai-remote/bin" "$allow_home/Library/LaunchAgents" "$allow_agent"; do
+          case "$allow_p/" in
+            "$allow_q"/*) allow_bad="names $allow_q or a folder above or inside it" allow_path= ;;
+          esac
+          case "$allow_q/" in
+            "$allow_p"/*) allow_bad="names $allow_q or a folder above or inside it" allow_path= ;;
+          esac
+        done
       done
     fi
     if [ -z "$allow_path" ]; then
@@ -283,11 +298,14 @@ PROFILE
   (subpath (param "GITDIR"))
   (subpath (param "AGENT"))
   ; Claude's settings file beside its folder (onboarding, folder trust); never writable.
+  ; Known exposure: it holds MCP servers' env and headers (tokens), and outbound network
+  ; stays open until Task 18. Claude can't be pointed at a filtered copy without moving its
+  ; whole config folder (CLAUDE_CONFIG_DIR: login, projects, settings).
   (literal (string-append (param "HOME") "/.claude.json"))
   (subpath (param "RUNTIME"))
   (subpath (string-append (param "HOME") "/.ai-remote/bin"))
   ; The worker's own hub config (helper token), beside its launch marker.
-  (subpath (string-append (param "HOME") "/.ai-remote/guarded-workers"))
+  (literal (param "HUB_CONF"))
   (literal (string-append (param "HOME") "/.gitconfig"))
   (subpath (string-append (param "HOME") "/.config/git"))
   (subpath (string-append (param "HOME") "/.local"))
@@ -308,13 +326,47 @@ PROFILE
     [ -z "$worker_allow_rules" ] || printf '%s\n' "$worker_allow_rules"
     cat <<'PROFILE'
 ; Git: never what other, unsandboxed git commands run or obey. Hooks and config, and per
-; worktree or submodule: hooks, config, and the files that point git at another git dir.
+; worktree or submodule: hooks, config, and the files that point git at another git dir
+; (matched by name inside worktrees/ and modules/, so GITDIR never goes into a regex).
+; Nor the main checkout's HEAD, index, packed refs or branches: only scheduled/ branches.
 (deny file-write*
   (subpath (string-append (param "GITDIR") "/hooks"))
   (literal (string-append (param "GITDIR") "/config"))
   (literal (string-append (param "GITDIR") "/config.worktree"))
-  (regex (string-append "^" (param "GITDIR") "/(worktrees|modules)/.+/(hooks(/.*)?|config|config\\.worktree|commondir|gitdir)$"))
-  (literal (string-append (param "WORKTREE") "/.git")))
+  (require-all
+    (require-any
+      (subpath (string-append (param "GITDIR") "/worktrees"))
+      (subpath (string-append (param "GITDIR") "/modules")))
+    (regex #"/(hooks(/.*)?|config|config\.worktree|commondir|gitdir)$"))
+  (literal (string-append (param "WORKTREE") "/.git"))
+  (literal (string-append (param "GITDIR") "/HEAD"))
+  (literal (string-append (param "GITDIR") "/index"))
+  (literal (string-append (param "GITDIR") "/packed-refs"))
+  (require-all
+    (subpath (string-append (param "GITDIR") "/refs/heads"))
+    (require-not (subpath (string-append (param "GITDIR") "/refs/heads/scheduled")))))
+; Caches hold code that later runs outside the sandbox: never the PATH folder, the files
+; shells source, tool config, toolchain binaries or Gradle init scripts. (Registry sources
+; stay writable: per-worker CARGO_HOME, GRADLE_USER_HOME and npm cache are a follow-up.)
+(deny file-write*
+  (subpath (string-append (param "HOME") "/.cargo/bin"))
+  (literal (string-append (param "HOME") "/.cargo/env"))
+  (literal (string-append (param "HOME") "/.cargo/env.fish"))
+  (literal (string-append (param "HOME") "/.cargo/env.nu"))
+  (literal (string-append (param "HOME") "/.cargo/env.ps1"))
+  (literal (string-append (param "HOME") "/.cargo/env.bat"))
+  (literal (string-append (param "HOME") "/.cargo/config"))
+  (literal (string-append (param "HOME") "/.cargo/config.toml"))
+  (literal (string-append (param "HOME") "/.rustup/settings.toml"))
+  ; Toolchain folders can't be made or renamed either (a bin/ staged deeper and moved in).
+  (literal (string-append (param "HOME") "/.rustup/toolchains"))
+  (require-all
+    (subpath (string-append (param "HOME") "/.rustup/toolchains"))
+    (regex #"/\.rustup/toolchains/[^/]+(/bin(/.*)?)?$"))
+  (subpath (string-append (param "HOME") "/.gradle/init.d"))
+  (literal (string-append (param "HOME") "/.gradle/init.gradle"))
+  (literal (string-append (param "HOME") "/.gradle/init.gradle.kts"))
+  (literal (string-append (param "HOME") "/.gradle/gradle.properties")))
 ; Other sessions' Codex daemon sockets, tmux servers and Claude temp files.
 (deny file-write* (regex #"^/private/tmp/(codex-daemon|tmux|claude)-[0-9]+(/|$)"))
 PROFILE
@@ -333,7 +385,17 @@ PROFILE
   # login.keychain-db stays readable (never writable) for the Claude CLI's login, which
   # Security.framework reads in-process; its items stay gated by keychain ACLs.
   cat <<'PROFILE'
+; LaunchServices starts apps (and Apple events drive them) outside this sandbox.
+(deny lsopen)
+(deny appleevent-send)
 (deny file-write* (subpath (string-append (param "HOME") "/Library/Keychains")))
+; Other workers' hub configs: only this run's own.
+(deny file-read* file-write*
+  (require-all
+    (require-any
+      (subpath (string-append (param "HOME") "/.ai-remote/read-only-workers"))
+      (subpath (string-append (param "HOME") "/.ai-remote/guarded-workers")))
+    (require-not (literal (param "HUB_CONF")))))
 (deny file-read* file-write*
   (subpath (string-append (param "HOME") "/.ssh"))
   (subpath (string-append (param "HOME") "/.aws"))
@@ -348,6 +410,13 @@ PROFILE
   (literal (string-append (param "HOME") "/.npmrc"))
   (subpath (string-append (param "HOME") "/.kube"))
   (subpath (string-append (param "HOME") "/.gnupg"))
+  ; Tokens inside the tool caches a fix run may read and write.
+  (literal (string-append (param "HOME") "/.cargo/credentials"))
+  (literal (string-append (param "HOME") "/.cargo/credentials.toml"))
+  (literal (string-append (param "HOME") "/.gradle/gradle.properties"))
+  (literal (string-append (param "HOME") "/.cache/huggingface/token"))
+  (literal (string-append (param "HOME") "/.cache/huggingface/stored_tokens"))
+  (literal (string-append (param "HOME") "/.local/share/opencode/auth.json"))
   (require-all
     (subpath (string-append (param "HOME") "/Library/Keychains"))
     (require-not (literal (string-append (param "HOME") "/Library/Keychains")))
@@ -1311,6 +1380,7 @@ if [ -n "$worker_mode" ]; then
     -D "RUNTIME_KEY=$worker_key" -D "SESSION=$sid" -D "PROJECT=$worker_project" \
     -D "WORKTREE=$worker_cwd" -D "GITDIR=$worker_gitdir" -D "BACKEND=$worker_socket" \
     -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
+    -D "HUB_CONF=$(cd "$worker_policy_dir" && pwd -P)/${worker_hub_conf##*/}" \
     -p "$worker_profile" "$@"
   # Claude uses its own override for Bash scratch files on macOS.
   set -- "AI_TODO_TMUX_SESSION=$name" "AI_TODO_HUB_CONF=$worker_hub_conf" \
