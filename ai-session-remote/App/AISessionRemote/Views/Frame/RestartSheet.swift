@@ -8,7 +8,7 @@ struct RestartSheet: View {
     let conversation: Conversation
     let store: TodoHubStore
     let hosts: [HostEntity]
-    let onConfirm: (_ servers: [String]?, _ chrome: ChromeChoice, _ search: Bool?) -> Void
+    let onConfirm: (_ servers: [String]?, _ chrome: ChromeChoice, _ search: Bool?, _ model: String?, _ effort: String?) -> Void
     let onCancel: () -> Void
 
     @State private var servers: [String]?
@@ -17,10 +17,13 @@ struct RestartSheet: View {
     @State private var savedChrome: ChromeChoice?
     @State private var search = false
     @State private var savedSearch: Bool?
+    @State private var model = ""
+    @State private var effort = ""
+    @State private var savedSettings: LaunchSettings?
     @State private var settingsUnavailable = false
 
     init(conversation: Conversation, store: TodoHubStore, hosts: [HostEntity],
-         onConfirm: @escaping ([String]?, ChromeChoice, Bool?) -> Void, onCancel: @escaping () -> Void) {
+         onConfirm: @escaping ([String]?, ChromeChoice, Bool?, String?, String?) -> Void, onCancel: @escaping () -> Void) {
         self.conversation = conversation
         self.store = store
         self.hosts = hosts
@@ -36,10 +39,16 @@ struct RestartSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("\(tool) starts again on the version installed on \(conversation.computer.name), in the same conversation and folder. Its model and permission mode stay as they are.")
+                    Text("\(tool) starts again on the version installed on \(conversation.computer.name), in the same conversation and folder.")
                         .fixedSize(horizontal: false, vertical: true)
                 } footer: {
                     Text("Text you typed but didn't send is lost. Files and uncommitted changes in the folder aren't touched.")
+                }
+                if savedSettings?.hasEffort == true {
+                    Section {
+                        ConversationModelField(tool: conversation.tool, model: $model)
+                        ConversationEffortPicker(tool: conversation.tool, effort: $effort)
+                    }
                 }
                 if conversation.tool == "claude" {
                     chromeSection
@@ -65,9 +74,14 @@ struct RestartSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Restart") {
-                        onConfirm(managesServers ? servers : conversation.mcpServers, chromeToSend, searchToSend)
+                        let selectedModel = model.trimmingCharacters(in: .whitespaces)
+                        onConfirm(
+                            managesServers ? servers : conversation.mcpServers, chromeToSend, searchToSend,
+                            selectedModel == (savedSettings?.model ?? "") ? nil : selectedModel,
+                            effort == (savedSettings?.effort ?? "") ? nil : effort
+                        )
                     }
-                        .disabled(managesServers && list == .loading)
+                        .disabled((managesServers && list == .loading) || !ResearchAgents.isValidModel(model))
                 }
             }
         }
@@ -79,16 +93,17 @@ struct RestartSheet: View {
             if managesServers {
                 list = await MCPServerListState.load(on: conversation.computer, store: store, config: config)
             }
-            if conversation.tool == "claude" || conversation.tool == "codex" {
-                if let settings = try? await RemoteRestart.settings(conversation, config: config()) {
-                    savedChrome = ChromeChoice(saved: settings.chrome)
-                    chrome = savedChrome ?? .keep
-                    // nil: scripts from before web search; the toggle says to update them.
-                    savedSearch = settings.search ?? (settings.hasSearch ? false : nil)
-                    search = savedSearch ?? false
-                } else {
-                    settingsUnavailable = true
-                }
+            if let settings = try? await RemoteRestart.settings(conversation, config: config()) {
+                savedSettings = settings
+                model = settings.model ?? ""
+                effort = settings.effort ?? ""
+                savedChrome = ChromeChoice(saved: settings.chrome)
+                chrome = savedChrome ?? .keep
+                // nil: scripts from before web search; the toggle says to update them.
+                savedSearch = settings.search ?? (settings.hasSearch ? false : nil)
+                search = savedSearch ?? false
+            } else {
+                settingsUnavailable = true
             }
         }
     }

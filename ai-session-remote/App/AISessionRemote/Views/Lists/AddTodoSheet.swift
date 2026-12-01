@@ -7,6 +7,7 @@ struct AddTodoSheet: View {
     var computerID: String?
     let store: TodoHubStore
 
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var pickedComputerID: String?
     @State private var draft = TodoAddDraft()
@@ -130,9 +131,10 @@ struct AddTodoSheet: View {
     private func submit() {
         guard let chosenComputerID else { return }
         Task {
-            if await draft.submit(store: store, computerID: chosenComputerID,
+            if let todo = await draft.submit(store: store, computerID: chosenComputerID,
                                   lockedProjectID: project?.id) {
                 dismiss()
+                model.pendingOpenTodoID = todo.id
             }
         }
     }

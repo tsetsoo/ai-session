@@ -375,10 +375,15 @@ final class TodoHubStore {
 
     /// `createTodo` for forms that show the failure themselves: the New Todo sheet (the shell's
     /// alert can't present over it) and the inline add rows.
-    func addTodo(title: String, projectId: String) async throws {
+    @discardableResult
+    func addTodo(title: String, projectId: String) async throws -> Todo? {
+        var created: Todo?
         try await perform { client in
-            upsert(try await client.createTodo(CreateTodoRequest(title: title, projectId: projectId)))
+            let todo = try await client.createTodo(CreateTodoRequest(title: title, projectId: projectId))
+            upsert(todo)
+            created = todo
         }
+        return created
     }
 
     @discardableResult
@@ -517,7 +522,7 @@ final class TodoHubStore {
     func openConversation(
         for todo: Todo, tool: String, config: HostConnectionConfig?, mcpServers: [String]? = nil,
         model: String? = nil, baseSha: String? = nil, agents: Int? = nil, firstMessage: String? = nil,
-        promptFile: PromptFileMaker? = nil
+        promptFile: PromptFileMaker? = nil, effort: String? = nil
     ) async throws -> Conversation {
         guard let client = hubClient() else {
             throw TodoHubError.invalidBaseURL
@@ -536,7 +541,7 @@ final class TodoHubStore {
                 try? await forgetOnHub(client, conversation)
                 forget(conversation)
             }
-            throw TodoHubError.conflict("Update the hub to start several agents.")
+            throw TodoHubError.conflict("Update the hub to use custom launch settings.")
         }
         let message = createdHere || (conversation.tool == "antigravity" && conversation.sessionId.isEmpty) ? firstMessage : nil
         let computerName = conversation.computer.name
@@ -564,7 +569,7 @@ final class TodoHubStore {
                         tmuxName: started.tmuxName, cwd: started.cwd, tool: tool, mcpServers: servers,
                         worktree: started.worktree, promptFile: promptFile,
                         model: started.model, worktreeBase: started.worktreeBase,
-                        showsWorkspaceTrust: true
+                        showsWorkspaceTrust: true, effort: effort
                     )
                 }
                 guard result.exitCode == 0,
@@ -590,7 +595,7 @@ final class TodoHubStore {
                 throw error
             }
             conversation = try await storeSession(client, conversation, created)
-        } else if let makePromptFile, let config {
+        } else if let config, makePromptFile != nil || (createdHere && (model != nil || effort != nil)) {
             // Claude's id is already on the hub: start it now with the message, then attach.
             do {
                 let started = conversation
@@ -601,7 +606,7 @@ final class TodoHubStore {
                         tmuxName: started.tmuxName, cwd: started.cwd, sessionId: started.sessionId,
                         tool: started.tool, mcpServers: servers, worktree: started.worktree,
                         promptFile: promptFile, detached: true, model: started.model,
-                        worktreeBase: started.worktreeBase
+                        worktreeBase: started.worktreeBase, effort: effort
                     )
                 }
                 try RemoteConversations.check(result, computerName: conversation.computer.name)
@@ -652,7 +657,7 @@ final class TodoHubStore {
             openFirst: { row in
                 try await self.openConversation(
                     for: todo, tool: row.tool, config: config, mcpServers: ConversationStart.managesMCP(row.tool) ? mcpServers : nil,
-                    model: row.trimmedModel, baseSha: base.sha, agents: count, firstMessage: firstMessage, promptFile: copy
+                    model: row.trimmedModel, baseSha: base.sha, agents: count, firstMessage: firstMessage, promptFile: copy, effort: row.effort.isEmpty ? nil : row.effort
                 )
             },
             add: { first, row, label in
@@ -660,7 +665,8 @@ final class TodoHubStore {
                     source: first, tool: row.tool, label: label, ownWorktree: true, model: row.trimmedModel, baseSha: base.sha
                 )
                 _ = try await self.prepareDuplicate(
-                    created, plan: .start(text: firstMessage, label: label), config: config, promptFile: copy
+                    created, plan: .start(text: firstMessage, label: label), config: config, promptFile: copy,
+                    effort: row.effort.isEmpty ? nil : row.effort
                 )
             },
             message: { TodoHubStore.message(for: $0) }
@@ -725,7 +731,7 @@ final class TodoHubStore {
     /// depends on typing into a tool that may not be ready yet.
     func prepareDuplicate(
         _ created: Conversation, plan: DuplicateHandoff.Plan, config: HostConnectionConfig,
-        promptFile: PromptFileMaker? = nil
+        promptFile: PromptFileMaker? = nil, effort: String? = nil
     ) async throws -> Conversation {
         let firstPrompt = DuplicateHandoff.firstPrompt(plan, tool: created.tool)
         let makePromptFile: PromptFileMaker? = firstPrompt.map { text in
@@ -741,7 +747,7 @@ final class TodoHubStore {
                     TmuxCommandBuilder.openTodoConversation(
                         tmuxName: created.tmuxName, cwd: created.cwd, sessionId: created.sessionId, tool: created.tool,
                         mcpServers: servers, worktree: created.worktree, promptFile: path, detached: true,
-                        model: created.model, worktreeBase: created.worktreeBase
+                        model: created.model, worktreeBase: created.worktreeBase, effort: effort
                     )
                 }
                 try RemoteConversations.check(result, computerName: created.computer.name)
@@ -758,7 +764,7 @@ final class TodoHubStore {
                     TmuxCommandBuilder.freshTodoConversation(
                         tmuxName: created.tmuxName, cwd: created.cwd, tool: created.tool,
                         mcpServers: servers, worktree: created.worktree, promptFile: path,
-                        model: created.model, worktreeBase: created.worktreeBase
+                        model: created.model, worktreeBase: created.worktreeBase, effort: effort
                     )
                 }
             }
@@ -1222,17 +1228,24 @@ final class TodoHubStore {
         on computer: Computer,
         title: String,
         projectId: String
-    ) async throws {
+    ) async throws -> Todo? {
+        var todo: Todo?
         try await perform { client in
             let created = try await client.createTodoFromConversation(TodoFromConversationRequest(
                 title: title, projectId: projectId, computerId: computer.id,
                 tool: remote.tool, sessionId: remote.sessionId, cwd: remote.cwd
             ))
             remember(created.conversation)
+            let updated: Todo
             if created.todo.projectId != projectId {
-                _ = try await client.updateTodo(id: created.todo.id, UpdateTodoRequest(projectId: .set(projectId)))
+                updated = try await client.updateTodo(id: created.todo.id, UpdateTodoRequest(projectId: .set(projectId)))
+            } else {
+                updated = created.todo
             }
+            upsert(updated)
+            todo = updated
         }
+        return todo
     }
 
     /// Deletes the conversation on the computer (ending its tmux session first), then unlinks

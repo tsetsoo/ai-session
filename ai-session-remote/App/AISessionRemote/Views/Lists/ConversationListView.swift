@@ -9,9 +9,12 @@ struct ConversationListView: View {
     enum Filter: Hashable, CaseIterable {
         case needsYou, review, working, all
 
-        /// Needs you when something does, else To review.
-        static func initial(needsYouCount: Int) -> Filter {
-            needsYouCount > 0 ? .needsYou : .review
+        static func initial(counts: [Int]) -> Filter {
+            zip(allCases, counts).first { $0.1 > 0 }?.0 ?? .review
+        }
+
+        func todoCount(_ board: ConversationBoard, hiddenTodoIDs: Set<String>) -> Int {
+            Set(conversations(board).map(\.todoId)).subtracting(hiddenTodoIDs).count
         }
 
         func conversations(_ board: ConversationBoard) -> [Conversation] {
@@ -74,7 +77,7 @@ struct ConversationListView: View {
             ListStatusBanner(store: store)
             if showsFilterPicker {
                 Section {
-                    filterPicker(needsYouCount: board.needsYou.count)
+                    filterPicker(board: board, hiddenTodoIDs: showScheduled ? [] : Set(store.todos.filter { $0.scheduledJobId != nil }.map(\.id)))
                 }
                 .skinnedRows()
                 .listRowBackground(Color.clear)
@@ -151,12 +154,15 @@ struct ConversationListView: View {
         .conversationActions(actions, store: store, hosts: hosts)
     }
 
-    private func filterPicker(needsYouCount: Int) -> some View {
-        Picker("Show", selection: $filter) {
-            Text(needsYouCount > 0 ? "Needs you \(needsYouCount)" : "Needs you").tag(Filter.needsYou)
-            Text("To review").tag(Filter.review)
-            Text("Working").tag(Filter.working)
-            Text("All").tag(Filter.all)
+    private func filterPicker(board: ConversationBoard, hiddenTodoIDs: Set<String>) -> some View {
+        func label(_ title: String, _ status: Filter) -> Text {
+            Text("\(title) \(status.todoCount(board, hiddenTodoIDs: hiddenTodoIDs))")
+        }
+        return Picker("Show", selection: $filter) {
+            label("Needs you", .needsYou).tag(Filter.needsYou)
+            label("To review", .review).tag(Filter.review)
+            label("Working", .working).tag(Filter.working)
+            label("All", .all).tag(Filter.all)
         }
         .pickerStyle(.segmented)
         .labelsHidden()

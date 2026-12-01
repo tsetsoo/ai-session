@@ -45,11 +45,11 @@ final class TodoAddDraft {
         return lockedProjectID != nil || choice.isChosen
     }
 
-    /// Creates New project first when it is chosen, then the todo. True once the todo is added;
+    /// Creates New project first when it is chosen, then the todo. Returns the new todo;
     /// otherwise `localError` says why. Offline, the store's offline error is the message.
     func submit(store: TodoHubStore, computerID: String,
-                lockedProjectID: String? = nil) async -> Bool {
-        guard canSubmit(hasComputer: true, lockedProjectID: lockedProjectID) else { return false }
+                lockedProjectID: String? = nil) async -> Todo? {
+        guard canSubmit(hasComputer: true, lockedProjectID: lockedProjectID) else { return nil }
         isSubmitting = true
         defer { isSubmitting = false }
         localError = nil
@@ -63,7 +63,7 @@ final class TodoAddDraft {
                     name: newName.trimmingCharacters(in: .whitespacesAndNewlines),
                     computerId: computerID,
                     folder: newFolder.trimmingCharacters(in: .whitespacesAndNewlines)
-                )) else { return false }
+                )) else { return nil }
                 projectId = created.id
                 // Kept even if the todo fails, so trying again doesn't make a second project.
                 choice.choose(projectId)
@@ -72,13 +72,12 @@ final class TodoAddDraft {
             } else if let existing = choice.projectID {
                 projectId = existing
             } else {
-                return false
+                return nil
             }
-            try await store.addTodo(title: text, projectId: projectId)
-            return true
+            return try await store.addTodo(title: text, projectId: projectId)
         } catch {
             localError = TodoHubStore.message(for: error)
-            return false
+            return nil
         }
     }
 }

@@ -84,6 +84,8 @@ struct ConversationFrame: View {
     /// Several agents on Start (empty: one, today's tool picker), their first message, and
     /// the commit they all start from.
     @State private var agentRows: [ResearchAgentRow] = []
+    @State private var startModel = ""
+    @State private var startEffort = ""
     @State private var firstMessageText = ""
     @State private var startBase: StartBase?
     /// The start state's own pick of servers; until there is one, the defaults show.
@@ -379,7 +381,7 @@ struct ConversationFrame: View {
             presenting: restartRequest
         ) { request in
             Button("Restart", role: .destructive) {
-                restart(request.conversation, chrome: request.chrome, search: request.search, force: true)
+                restart(request.conversation, chrome: request.chrome, search: request.search, model: request.model, effort: request.effort, force: true)
             }
             Button("Cancel", role: .cancel) {}
         } message: { request in
@@ -410,9 +412,9 @@ struct ConversationFrame: View {
             if let conversation = restartSheetTarget {
                 RestartSheet(
                     conversation: conversation, store: store, hosts: hosts,
-                    onConfirm: { servers, chrome, search in
+                    onConfirm: { servers, chrome, search, model, effort in
                         restartSheetTarget = nil
-                        restartWithChanges(conversation, servers: servers, chrome: chrome, search: search)
+                        restartWithChanges(conversation, servers: servers, chrome: chrome, search: search, model: model, effort: effort)
                     },
                     onCancel: { restartSheetTarget = nil }
                 )
@@ -471,7 +473,7 @@ struct ConversationFrame: View {
             if ConversationStart.needsConfirm(
                 hasConversation: ConversationStart.hasStartedSession(conversation?.sessionId)
             ) {
-                onTerminalBackground(toolStep)
+                onTerminalBackground(ScrollView { toolStep.frame(maxWidth: .infinity) })
             } else {
                 onTerminalBackground(idleState)
             }
@@ -633,7 +635,14 @@ struct ConversationFrame: View {
                     .truncationMode(.middle)
             }
             if agentRows.isEmpty {
-                Picker("Tool", selection: $toolChoice) {
+                Picker("Tool", selection: Binding(
+                    get: { toolChoice },
+                    set: {
+                        toolChoice = $0
+                        startModel = ""
+                        startEffort = ""
+                    }
+                )) {
                     Text("Claude").tag("claude")
                     Text("Codex").tag("codex")
                     Text("Cursor").tag("cursor")
@@ -642,10 +651,15 @@ struct ConversationFrame: View {
                 .pickerStyle(.menu)
                 .frame(maxWidth: 360)
                 .labelsHidden()
+                if computer != nil {
+                    ConversationModelField(tool: toolChoice, model: $startModel)
+                        .textFieldStyle(.roundedBorder)
+                    ConversationEffortPicker(tool: toolChoice, effort: $startEffort)
+                }
             }
             if computer != nil {
                 StartAgentsSection(
-                    rows: $agentRows, toolChoice: $toolChoice, text: $firstMessageText, base: $startBase,
+                    rows: $agentRows, toolChoice: $toolChoice, model: $startModel, effort: $startEffort, text: $firstMessageText, base: $startBase,
                     offered: offeredTools, refusal: StartAgents.refusal(project: store.project(id: todo.projectId)),
                     loadBase: loadStartBase
                 )
@@ -683,6 +697,7 @@ struct ConversationFrame: View {
         }
         .frame(maxWidth: 440)
         .padding(DS.spacing.xl)
+        .disabled(isStarting)
         .onAppear {
             if toolChoice.isEmpty {
                 toolChoice = ConversationStart.selectedTool(remembered: lastStartedTool.isEmpty ? nil : lastStartedTool)
@@ -726,7 +741,7 @@ struct ConversationFrame: View {
     }
 
     private var canStartAgents: Bool {
-        agentRows.isEmpty || StartAgents.canStart(
+        agentRows.isEmpty ? ResearchAgents.isValidModel(startModel) : StartAgents.canStart(
             rows: agentRows, text: firstMessageText, offered: offeredTools, base: startBase,
             refusal: StartAgents.refusal(project: store.project(id: todo.projectId))
         )
@@ -796,7 +811,9 @@ struct ConversationFrame: View {
         }
         #endif
         return try await store.openConversation(
-            for: todo, tool: tool, config: newConversationConfig(), mcpServers: mcpServers, firstMessage: firstMessage
+            for: todo, tool: tool, config: newConversationConfig(), mcpServers: mcpServers,
+            model: ResearchAgentRow(tool: tool, model: startModel).trimmedModel,
+            firstMessage: firstMessage, effort: startEffort.isEmpty ? nil : startEffort
         )
     }
 
@@ -1343,7 +1360,7 @@ struct ConversationFrame: View {
     }
 
     /// Restart… confirmed: save other servers first (the hub passes them on the next start).
-    private func restartWithChanges(_ conversation: Conversation, servers: [String]?, chrome: ChromeChoice, search: Bool?) {
+    private func restartWithChanges(_ conversation: Conversation, servers: [String]?, chrome: ChromeChoice, search: Bool?, model: String?, effort: String?) {
         Task {
             var target = conversation
             if ConversationStart.managesMCP(conversation.tool), servers != conversation.mcpServers {
@@ -1358,7 +1375,7 @@ struct ConversationFrame: View {
                 }
                 target = store.conversations(forTodo: todo.id).first { $0.id == conversation.id } ?? conversation
             }
-            restart(target, chrome: chrome, search: search)
+            restart(target, chrome: chrome, search: search, model: model, effort: effort)
         }
     }
 
@@ -1367,7 +1384,8 @@ struct ConversationFrame: View {
     /// servers it now has and its saved settings. The computer refuses while the tool works or
     /// waits for an answer; the user is asked, then it is forced. A Codex conversation with no
     /// rollout yet can't be resumed, so it keeps running as it is.
-    private func restart(_ conversation: Conversation, chrome: ChromeChoice = .keep, search: Bool? = nil, force: Bool = false) {
+    private func restart(_ conversation: Conversation, chrome: ChromeChoice = .keep, search: Bool? = nil,
+                         model: String? = nil, effort: String? = nil, force: Bool = false) {
         let tool = RowText.toolName(conversation.tool)
         perform("Couldn't Restart \(tool)") { _, config in
             let hasRollout = ServersRestart.checksRollout(conversation.tool)
@@ -1378,11 +1396,11 @@ struct ConversationFrame: View {
                 return
             }
             do {
-                let result = try await RemoteRestart.restart(conversation, config: config, force: force, chrome: chrome, search: search)
+                let result = try await RemoteRestart.restart(conversation, config: config, force: force, chrome: chrome, search: search, model: model, effort: effort)
                 if result.isRefused {
                     let message = result.message ?? "It's busy."
                     if result.canForce {
-                        restartRequest = RestartRequest(conversation: conversation, chrome: chrome, search: search, message: message)
+                        restartRequest = RestartRequest(conversation: conversation, chrome: chrome, search: search, model: model, effort: effort, message: message)
                     } else {
                         failure = ActionFailure(title: "Can't Restart \(tool) Now", message: message)
                     }
@@ -1392,11 +1410,11 @@ struct ConversationFrame: View {
                     failure = ActionFailure(title: "Couldn't Restart \(tool)", message: result.message ?? "The restart failed.")
                     return
                 }
-            } catch let error as RemoteRestart.OldScripts where conversation.tool != "antigravity" && chrome == .keep && search == nil {
+            } catch let error as RemoteRestart.OldScripts where conversation.tool != "antigravity" && chrome == .keep && search == nil && model == nil && effort == nil {
                 // Scripts from before restart: end tmux as before, asking first while it works.
                 _ = error
                 if conversation.status == .busy, !force {
-                    restartRequest = RestartRequest(conversation: conversation, chrome: chrome, search: search, message: "It's working on a turn.")
+                    restartRequest = RestartRequest(conversation: conversation, chrome: chrome, search: search, model: model, effort: effort, message: "It's working on a turn.")
                     return
                 }
                 try await store.endSession(conversation, config: config)
@@ -1725,6 +1743,8 @@ private struct RestartRequest {
     let conversation: Conversation
     let chrome: ChromeChoice
     let search: Bool?
+    let model: String?
+    let effort: String?
     let message: String
 }
 
