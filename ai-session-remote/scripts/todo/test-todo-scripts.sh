@@ -5484,6 +5484,17 @@ rm -f "${GUARD_BIN}/mv" "${GUARD_BIN}/chmod"
 [[ "$(stat -f %Lp "${HOME}/.ai-remote/todo-hub.conf" 2>/dev/null || stat -c %a "${HOME}/.ai-remote/todo-hub.conf")" == "600" ]] || fail "final conf is not mode 600"
 pass "conf rewrite creates its temp file with mode 600 even under a 022 umask"
 
+# The token can come from the environment, so it need not be an argument visible in `ps`; --token wins.
+TODO_API_TOKEN=envtok "$INSTALL" >/dev/null
+grep -qx "TODO_API_TOKEN='envtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "TODO_API_TOKEN from the environment was not written: $(cat "${HOME}/.ai-remote/todo-hub.conf")"
+grep -qx "TODO_HUB_URL='http://hub:8080'" "${HOME}/.ai-remote/todo-hub.conf" || fail "hub URL lost when the token came from the environment"
+TODO_API_TOKEN=envtok "$INSTALL" --token argtok >/dev/null
+grep -qx "TODO_API_TOKEN='argtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "--token did not win over TODO_API_TOKEN"
+TODO_API_TOKEN=envtok "$INSTALL" --dry-run --hub-url http://dry:1 >/dev/null
+grep -qx "TODO_API_TOKEN='argtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "a dry run wrote the environment token"
+"$INSTALL" --token newtok >/dev/null
+pass "install.sh reads TODO_API_TOKEN when --token is not given; --token wins"
+
 OUR_NOTIFY="notify = [\"${HOME}/.ai-remote/bin/ai-todo-codex-notify\"]"
 [[ -x "${HOME}/.ai-remote/bin/ai-todo-codex-notify" ]] || fail "ai-todo-codex-notify not installed"
 [[ "$(grep -c '^notify' "${HOME}/.codex/config.toml")" -eq 1 ]] && grep -qxF "$OUR_NOTIFY" "${HOME}/.codex/config.toml" \

@@ -16,7 +16,9 @@ import SwiftUI
 ///     xcrun devicectl device process launch --device <id> com.aisessionremote.app \
 ///       --hub-url http://100.118.255.23:8080 --add-host "codbex" tsetso@100.107.204.56 tmp/key
 ///
-/// - `--hub-url URL` saves the todo server address; `--hub-token TOKEN` saves the API token.
+/// - `--hub-url URL` saves the todo server address; the API token comes from the `TODO_API_TOKEN`
+///   environment variable (it stays out of the process list), or `--hub-token TOKEN` (deprecated:
+///   an argument is visible to every process on the machine).
 /// - Each host goes through `HostRepository`, so the key lands in the app's own Keychain item
 ///   exactly as if it had been chosen in the editor. A host that already exists (same user,
 ///   hostname and port) gets its key replaced instead of being duplicated.
@@ -31,7 +33,7 @@ enum HostProvisioning {
     static func runFromCommandLineIfRequested(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let flags: Set = ["--add-host", "--hub-url", "--hub-token"]
         guard arguments.contains(where: flags.contains) else { return }
-        applyHubSettings(arguments)
+        applyHubSettings(arguments, environment: ProcessInfo.processInfo.environment)
         do {
             run(arguments: arguments, modelContext: HostStore.shared.mainContext)
         } catch {
@@ -50,13 +52,20 @@ enum HostProvisioning {
         return arguments[index + 1]
     }
 
+    /// `--hub-token` wins when given; otherwise the `TODO_API_TOKEN` environment variable.
+    static func hubToken(in arguments: [String], environment: [String: String]) -> String? {
+        if let token = value(after: "--hub-token", in: arguments) { return token }
+        guard let token = environment["TODO_API_TOKEN"], !token.isEmpty else { return nil }
+        return token
+    }
+
     @MainActor
-    private static func applyHubSettings(_ arguments: [String]) {
+    private static func applyHubSettings(_ arguments: [String], environment: [String: String]) {
         if let url = value(after: "--hub-url", in: arguments) {
             TodoHubSettings.baseURLString = url
             log("provisioning: hub url set to \(url)")
         }
-        if let token = value(after: "--hub-token", in: arguments) {
+        if let token = hubToken(in: arguments, environment: environment) {
             do {
                 try TodoHubSettings.setToken(token)
                 log("provisioning: hub token saved")

@@ -28,8 +28,9 @@
 #                                    (+ ai_todo_workspace.py, also used by ai-todo-runner)
 #
 # Usage:
-#   install.sh [--hub-url URL] [--token TOKEN] [--computer-id ID] [--chain-codex-notify]
+#   [TODO_API_TOKEN=TOKEN] install.sh [--hub-url URL] [--computer-id ID] [--chain-codex-notify]
 #              [--no-nightly] [--mcp-link DIR] [--dry-run]
+#   (--token TOKEN still works but is deprecated: an argument is visible to every process.)
 #   install.sh --status-only [--dry-run]  # keep Claude, nightly jobs and hub config as-is
 #   install.sh --claude-status-only [--dry-run]  # keep Codex, nightly jobs and hub config as-is
 #   install.sh --uninstall [--remove-digests] [--dry-run]
@@ -112,6 +113,11 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option: $1" >&2; usage 64 ;;
   esac
 done
+
+# The token is better passed in the environment than as --token: an argument shows in `ps`.
+if [[ -z "$token" && -n "${TODO_API_TOKEN:-}" ]]; then
+  token="$TODO_API_TOKEN"
+fi
 
 if [[ $claude_status_only -eq 1 && ( $status_only -eq 1 || $uninstall -eq 1 ) ]]; then
   echo '--claude-status-only cannot be combined with --status-only or --uninstall' >&2

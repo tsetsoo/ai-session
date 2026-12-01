@@ -188,10 +188,16 @@ section (Sp / I / Si / P). todo-server only stores the mapping; the app SSHes to
 and runs a helper there. Install the helpers on every computer that hosts conversations:
 
 ```sh
-scripts/todo/install.sh --hub-url http://100.118.255.23:8080 --token "$TODO_API_TOKEN"
+export TODO_API_TOKEN=...              # install.sh reads the token from the environment
+scripts/todo/install.sh --hub-url http://100.118.255.23:8080
 scripts/todo/install.sh --dry-run      # show what would change
 scripts/todo/install.sh --uninstall    # remove scripts, hooks and the tmux line
 ```
+
+Pass the token in the `TODO_API_TOKEN` environment variable, not as `--token TOKEN`: an argument
+shows in the process list of every user on the computer. `--token` still works but is deprecated,
+and wins over the variable when both are given. The app's `--hub-token` launch argument follows
+the same rule: it reads `TODO_API_TOKEN` when `--hub-token` is not given.
 
 The installer is safe to re-run. It sets up:
 

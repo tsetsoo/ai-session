@@ -45,7 +45,7 @@ final class CommandsTests: XCTestCase {
 
     func testInstall() {
         XCTAssertEqual(ResumeCommand.install(hubURL: "http://h:8080"),
-                       "scripts/todo/install.sh --hub-url 'http://h:8080' --token \"$TODO_API_TOKEN\"")
+                       "scripts/todo/install.sh --hub-url 'http://h:8080'")
     }
 
     func testWriterCheck() {
