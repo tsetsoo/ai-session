@@ -2098,7 +2098,8 @@ def cmd_run(args):
             die("the brief isn't base64", 64)
     prune_runs()
     try:
-        os.makedirs(folder)
+        # The exported tree and the request are source code and a brief: the owner only.
+        os.makedirs(folder, mode=0o700)
     except FileExistsError:
         die("run %s exists" % options["id"], 64)
     request = {"root": root, "ref": ref, "from": shas["from"], "to": shas["to"], "tool": options["tool"],
