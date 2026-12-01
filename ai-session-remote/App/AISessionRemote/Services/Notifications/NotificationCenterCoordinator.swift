@@ -275,9 +275,10 @@ final class NotificationCenterCoordinator {
         )
         let upload = self.registration.beginUpload(hub: hub)
         if let previous = upload.previousHub, let oldURL = TodoHubClient.baseURL(from: previous) {
-            // The server changed: the old one would keep pushing. Best effort, with the
-            // current token (it fails harmlessly when the old server used another one).
-            try? await TodoHubClient(baseURL: oldURL, token: TodoHubSettings.token).unregisterPushDevice(token: token)
+            // The server changed: the old one would keep pushing. Best effort, and without
+            // the current token: it must not reach a hub the user is leaving. An old hub
+            // that requires auth answers 401, which `try?` swallows; switching goes on.
+            try? await TodoHubClient(baseURL: oldURL, token: nil).unregisterPushDevice(token: token)
         }
         var failure: TodoHubError?
         do {

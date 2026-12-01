@@ -256,13 +256,20 @@ final class TodoHubClientTests: XCTestCase {
         XCTAssertNil(TodoHubClient.baseURL(from: "ftp://pi"))
     }
 
-    func testWebSocketURL() {
-        let base = URL(string: "http://pi:8080")!
-        XCTAssertEqual(TodoHubEvents.webSocketURL(baseURL: base, token: "a b")?.absoluteString, "ws://pi:8080/api/ws?token=a%20b")
-        XCTAssertEqual(
-            TodoHubEvents.webSocketURL(baseURL: URL(string: "https://pi.ts.net")!, token: nil)?.absoluteString,
-            "wss://pi.ts.net/api/ws"
-        )
+    func testWebSocketRequestKeepsTokenOutOfURL() {
+        let request = TodoHubEvents.webSocketRequest(baseURL: URL(string: "http://pi:8080")!, token: "t")
+        XCTAssertEqual(request?.url?.absoluteString, "ws://pi:8080/api/ws")
+        XCTAssertNil(request?.url?.query)
+        XCTAssertEqual(request?.value(forHTTPHeaderField: "Authorization"), "Bearer t")
+    }
+
+    func testWebSocketRequestSchemeAndNoToken() {
+        let base = URL(string: "https://pi.ts.net")!
+        for token in [nil, ""] as [String?] {
+            let request = TodoHubEvents.webSocketRequest(baseURL: base, token: token)
+            XCTAssertEqual(request?.url?.absoluteString, "wss://pi.ts.net/api/ws")
+            XCTAssertNil(request?.value(forHTTPHeaderField: "Authorization"))
+        }
     }
 
     func testCacheRoundTrip() throws {
