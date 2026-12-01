@@ -1105,8 +1105,12 @@ pub async fn run_release(
     path: web::Path<String>,
     body: web::Json<ReleaseRequest>,
     broadcaster: web::Data<Broadcaster>,
+    helper: RequestHelper,
 ) -> HttpResponse {
     let conn = conn!(pool);
+    if let Err(e) = require_helper_run(&conn, &path, &helper) {
+        return respond(e);
+    }
     done(release_db(&conn, &path, &body, Utc::now()).map(|n| serde_json::json!({"released": n})), &broadcaster)
 }
 
@@ -1115,9 +1119,13 @@ pub async fn run_overwhelmed(
     path: web::Path<String>,
     body: web::Json<OverwhelmedRequest>,
     notifier: web::Data<PushNotifier>,
+    helper: RequestHelper,
 ) -> HttpResponse {
     let target = {
         let conn = conn!(pool);
+        if let Err(e) = require_helper_run(&conn, &path, &helper) {
+            return respond(e);
+        }
         overwhelmed_target(&conn, &path)
     };
     match target {
