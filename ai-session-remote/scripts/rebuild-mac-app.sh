@@ -49,6 +49,11 @@ if [[ "$team" != "$EXPECTED_TEAM" ]]; then
   echo "AISessionRemoteMac in project.yml must be signed Apple Development for that team." >&2
   exit 1
 fi
+if ! codesign -d --verbose=2 "$built" 2>&1 | grep -q 'flags=.*runtime'; then
+  echo "refusing to install: the built app lacks the hardened runtime flag." >&2
+  echo "AISessionRemoteMac in project.yml must set ENABLE_HARDENED_RUNTIME: YES." >&2
+  exit 1
+fi
 
 osascript -e 'quit app "AI Session Remote"' >/dev/null 2>&1 || true
 for _ in $(seq 1 30); do

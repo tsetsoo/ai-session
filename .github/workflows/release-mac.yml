@@ -61,6 +61,7 @@ jobs:
           set -euo pipefail
           app="$(ai-session-remote/scripts/build-mac-release.sh "$RUNNER_TEMP/derived" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO)"
           codesign --verify --deep --strict -R '=identifier "com.aisessionremote.mac" and anchor apple generic and certificate leaf[subject.OU] = "233QTK6KCL" and certificate leaf[subject.CN] = "Apple Development:"*' "$app"
+          codesign -d --verbose=2 "$app" 2>&1 | grep -q 'flags=.*runtime' || { echo "app lacks the hardened runtime flag" >&2; exit 1; }
           architectures="$(lipo -archs "$app/Contents/MacOS/AI Session Remote")"
           [[ " $architectures " == *" arm64 "* && " $architectures " == *" x86_64 "* ]]
           test -s "$app/Contents/Resources/TerminalBrowser/terminal-browser-darwin-arm64.tar.gz"
