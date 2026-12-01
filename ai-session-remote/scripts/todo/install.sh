@@ -543,6 +543,9 @@ PY
 # Set KEY='VALUE' in todo-hub.conf: replaces the KEY line, or appends one. Other lines stay.
 set_conf_value() {
   local tmp="${HUB_CONF}.tmp.$$"
+  # The token must never sit in a file readable by group or other, even briefly.
+  (
+  umask 077
   KEY="$1" VALUE="$2" awk '
     BEGIN { k = ENVIRON["KEY"]; line = k "=\047" ENVIRON["VALUE"] "\047"; done = 0 }
     $0 ~ "^[[:space:]]*(export[[:space:]]+)?" k "=" { if (!done) print line; done = 1; next }
@@ -551,6 +554,7 @@ set_conf_value() {
   ' "$HUB_CONF" >"$tmp"
   chmod 600 "$tmp"
   mv "$tmp" "$HUB_CONF"
+  )
 }
 
 write_hub_conf() {

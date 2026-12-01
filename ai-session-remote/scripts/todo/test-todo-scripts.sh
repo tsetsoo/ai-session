@@ -5433,6 +5433,30 @@ grep -qx "TODO_HUB_URL='http://hub:8080'" "${HOME}/.ai-remote/todo-hub.conf" || 
 grep -qx "TODO_API_TOKEN='newtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "token not updated"
 pass "re-running with --token updates only the token"
 
+# The rewrite never creates a file with group/other bits: stub chmod and mv to record the temp file's mode
+# at the moment chmod/mv touch it (a 600 chmod after creation would hide a 644 creation, so check before it).
+REAL_MV="$(command -v mv)"
+REAL_CHMOD="$(command -v chmod)"
+MODE_LOG="${SANDBOX}/conf-tmp-modes.log"
+: >"$MODE_LOG"
+for stub_cmd in mv chmod; do
+  real="$REAL_MV"; [[ $stub_cmd == chmod ]] && real="$REAL_CHMOD"
+  cat >"${GUARD_BIN}/${stub_cmd}" <<STUB
+#!/bin/sh
+for a in "\$@"; do
+  case "\$a" in *todo-hub.conf.tmp.*) [ -e "\$a" ] && { stat -f %Lp "\$a" 2>/dev/null || stat -c %a "\$a"; } >>"${MODE_LOG}";; esac
+done
+exec "${real}" "\$@"
+STUB
+  "$REAL_CHMOD" +x "${GUARD_BIN}/${stub_cmd}"
+done
+(umask 022; "$INSTALL" --token newtok >/dev/null)
+rm -f "${GUARD_BIN}/mv" "${GUARD_BIN}/chmod"
+[[ -s "$MODE_LOG" ]] || fail "the stubs never saw the conf temp file"
+[[ "$(grep -vcx '600' "$MODE_LOG")" == "0" ]] || fail "a conf temp file had group/other bits: $(tr '\n' ' ' <"$MODE_LOG")"
+[[ "$(stat -f %Lp "${HOME}/.ai-remote/todo-hub.conf" 2>/dev/null || stat -c %a "${HOME}/.ai-remote/todo-hub.conf")" == "600" ]] || fail "final conf is not mode 600"
+pass "conf rewrite creates its temp file with mode 600 even under a 022 umask"
+
 OUR_NOTIFY="notify = [\"${HOME}/.ai-remote/bin/ai-todo-codex-notify\"]"
 [[ -x "${HOME}/.ai-remote/bin/ai-todo-codex-notify" ]] || fail "ai-todo-codex-notify not installed"
 [[ "$(grep -c '^notify' "${HOME}/.codex/config.toml")" -eq 1 ]] && grep -qxF "$OUR_NOTIFY" "${HOME}/.codex/config.toml" \
