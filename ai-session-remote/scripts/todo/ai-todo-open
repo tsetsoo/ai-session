@@ -130,8 +130,9 @@ usage() {
 # hooks, plugins, skills, shell snapshots, session env, Claude project memory, Codex
 # memories, Codex's tmp (its arg0 PATH aliases) or the worktree.
 # fix (Sentry fix runs, --guarded-worker): the same agent writes, plus the worktree, its git
-# directory (GITDIR, the repo's common dir: never its hooks or config), temp folders and
-# tool caches; reads anything outside HOME, but under HOME only what a build needs, plus the
+# directory (GITDIR, the repo's common dir: never its hooks or config), /private/tmp, the
+# per-user temp folder and its own per-run caches (the shared tool caches are read-only);
+# reads anything outside HOME, but under HOME only what a build needs, plus the
 # rules in ~/.ai-remote/sandbox-allow.conf. No unix socket but DNS (not the SSH agent, not
 # tmux's server: either would run commands outside the sandbox).
 # The Seatbelt rules for ~/.ai-remote/sandbox-allow.conf, on stdout: one rule per line,
@@ -234,12 +235,14 @@ worker_profile() { # <mode>
 (allow default)
 (deny file-write*)
 PROFILE
-  # fix: temp folders, but nothing under HOME that the rules below don't name (HOME can sit
+  # fix: /private/tmp and the per-user temp folder (T), never the per-user cache folder (C:
+  # clang module caches and other caches unsandboxed processes load) or anything else in
+  # /private/var/folders; nothing under HOME that the rules below don't name (HOME can sit
   # in a temp folder, as in tests).
   [ "$1" != fix ] || cat <<'PROFILE'
 (allow file-write*
   (subpath "/private/tmp")
-  (subpath "/private/var/folders"))
+  (regex #"^/private/var/folders/[^/]+/[^/]+/T/"))
 (deny file-write* (subpath (param "HOME")))
 PROFILE
   cat <<'PROFILE'
@@ -279,17 +282,12 @@ PROFILE
 PROFILE
   else
     cat <<'PROFILE'
+; The shared tool caches under HOME are read-only (see the cache denials below): the worker
+; gets its own per-run caches in its temp folder (ai-todo-open sets CARGO_HOME,
+; GRADLE_USER_HOME, npm_config_cache, PYTHONPYCACHEPREFIX and the like).
 (allow file-write*
   (subpath (param "WORKTREE"))
-  (subpath (param "GITDIR"))
-  (subpath (string-append (param "HOME") "/.cargo"))
-  (subpath (string-append (param "HOME") "/.rustup"))
-  (subpath (string-append (param "HOME") "/.npm"))
-  (subpath (string-append (param "HOME") "/.cache"))
-  (subpath (string-append (param "HOME") "/.gradle"))
-  (subpath (string-append (param "HOME") "/Library/Caches"))
-  (subpath (string-append (param "HOME") "/Library/Developer"))
-  (subpath (string-append (param "HOME") "/Library/org.swift.swiftpm")))
+  (subpath (param "GITDIR")))
 ; Under HOME, only what the agent and a build read. File metadata (stat, not contents or
 ; listings) stays readable: git, node and others stat every folder on a path.
 (deny file-read* (subpath (param "HOME")))
@@ -353,42 +351,31 @@ PROFILE
   (literal (string-append (param "WORKTREE") "/.git")))
 ; A rename moves everything inside a folder, so a denied path is only safe if no folder above
 ; it (up to the writable root) can be renamed, removed or put in place: the roots and those
-; folders are never writable themselves. ai-todo-open makes ~/.cargo, ~/.gradle and ~/.cache
-; before the start, since they can't be made here.
+; folders are never writable themselves.
 (deny file-write*
   (literal (param "WORKTREE"))
   (literal (param "GITDIR"))
   (literal (string-append (param "GITDIR") "/refs"))
   (literal (string-append (param "GITDIR") "/refs/tags"))
   (literal (string-append (param "GITDIR") "/worktrees"))
-  (literal (param "WTGITDIR"))
-  (literal (string-append (param "HOME") "/.cargo"))
-  (literal (string-append (param "HOME") "/.rustup"))
-  (literal (string-append (param "HOME") "/.gradle"))
-  (literal (string-append (param "HOME") "/.cache"))
-  (literal (string-append (param "HOME") "/.cache/huggingface")))
-; Caches hold code that later runs outside the sandbox: never the PATH folder, the files
-; shells source, tool config, toolchain binaries or Gradle init scripts. (Registry sources
-; stay writable: per-worker CARGO_HOME, GRADLE_USER_HOME and npm cache are a follow-up.)
+  (literal (param "WTGITDIR")))
+; Shared tool caches hold code that later runs outside the sandbox: Python bytecode
+; (~/Library/Caches/com.apple.python, which Xcode's python3 imports on every hook and runner
+; tick), npx and uvx packages, toolchains and their libraries, cargo bin/ and registry
+; sources (build.rs), Gradle init scripts, corepack, Claude's updater staging, Xcode
+; DerivedData (linked into the next signed build) and the per-user cache folder's module
+; caches. Never writable, whatever ~/.ai-remote/sandbox-allow.conf says; the roots
+; themselves included, so none can be renamed, removed or put in place.
 (deny file-write*
-  (subpath (string-append (param "HOME") "/.cargo/bin"))
-  (literal (string-append (param "HOME") "/.cargo/env"))
-  (literal (string-append (param "HOME") "/.cargo/env.fish"))
-  (literal (string-append (param "HOME") "/.cargo/env.nu"))
-  (literal (string-append (param "HOME") "/.cargo/env.ps1"))
-  (literal (string-append (param "HOME") "/.cargo/env.bat"))
-  (literal (string-append (param "HOME") "/.cargo/config"))
-  (literal (string-append (param "HOME") "/.cargo/config.toml"))
-  (literal (string-append (param "HOME") "/.rustup/settings.toml"))
-  ; Toolchain folders can't be made or renamed either (a bin/ staged deeper and moved in).
-  (literal (string-append (param "HOME") "/.rustup/toolchains"))
-  (require-all
-    (subpath (string-append (param "HOME") "/.rustup/toolchains"))
-    (regex #"/\.rustup/toolchains/[^/]+(/bin(/.*)?)?$"))
-  (subpath (string-append (param "HOME") "/.gradle/init.d"))
-  (literal (string-append (param "HOME") "/.gradle/init.gradle"))
-  (literal (string-append (param "HOME") "/.gradle/init.gradle.kts"))
-  (literal (string-append (param "HOME") "/.gradle/gradle.properties")))
+  (subpath (string-append (param "HOME") "/.cargo"))
+  (subpath (string-append (param "HOME") "/.rustup"))
+  (subpath (string-append (param "HOME") "/.npm"))
+  (subpath (string-append (param "HOME") "/.cache"))
+  (subpath (string-append (param "HOME") "/.gradle"))
+  (subpath (string-append (param "HOME") "/Library/Caches"))
+  (subpath (string-append (param "HOME") "/Library/Developer"))
+  (subpath (string-append (param "HOME") "/Library/org.swift.swiftpm"))
+  (regex #"^/private/var/folders/[^/]+/[^/]+/C(/|$)"))
 ; Other sessions' Codex daemon sockets, tmux servers and Claude temp files.
 (deny file-write* (regex #"^/private/tmp/(codex-daemon|tmux|claude)-[0-9]+(/|$)"))
 PROFILE
@@ -432,7 +419,7 @@ PROFILE
   (literal (string-append (param "HOME") "/.npmrc"))
   (subpath (string-append (param "HOME") "/.kube"))
   (subpath (string-append (param "HOME") "/.gnupg"))
-  ; Tokens inside the tool caches a fix run may read and write.
+  ; Tokens inside the tool caches a fix run may read.
   (literal (string-append (param "HOME") "/.cargo/credentials"))
   (literal (string-append (param "HOME") "/.cargo/credentials.toml"))
   (literal (string-append (param "HOME") "/.gradle/gradle.properties"))
@@ -573,7 +560,11 @@ sweep_worker_confs() {
     conf_slug=${base%-*}
     case "$conf_tool" in claude | codex | cursor | antigravity) ;; *) continue ;; esac
     printf '%s\n' "$conf_slug" | LC_ALL=C grep -Eqx 'todo-[a-z0-9-]+' || continue
-    tmux_cmd has-session -t "=ai/$conf_tool/$conf_slug" 2>/dev/null || rm -f "$conf"
+    tmux_cmd has-session -t "=ai/$conf_tool/$conf_slug" 2>/dev/null && continue
+    rm -f "$conf"
+    # And its per-run tool caches (see worker_caches).
+    conf_key=$(printf '%s' "ai/$conf_tool/$conf_slug" | shasum -a 256 | cut -c1-12)
+    rm -rf "$HOME/.ai-remote/status-state/scrape-worker-tmp/$conf_key/caches"
   done
 }
 if [ "${sweep_worker_confs:-0}" = 1 ]; then
@@ -1407,8 +1398,6 @@ if [ -n "$worker_mode" ]; then
     esac
     worker_branch=$(git -C "$worker_cwd" symbolic-ref --short -q HEAD) && [ -n "$worker_branch" ] ||
       { echo "A guarded worker's worktree must be on a branch: $cwd" >&2; exit 93; }
-    # Folders above denied cache files can't be made inside the profile.
-    mkdir -p "$HOME/.cargo" "$HOME/.gradle" "$HOME/.cache"
   fi
   set -- /usr/bin/sandbox-exec \
     -D "AGENT=$worker_agent_home" -D "RUNTIME=$worker_runtime_real" \
@@ -1421,6 +1410,30 @@ if [ -n "$worker_mode" ]; then
   # Claude uses its own override for Bash scratch files on macOS.
   set -- "AI_TODO_TMUX_SESSION=$name" "AI_TODO_HUB_CONF=$worker_hub_conf" \
     "TMPDIR=$worker_temp" "CLAUDE_CODE_TMPDIR=$worker_temp" "$@"
+  # Tool caches of its own, fresh for each start and removed with the session (see
+  # sweep_worker_confs): the shared ones under HOME are read-only to workers, because
+  # unsandboxed tools later load what is in them. Costs a fix run some speed: cargo
+  # downloads its registry, Gradle its wrapper and dependencies, npx and uvx their packages.
+  # CARGO_HOME starts with a copy of the user's cargo config; ~/.cargo/bin (cargo
+  # subcommands, read-only) goes last on PATH. GRADLE_USER_HOME starts empty (never the
+  # user's gradle.properties, which holds credentials, or init scripts). Updates stay off:
+  # Claude's updater writes outside the sandbox.
+  worker_caches="$worker_temp/caches"
+  rm -rf "$worker_caches"
+  (umask 077; mkdir -p "$worker_caches/cargo" "$worker_caches/gradle" "$worker_caches/xdg")
+  for f in config config.toml; do
+    [ ! -f "$HOME/.cargo/$f" ] || cp "$HOME/.cargo/$f" "$worker_caches/cargo/$f" 2>/dev/null || true
+  done
+  worker_path=$PATH
+  case ":$worker_path:" in
+    *":$HOME/.cargo/bin:"*) ;;
+    *) [ ! -d "$HOME/.cargo/bin" ] || worker_path="$worker_path:$HOME/.cargo/bin" ;;
+  esac
+  set -- "PATH=$worker_path" "XDG_CACHE_HOME=$worker_caches/xdg" \
+    "PYTHONPYCACHEPREFIX=$worker_caches/pycache" "npm_config_cache=$worker_caches/npm" \
+    "UV_CACHE_DIR=$worker_caches/uv" "COREPACK_HOME=$worker_caches/corepack" \
+    "CARGO_HOME=$worker_caches/cargo" "GRADLE_USER_HOME=$worker_caches/gradle" \
+    "CLANG_MODULE_CACHE_PATH=$worker_caches/clang" "DISABLE_AUTOUPDATER=1" "$@"
   if [ "$worker_mode" = fix ]; then
     # The SSH agent signs as the user wherever the key is trusted: the profile blocks its
     # socket, and the worker isn't told where it is.
