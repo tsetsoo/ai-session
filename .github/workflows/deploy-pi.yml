@@ -102,7 +102,7 @@ jobs:
           version: "0.16.0"
 
       - name: Install cargo-zigbuild
-        run: cargo install cargo-zigbuild --locked
+        run: cargo install cargo-zigbuild --version 0.24.1 --locked
 
       - name: Cross-compile server (armv7, glibc <= 2.28 for Raspbian Buster)
         run: cargo zigbuild --release -p todo-server --target armv7-unknown-linux-gnueabihf.2.28
