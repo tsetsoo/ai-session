@@ -39,6 +39,15 @@ pub fn authorize_helper_computer(helper: &RequestHelper, id: &str) -> Result<(),
     Ok(())
 }
 
+/// A helper token's PATCH may carry only these keys of the raw JSON body (a key set to null
+/// counts as present): anything else is 403 before any write.
+pub(crate) fn helper_body_allows(body: &serde_json::Value, allowed: &[&str]) -> Result<(), HttpResponse> {
+    match body.as_object() {
+        Some(map) if map.keys().all(|key| allowed.contains(&key.as_str())) => Ok(()),
+        _ => Err(forbidden("Helper token cannot change these fields")),
+    }
+}
+
 pub type RequestScope = Option<web::ReqData<Arc<ResourceScope>>>;
 
 impl ResourceScope {
