@@ -13,6 +13,7 @@ use todo_shared::{
 };
 use uuid::Uuid;
 
+use crate::auth::{forbidden, RequestHelper};
 use crate::broadcast::Broadcaster;
 use crate::conversations::{bad_request, not_found, server_error};
 use crate::db::DbPool;
@@ -404,18 +405,62 @@ macro_rules! conn {
     };
 }
 
-pub async fn list_ideas(pool: web::Data<DbPool>, query: web::Query<std::collections::HashMap<String, String>>) -> HttpResponse {
+/// Whether the project exists and is on this computer (a helper token's own).
+fn project_on_computer(conn: &Connection, project_id: &str, computer_id: &str) -> rusqlite::Result<bool> {
+    conn.prepare("SELECT 1 FROM projects WHERE id = ?1 AND computer_id = ?2")?.exists(params![project_id, computer_id])
+}
+
+pub async fn list_ideas(
+    pool: web::Data<DbPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
+    helper: RequestHelper,
+) -> HttpResponse {
     let conn = conn!(pool);
     let pending = query.get("pending").is_some_and(|p| p == "true");
-    match list_ideas_db(&conn, query.get("project_id").map(String::as_str), query.get("status").map(String::as_str), pending) {
-        Ok(ideas) => HttpResponse::Ok().json(ideas),
+    let project = query.get("project_id").map(String::as_str);
+    if let (Some(helper), Some(project)) = (&helper, project) {
+        match project_on_computer(&conn, project, &helper.0) {
+            Ok(true) => {}
+            Ok(false) => return not_found("Project not found"),
+            Err(e) => return server_error(e),
+        }
+    }
+    match list_ideas_db(&conn, project, query.get("status").map(String::as_str), pending) {
+        Ok(mut ideas) => {
+            if let (Some(helper), None) = (&helper, project) {
+                let own = conn
+                    .prepare("SELECT id FROM projects WHERE computer_id = ?1")
+                    .and_then(|mut stmt| stmt.query_map(params![helper.0], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>());
+                match own {
+                    Ok(own) => ideas.retain(|idea| own.contains(&idea.project_id)),
+                    Err(e) => return server_error(e),
+                }
+            }
+            HttpResponse::Ok().json(ideas)
+        }
         Err(e) => server_error(e),
     }
 }
 
-pub async fn create_idea(pool: web::Data<DbPool>, body: web::Json<CreateIdeaRequest>, broadcaster: web::Data<Broadcaster>) -> HttpResponse {
+pub async fn create_idea(
+    pool: web::Data<DbPool>,
+    body: web::Json<CreateIdeaRequest>,
+    broadcaster: web::Data<Broadcaster>,
+    helper: RequestHelper,
+) -> HttpResponse {
     let conn = conn!(pool);
-    match create_idea_db(&conn, &body) {
+    let mut req = body.into_inner();
+    if let Some(helper) = &helper {
+        match project_on_computer(&conn, &req.project_id, &helper.0) {
+            Ok(true) => {}
+            Ok(false) => return not_found("Project not found"),
+            Err(e) => return server_error(e),
+        }
+        // An agent's idea waits for the user's OK, whatever the body says.
+        req.pending = Some(true);
+        req.source = Some("agent".into());
+    }
+    match create_idea_db(&conn, &req) {
         Ok(idea) => {
             broadcaster.send();
             HttpResponse::Created().json(idea)
@@ -429,8 +474,22 @@ pub async fn update_idea(
     path: web::Path<String>,
     body: web::Json<UpdateIdeaRequest>,
     broadcaster: web::Data<Broadcaster>,
+    helper: RequestHelper,
 ) -> HttpResponse {
     let conn = conn!(pool);
+    if let Some(helper) = &helper {
+        if body.pending.is_some() {
+            return forbidden("Helper token cannot approve ideas");
+        }
+        let own: rusqlite::Result<bool> = conn
+            .prepare("SELECT 1 FROM ideas i JOIN projects p ON p.id = i.project_id WHERE i.id = ?1 AND p.computer_id = ?2")
+            .and_then(|mut stmt| stmt.exists(params![path.as_str(), helper.0]));
+        match own {
+            Ok(true) => {}
+            Ok(false) => return not_found("Idea not found"),
+            Err(e) => return server_error(e),
+        }
+    }
     match update_idea_db(&conn, &path, &body) {
         Ok(idea) => {
             broadcaster.send();
@@ -851,5 +910,75 @@ mod tests {
         conn.execute("DELETE FROM projects WHERE id = 'pa'", []).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM ideas", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
+    }
+
+    // --- Helper tokens: an agent's ideas always wait for the user's OK -----------------------
+
+    use crate::test_support::call_as;
+    use actix_web::http::Method;
+
+    fn pending_of(conn: &Connection, id: &str) -> (bool, String) {
+        conn.query_row("SELECT pending, source FROM ideas WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+    }
+
+    #[actix_web::test]
+    async fn helper_idea_is_always_pending() {
+        let (_db, pool) = pool("ideas-helper");
+        seed(&pool.get().unwrap());
+        let (status, v) = call_as(&pool, Some("mac"), Method::POST, "/api/ideas",
+            Some(json!({"project_id": "pa", "title": "Sneaky", "pending": false, "source": "manual"}))).await;
+        assert_eq!(status, StatusCode::CREATED, "{v}");
+        assert_eq!((&v["pending"], &v["source"]), (&json!(true), &json!("agent")));
+        assert_eq!(pending_of(&pool.get().unwrap(), v["id"].as_str().unwrap()), (true, "agent".to_string()));
+    }
+
+    #[actix_web::test]
+    async fn helper_cannot_unpend_idea() {
+        let (_db, pool) = pool("ideas-helper");
+        seed(&pool.get().unwrap());
+        let (_, v) = post(&pool, "/api/ideas", json!({"project_id": "pa", "title": "Proposed", "pending": true, "source": "agent"})).await;
+        let uri = format!("/api/ideas/{}", v["id"].as_str().unwrap());
+        for body in [json!({"pending": false}), json!({"pending": true, "findings": "x"})] {
+            let (status, _) = call_as(&pool, Some("mac"), Method::PATCH, &uri, Some(body)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(pending_of(&pool.get().unwrap(), v["id"].as_str().unwrap()).0, true);
+        let (status, v) = call_as(&pool, Some("mac"), Method::PATCH, &uri, Some(json!({"findings": "Found it"}))).await;
+        assert_eq!((status, &v["findings"]), (StatusCode::OK, &json!("Found it")));
+    }
+
+    #[actix_web::test]
+    async fn helper_idea_for_other_computers_project_is_404() {
+        let (_db, pool) = pool("ideas-helper");
+        seed(&pool.get().unwrap());
+        let (_, mine) = post(&pool, "/api/ideas", json!({"project_id": "pa", "title": "Mac idea"})).await;
+        let (status, _) = call_as(&pool, Some("spread"), Method::POST, "/api/ideas",
+            Some(json!({"project_id": "pa", "title": "Elsewhere"}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let uri = format!("/api/ideas/{}", mine["id"].as_str().unwrap());
+        let (status, _) = call_as(&pool, Some("spread"), Method::PATCH, &uri, Some(json!({"findings": "x"}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = call_as(&pool, Some("spread"), Method::GET, "/api/ideas?project_id=pa", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, list) = call_as(&pool, Some("spread"), Method::GET, "/api/ideas", None).await;
+        assert_eq!((status, list), (StatusCode::OK, json!([])));
+        let (status, list) = call_as(&pool, Some("mac"), Method::GET, "/api/ideas", None).await;
+        assert_eq!((status, titles(&list)), (StatusCode::OK, vec!["Mac idea".to_string()]));
+        // Nothing else of the idea API is open to a helper.
+        let (status, _) = call_as(&pool, Some("mac"), Method::DELETE, &uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[actix_web::test]
+    async fn admin_idea_unchanged() {
+        let (_db, pool) = pool("ideas-helper");
+        seed(&pool.get().unwrap());
+        let (status, v) = call_as(&pool, None, Method::POST, "/api/ideas", Some(json!({"project_id": "pa", "title": "Mine"}))).await;
+        assert_eq!((status, &v["pending"], &v["source"]), (StatusCode::CREATED, &json!(false), &json!("manual")));
+        let uri = format!("/api/ideas/{}", v["id"].as_str().unwrap());
+        let (status, v) = call_as(&pool, None, Method::PATCH, &uri, Some(json!({"pending": true}))).await;
+        assert_eq!((status, &v["pending"]), (StatusCode::OK, &json!(true)));
+        let (status, _) = call_as(&pool, None, Method::PATCH, &uri, Some(json!({"pending": false}))).await;
+        assert_eq!(status, StatusCode::OK);
     }
 }

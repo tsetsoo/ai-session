@@ -7,7 +7,7 @@
 use unicode_normalization::UnicodeNormalization;
 use std::collections::HashSet;
 
-use crate::auth::{authorize_helper_computer, RequestHelper};
+use crate::auth::{authorize_helper_computer, forbidden, RequestHelper};
 use actix_web::{web, HttpResponse};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -747,12 +747,32 @@ pub async fn create_memory(
     pool: web::Data<DbPool>,
     body: web::Json<CreateMemoryRequest>,
     broadcaster: web::Data<Broadcaster>,
+    helper: RequestHelper,
 ) -> HttpResponse {
     let conn = match pool.get() {
         Ok(c) => c,
         Err(e) => return server_error(e),
     };
-    match create_memory_db(&conn, &body) {
+    let mut req = body.into_inner();
+    if let Some(helper) = &helper {
+        let foreign = req.computer_id.as_deref().map(str::trim).is_some_and(|id| !id.is_empty() && id != helper.0);
+        let project_ok = match req.project_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+            Some(project) => conn
+                .prepare("SELECT 1 FROM projects WHERE id = ?1 AND computer_id = ?2")
+                .and_then(|mut stmt| stmt.exists(params![project, helper.0])),
+            None => Ok(true),
+        };
+        match project_ok {
+            Ok(true) if !foreign => {}
+            Ok(_) => return not_found("Project or computer not found"),
+            Err(e) => return server_error(e),
+        }
+        // An agent's memory waits for the user's OK, unpinned, whatever the body says.
+        req.pending = Some(true);
+        req.pinned = None;
+        req.source = Some("agent".into());
+    }
+    match create_memory_db(&conn, &req) {
         Ok(m) => {
             broadcaster.send();
             HttpResponse::Created().json(m)
@@ -810,12 +830,35 @@ pub async fn update_memory(
     path: web::Path<String>,
     body: web::Json<UpdateMemoryRequest>,
     broadcaster: web::Data<Broadcaster>,
+    helper: RequestHelper,
 ) -> HttpResponse {
     let conn = match pool.get() {
         Ok(c) => c,
         Err(e) => return server_error(e),
     };
-    match update_memory_db(&conn, &path.into_inner(), &body) {
+    let id = path.into_inner();
+    let mut req = body.into_inner();
+    if let Some(helper) = &helper {
+        if req.pending.is_some() || req.pinned.is_some() {
+            return forbidden("Helper token cannot approve or pin memories");
+        }
+        let own: rusqlite::Result<bool> = conn
+            .prepare(
+                "SELECT 1 FROM memories m LEFT JOIN projects p ON p.id = m.project_id
+                 WHERE m.id = ?1 AND (m.computer_id = ?2 OR p.computer_id = ?2)",
+            )
+            .and_then(|mut stmt| stmt.exists(params![id, helper.0]));
+        match own {
+            Ok(true) => {}
+            Ok(false) => return not_found("Memory not found"),
+            Err(e) => return server_error(e),
+        }
+        // A reworded memory is the agent's again: the user approves it afresh.
+        if req.text.is_some() {
+            req.pending = Some(true);
+        }
+    }
+    match update_memory_db(&conn, &id, &req) {
         Ok(m) => {
             broadcaster.send();
             HttpResponse::Ok().json(m)
@@ -1544,5 +1587,90 @@ mod tests {
         let (todo, project): (Option<String>, Option<String>) =
             conn.query_row("SELECT todo_id, project_id FROM memories", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((todo, project.as_deref()), (None, Some("pa")));
+    }
+
+    // --- Helper tokens: an agent's memories always wait for the user's OK --------------------
+
+    use crate::test_support::call_as;
+    use actix_web::http::Method;
+
+    fn flags(conn: &Connection, id: &str) -> (bool, bool, String) {
+        conn.query_row("SELECT pending, pinned, source FROM memories WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+    }
+
+    #[actix_web::test]
+    async fn helper_memory_is_always_pending() {
+        let (_db, pool) = pool("mem-helper");
+        seed(&pool.get().unwrap());
+        let (status, m) = call_as(&pool, Some("mac"), Method::POST, "/api/memories", Some(json!({
+            "kind": "gotcha", "text": "Agent says so", "project_id": "pa", "pending": false, "pinned": true, "source": "manual"
+        }))).await;
+        assert_eq!(status, StatusCode::CREATED, "{m}");
+        assert_eq!(flags(&pool.get().unwrap(), m["id"].as_str().unwrap()), (true, false, "agent".to_string()));
+        let (status, _) = call_as(&pool, Some("mac"), Method::POST, "/api/memories",
+            Some(json!({"kind": "gotcha", "text": "Global one", "computer_id": "mac"}))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        // Another computer's project or computer is 404, whatever the body says.
+        for body in [json!({"project_id": "ps"}), json!({"computer_id": "spread"})] {
+            let mut body = body;
+            body["kind"] = json!("gotcha");
+            body["text"] = json!("Elsewhere");
+            let (status, _) = call_as(&pool, Some("mac"), Method::POST, "/api/memories", Some(body)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+    }
+
+    async fn own_memory(pool: &DbPool) -> String {
+        let (_, m) = post(pool, "/api/memories", json!({"kind": "gotcha", "text": "Approved fact", "project_id": "pa", "computer_id": "mac"})).await;
+        m["id"].as_str().unwrap().to_string()
+    }
+
+    #[actix_web::test]
+    async fn helper_memory_text_edit_becomes_pending() {
+        let (_db, pool) = pool("mem-helper");
+        seed(&pool.get().unwrap());
+        let id = own_memory(&pool).await;
+        // An approved agent memory, which the gardener may edit.
+        pool.get().unwrap().execute("UPDATE memories SET source = 'agent' WHERE id = ?1", [&id]).unwrap();
+        assert!(!flags(&pool.get().unwrap(), &id).0);
+        let (status, m) = call_as(&pool, Some("mac"), Method::PATCH, &format!("/api/memories/{id}"),
+            Some(json!({"text": "Edited by the gardener", "by_gardener": true}))).await;
+        assert_eq!((status, &m["text"], &m["pending"]), (StatusCode::OK, &json!("Edited by the gardener"), &json!(true)));
+        // Archiving by the gardener is unchanged and stays allowed.
+        let other = own_memory(&pool).await;
+        pool.get().unwrap().execute("UPDATE memories SET source = 'agent' WHERE id = ?1", [&other]).unwrap();
+        let (status, m) = call_as(&pool, Some("mac"), Method::PATCH, &format!("/api/memories/{other}"),
+            Some(json!({"archived": true, "archived_reason": "retired", "by_gardener": true}))).await;
+        assert_eq!((status, &m["archived"], &m["pending"]), (StatusCode::OK, &json!(true), &json!(false)));
+        // Another computer's memory is 404.
+        let (status, _) = call_as(&pool, Some("spread"), Method::PATCH, &format!("/api/memories/{id}"), Some(json!({"text": "Nope"}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[actix_web::test]
+    async fn helper_cannot_unpend_or_pin_memory() {
+        let (_db, pool) = pool("mem-helper");
+        seed(&pool.get().unwrap());
+        let id = own_memory(&pool).await;
+        for body in [json!({"pending": false}), json!({"pending": true}), json!({"pinned": true}), json!({"pinned": false, "text": "x y z"})] {
+            let (status, _) = call_as(&pool, Some("mac"), Method::PATCH, &format!("/api/memories/{id}"), Some(body)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(flags(&pool.get().unwrap(), &id), (false, false, "manual".to_string()));
+        let (status, _) = call_as(&pool, Some("mac"), Method::DELETE, &format!("/api/memories/{id}"), None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[actix_web::test]
+    async fn admin_memory_unchanged() {
+        let (_db, pool) = pool("mem-helper");
+        seed(&pool.get().unwrap());
+        let (status, m) = call_as(&pool, None, Method::POST, "/api/memories",
+            Some(json!({"kind": "gotcha", "text": "By hand", "project_id": "pa", "pinned": true}))).await;
+        assert_eq!((status, &m["pending"], &m["pinned"], &m["source"]), (StatusCode::CREATED, &json!(false), &json!(true), &json!("manual")));
+        let id = m["id"].as_str().unwrap();
+        let (status, m) = call_as(&pool, None, Method::PATCH, &format!("/api/memories/{id}"),
+            Some(json!({"text": "Reworded by hand", "pinned": false}))).await;
+        assert_eq!((status, &m["pending"], &m["pinned"]), (StatusCode::OK, &json!(false), &json!(false)));
     }
 }

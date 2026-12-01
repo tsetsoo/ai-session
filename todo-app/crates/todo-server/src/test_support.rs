@@ -94,6 +94,45 @@ pub(crate) async fn call_with(
     (status, json)
 }
 
+/// `call` as a full-access token (`None`) or a helper token bound to one computer, through
+/// the real token middleware.
+pub(crate) async fn call_as(
+    pool: &DbPool,
+    helper: Option<&str>,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    use crate::auth::{require_token, ApiToken, ScopedTokens};
+    const ADMIN: &str = "test-admin-token";
+    let token = helper.map_or(ADMIN.to_string(), |id| format!("helper-token-{id:0<32}"));
+    let admin = ApiToken(Some(ADMIN.into()));
+    let tokens: Value = match helper {
+        Some(id) => serde_json::json!({(token.clone()): {"helper_computer_id": id}}),
+        None => serde_json::json!({("x".repeat(32)): {"helper_computer_id": "none"}}),
+    };
+    let scoped = ScopedTokens::parse(tokens.to_string().as_bytes(), &admin).unwrap();
+    let app = test::init_service(
+        App::new()
+            .wrap(actix_web::middleware::from_fn(require_token))
+            .app_data(web::Data::new(admin))
+            .app_data(web::Data::new(scoped))
+            .app_data(web::Data::new(pool.clone()))
+            .app_data(web::Data::new(Broadcaster::new()))
+            .configure(crate::api_routes),
+    )
+    .await;
+    let mut req = test::TestRequest::default().method(method).uri(uri).insert_header(("Authorization", format!("Bearer {token}")));
+    if let Some(body) = body {
+        req = req.set_json(body);
+    }
+    let resp = test::call_service(&app, req.to_request()).await;
+    let status = resp.status();
+    let bytes = test::read_body(resp).await;
+    let json = if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) };
+    (status, json)
+}
+
 pub(crate) async fn get(pool: &DbPool, uri: &str) -> (StatusCode, Value) {
     call(pool, Method::GET, uri, None).await
 }
