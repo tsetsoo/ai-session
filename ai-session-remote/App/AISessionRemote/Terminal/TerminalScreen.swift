@@ -582,8 +582,11 @@ final class TerminalCoordinator: TerminalViewDelegate {
     func scrolled(source: TerminalView, position: Double) {}
 
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        guard let url = TerminalLink.url(for: link) else { return }
-        PlatformSupport.open(url)
+        switch TerminalLink.target(for: link) {
+        case .web(let url): PlatformSupport.open(url)
+        case .file(let url): PlatformSupport.reveal(url)
+        case nil: break
+        }
     }
 
     /// OSC 52 from the session: tmux (`set-clipboard on`) or the program itself. SwiftTerm's

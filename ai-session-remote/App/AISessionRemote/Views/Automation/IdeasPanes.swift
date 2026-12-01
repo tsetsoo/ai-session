@@ -309,8 +309,7 @@ struct IdeaDetailPane: View {
     }
 
     static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+        SafeLink.markdown(text)
     }
 
     private func act(_ body: @escaping () async throws -> Void) {

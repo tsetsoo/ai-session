@@ -223,7 +223,7 @@ struct WatchIssueDetail: View {
     @ViewBuilder
     private func actions(_ issue: WatchIssue) -> some View {
         let buttons = Group {
-            if let url = URL(string: issue.url), !issue.url.isEmpty {
+            if let url = SafeLink.webURL(issue.url) {
                 Button { openURL(url) } label: { Label("Open in \(issue.watcher.capitalized)", systemImage: "safari") }
             }
             if let todo = issue.todoId {

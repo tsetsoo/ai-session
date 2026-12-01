@@ -47,6 +47,13 @@ enum PlatformSupport {
         #endif
     }
 
+    /// Shows a local file in Finder without opening it. No-op on iOS.
+    static func reveal(_ fileURL: URL) {
+        #if os(macOS)
+        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+        #endif
+    }
+
     /// Light tap on connect. No-op on macOS.
     static func connectedFeedback() {
         #if os(iOS)
