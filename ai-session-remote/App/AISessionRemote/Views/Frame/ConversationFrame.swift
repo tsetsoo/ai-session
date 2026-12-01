@@ -518,7 +518,7 @@ struct ConversationFrame: View {
                 problem: problem,
                 actions: actions,
                 tool: conversation?.tool,
-                resumeCommand: conversation.map(ResumeCommand.string(for:))
+                resumeCommand: conversation.flatMap(ResumeCommand.string(for:))
             ))
         }
     }
@@ -932,6 +932,7 @@ struct ConversationFrame: View {
             workers: conversation.map { WorkerTally(hub: $0.workers) },
             showsCopy: showsCopy,
             canCopy: conversation != nil,
+            offersResume: conversation.map { ResumeCommand.string(for: $0) != nil } ?? true,
             showsPopOut: showsPopOut,
             hasConversation: conversation != nil,
             canChange: conversation != nil && !store.isOffline,
@@ -1285,8 +1286,8 @@ struct ConversationFrame: View {
     }
 
     private func copyResumeCommand() {
-        guard let conversation else { return }
-        copy(ResumeCommand.string(for: conversation))
+        guard let conversation, let command = ResumeCommand.string(for: conversation) else { return }
+        copy(command)
     }
 
     private func copy(_ text: String) {

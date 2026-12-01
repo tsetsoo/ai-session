@@ -1,6 +1,9 @@
 /// Shell commands shown to the user to copy into a terminal.
 public enum ResumeCommand {
-    public static func string(for c: Conversation) -> String {
+    /// `nil` when the session id or tool is not one the host would ever have issued: both end up
+    /// in a shell line, so anything else is never offered for copying.
+    public static func string(for c: Conversation) -> String? {
+        guard isSafeSessionId(c.sessionId), let tool = AITool(rawValue: c.tool), tool != .shell else { return nil }
         let resume: String
         switch c.tool {
         case "codex": resume = "codex resume \(c.sessionId)"
@@ -15,6 +18,10 @@ public enum ResumeCommand {
             return "cd \(quotedPath(c.cwd)) && eval \"\(c.tool) $(\(helper)) \(verb) \(c.sessionId)\""
         }
         return "cd \(quotedPath(c.cwd)) && \(resume)"
+    }
+
+    private static func isSafeSessionId(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x5F || $0 == 0x2D }
     }
 
     /// Names whatever else holds a Codex conversation, as `ai-todo-open` does when it exits 95.

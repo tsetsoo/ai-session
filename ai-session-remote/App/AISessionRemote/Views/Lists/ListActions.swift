@@ -79,7 +79,8 @@ final class ConversationRowActions {
     }
 
     func copyResumeCommand(_ conversation: Conversation) {
-        PlatformSupport.pasteboardString = ResumeCommand.string(for: conversation)
+        guard let command = ResumeCommand.string(for: conversation) else { return }
+        PlatformSupport.pasteboardString = command
         copied.show(true)
     }
 
@@ -308,12 +309,14 @@ private struct ConversationRowMenu: ViewModifier {
                     }
                     .tint(DS.accentSolid)
                 }
-                Button {
-                    actions.copyResumeCommand(conversation)
-                } label: {
-                    Label("Copy Resume Command", systemImage: "doc.on.doc")
+                if ResumeCommand.string(for: conversation) != nil {
+                    Button {
+                        actions.copyResumeCommand(conversation)
+                    } label: {
+                        Label("Copy Resume Command", systemImage: "doc.on.doc")
+                    }
+                    .tint(DS.accentSolid)
                 }
-                .tint(DS.accentSolid)
                 if let todo, !store.isOffline {
                     Button {
                         Task { await store.toggle(todo) }
@@ -356,10 +359,12 @@ private struct ConversationRowMenu: ViewModifier {
                         Label("Resume", systemImage: "play.fill")
                     }
                 }
-                Button {
-                    actions.copyResumeCommand(conversation)
-                } label: {
-                    Label("Copy Resume Command", systemImage: "doc.on.doc")
+                if ResumeCommand.string(for: conversation) != nil {
+                    Button {
+                        actions.copyResumeCommand(conversation)
+                    } label: {
+                        Label("Copy Resume Command", systemImage: "doc.on.doc")
+                    }
                 }
                 MuteNotificationsButton(todoID: conversation.todoId, actions: actions)
                 if let todo {
