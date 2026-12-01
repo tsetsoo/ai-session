@@ -81,7 +81,8 @@ pub struct WaitRequest {
 pub struct StartRequest {
     #[serde(default)]
     pub read_only_worker: bool,
-    /// The runner can start a Sentry fix run in the allow-list sandbox (`--guarded-worker`).
+    /// The runner can start a guarded fix run (Sentry, or any watcher but scrape-health) in the
+    /// allow-list sandbox (`--guarded-worker`).
     #[serde(default)]
     pub guarded_worker: bool,
     /// `~` form.
@@ -98,8 +99,9 @@ pub struct StartRequest {
 #[derive(Debug, Serialize)]
 pub struct StartResponse {
     pub read_only_worker: bool,
-    /// A Sentry fix run: the runner starts it inside the allow-list Seatbelt profile
-    /// (`ai-todo-open --guarded-worker`). Only runners that send `guarded_worker` get one.
+    /// A debugging run that isn't read-only (Sentry, or any later watcher plugin): the runner
+    /// starts it inside the allow-list Seatbelt profile (`ai-todo-open --guarded-worker`).
+    /// Only runners that send `guarded_worker` get one.
     pub guarded: bool,
     pub todo_id: String,
     pub tmux_name: String,
@@ -535,9 +537,11 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
     let watch_folder = run.note.as_deref().and_then(|n| n.strip_prefix("watch:")).map(str::to_string);
     let watcher = if watch_folder.is_some() { debug_job_watcher(&tx, &job.id)?.unwrap_or_default() } else { String::new() };
     let read_only_worker = watcher == "scrape-health";
-    let guarded = watcher == "sentry";
+    // Every other debugging run (Sentry, and any later watcher plugin) runs in the guarded
+    // profile: fail closed rather than start an unknown watcher's run unsandboxed.
+    let guarded = watch_folder.is_some() && !read_only_worker;
     if guarded && !req.guarded_worker {
-        return Err(RunError::Conflict("Update the runner before starting a Sentry fix run"));
+        return Err(RunError::Conflict("Update the runner before starting a Sentry or other guarded fix run"));
     }
     if read_only_worker && !req.read_only_worker {
         return Err(RunError::Conflict("Update the runner before starting a scrape-health investigation"));
@@ -1865,6 +1869,32 @@ mod watch_runner_tests {
             json!({"cwd": "~/worktree", "is_git": true, "read_only_worker": true})).await;
         assert_eq!(status, StatusCode::OK, "{v}");
         assert_eq!((v["guarded"].as_bool(), v["read_only_worker"].as_bool()), (Some(false), Some(true)), "{v}");
+    }
+
+    #[actix_web::test]
+    async fn unknown_watcher_start_is_guarded() {
+        // A later watcher plugin's debugging run is guarded too (fail closed), with the same
+        // refusal for runners that can't sandbox it.
+        let (_db, pool) = pool("runner");
+        let conn = pool.get().unwrap();
+        seed_watch(&conn, Some("claude"));
+        report_db(&conn, &running_check(&conn, "c1"), &report_of(vec![problem("b1", "B1", Some("backend"))]), now()).ok().unwrap();
+        conn.execute_batch(
+            "UPDATE jobs SET watch_debug_for = 'future-plugin' WHERE watch_debug_for IS NOT NULL;
+             UPDATE watch_issues SET watcher = 'future-plugin';",
+        )
+        .unwrap();
+        let run = debug_runs(&conn)[0].clone();
+        assert_eq!(post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await.0, StatusCode::OK);
+        let (status, v) = post(&pool, &format!("/api/runs/{run}/start"),
+            json!({"cwd": "~/.ai-remote/worktrees/ps/x", "is_git": true, "read_only_worker": true})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{v}");
+        assert!(v.to_string().contains("Update the runner"), "{v}");
+        assert_eq!(issue(&conn, "b1").1, None, "a refused start takes no issue");
+        let (status, v) = post(&pool, &format!("/api/runs/{run}/start"),
+            json!({"cwd": "~/.ai-remote/worktrees/ps/x", "is_git": true, "read_only_worker": true, "guarded_worker": true})).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!((v["guarded"].as_bool(), v["read_only_worker"].as_bool()), (Some(true), Some(false)), "{v}");
     }
 
     #[actix_web::test]
