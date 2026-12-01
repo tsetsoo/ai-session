@@ -25,6 +25,15 @@ final class ChatTextTests: XCTestCase {
         XCTAssertEqual(title?.font, ChatStyledText.headingFont(1))
     }
 
+    func testStyledTextKeepsOnlyWebLinks() {
+        let styled = ChatStyledText.make("[a](https://x.io) [b](smb://h/s) <vnc://h/x>")
+        XCTAssertEqual(String(styled.characters), "a b vnc://h/x")
+        let links = styled.runs.compactMap { run in run.link.map { (String(styled[run.range].characters), $0.absoluteString) } }
+        XCTAssertEqual(links.count, 1)
+        XCTAssertEqual(links.first?.0, "a")
+        XCTAssertEqual(links.first?.1, "https://x.io")
+    }
+
     func testCodeBlockCopyIsExact() {
         XCTAssertEqual(ChatCodeBlock.copyText(for: .code(language: nil, code: "  a  \n\n b")), "  a  \n\n b")
         XCTAssertNil(ChatCodeBlock.copyText(for: .text("x")))

@@ -15,6 +15,14 @@ final class SafeLinkTests: XCTestCase {
         }
     }
 
+    func testStrippingUnsafeLinksKeepsTextAndWebLinks() throws {
+        let parsed = try AttributedString(markdown: "[a](https://x.io) [b](smb://h/s) <vnc://h/x>",
+                                          options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        let text = SafeLink.strippingUnsafeLinks(parsed)
+        XCTAssertEqual(String(text.characters), String(parsed.characters))
+        XCTAssertEqual(text.runs.compactMap(\.link).map(\.absoluteString), ["https://x.io"])
+    }
+
     func testMarkdownKeepsWebLinksAndDropsOthers() {
         let text = SafeLink.markdown("[a](https://x.io) [b](smb://h/s)")
         XCTAssertEqual(String(text.characters), "a b")
