@@ -29,8 +29,10 @@ public enum ResumeCommand {
         "~/.ai-remote/bin/ai-todo-status writer \(quote(c.tmuxName)) \(quote(c.sessionId))"
     }
 
+    /// The token is not an argument: install.sh reads `TODO_API_TOKEN` from the environment, so it
+    /// never shows in the process list.
     public static func install(hubURL: String) -> String {
-        "scripts/todo/install.sh --hub-url \(quote(hubURL)) --token \"$TODO_API_TOKEN\""
+        "scripts/todo/install.sh --hub-url \(quote(hubURL))"
     }
 
     private static func quote(_ s: String) -> String {
