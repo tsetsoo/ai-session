@@ -50,9 +50,9 @@ struct AutomationListColumn: View {
             let fresh = JobDraft.new(defaultProjectID: model.store.projects.first?.id)
             model.jobDraft = fresh
             model.jobDraftOriginal = fresh
-        case let .template(name):
-            guard let template = model.store.jobTemplates.first(where: { $0.name == name }) else { return }
-            let fresh = JobDraft(template: template, projects: model.store.projects.map { (id: $0.id, name: $0.name) })
+        case let .template(templateID):
+            guard let template = model.store.jobTemplates.first(where: { $0.id == templateID }) else { return }
+            let fresh = JobDraft(template: template, projects: model.store.projects.map { (id: $0.id, name: $0.name, computerId: $0.computer.id) })
             model.jobDraft = fresh
             model.jobDraftOriginal = fresh
         case let .edit(id):

@@ -68,7 +68,7 @@ private struct PhoneJobsList: View {
                 // Buttons, not links: a NavigationLink inside a toolbar Menu doesn't push on iOS.
                 Menu {
                     Button("New Job") { creatingJob = true }
-                    ForEach(store.jobTemplates) { t in
+                    ForEach(JobTemplate.offered(store.jobTemplates, projectComputerIds: Set(store.projects.map(\.computer.id)))) { t in
                         Button("From template: \(t.title.isEmpty ? t.name : t.title)") { creatingFrom = t }
                     }
                 } label: { Label("New Job", systemImage: "plus") }
@@ -125,7 +125,7 @@ private struct PhoneJobForm: View {
             guard !loaded else { return }
             loaded = true
             if let template {
-                draft = JobDraft(template: template, projects: store.projects.map { (id: $0.id, name: $0.name) })
+                draft = JobDraft(template: template, projects: store.projects.map { (id: $0.id, name: $0.name, computerId: $0.computer.id) })
             } else {
                 draft = job.map(JobDraft.init(job:)) ?? JobDraft.new(defaultProjectID: store.projects.first?.id)
             }

@@ -124,7 +124,7 @@ final class JobTemplateTests: XCTestCase {
 
     func testTemplateBecomesDraft() throws {
         let templates = try TodoHubClient.makeDecoder().decode([JobTemplate].self, from: Data(Self.json.utf8))
-        let projects: [(id: String, name: String)] = [("p1", "programming"), ("p2", "ai-session")]
+        let projects: [(id: String, name: String, computerId: String?)] = [("p1", "programming", "mac"), ("p2", "ai-session", "mac")]
         let gardener = JobDraft(template: templates[0], projects: projects)
         XCTAssertEqual(gardener.name, "Memory gardener · ai-session")
         XCTAssertEqual(gardener.kind, .conversation)
@@ -150,5 +150,23 @@ final class JobTemplateTests: XCTestCase {
         XCTAssertEqual(upkeep.priority, .urgent)
         guard case let .conversation(action) = { var d = upkeep; d.projectId = "p1"; return d }().action else { return XCTFail() }
         XCTAssertEqual(action.model, "sonnet")
+    }
+
+    func testTemplatesFitOnlyProjectsOnTheirComputer() throws {
+        let templates = try TodoHubClient.makeDecoder().decode([JobTemplate].self, from: Data(Self.json.utf8))
+        XCTAssertTrue(JobTemplate.offered(templates, projectComputerIds: []).isEmpty)
+        XCTAssertTrue(JobTemplate.offered(templates, projectComputerIds: ["spread"]).isEmpty, "both templates live on mac")
+        XCTAssertEqual(JobTemplate.offered(templates, projectComputerIds: ["spread", "mac"]).count, 2)
+        // A hub that predates computer_id keeps offering them everywhere.
+        var old = templates[0]
+        old.computerId = nil
+        XCTAssertEqual(JobTemplate.offered([old], projectComputerIds: ["spread"]).count, 1)
+        // The same name from two computers is two entries, and the named default project must be on the template's computer.
+        var other = templates[0]
+        other.computerId = "spread"
+        XCTAssertNotEqual(other.id, templates[0].id)
+        let onSpread = JobDraft(template: other, projects: [(id: "p9", name: "ai-session", computerId: "mac")])
+        XCTAssertEqual(onSpread.projectId, "", "the same-named project on another computer is not the default")
+        XCTAssertEqual(onSpread.computerId, "spread")
     }
 }

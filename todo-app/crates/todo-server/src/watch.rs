@@ -1156,24 +1156,23 @@ pub(crate) fn set_job_templates_db(conn: &Connection, computer_id: &str, templat
     Ok(())
 }
 
-/// Job plugins across computers: one per name, from the computer that reported most recently.
+/// Job plugins from every computer that reported any, each tagged with its `computer_id`. A name
+/// reported by two computers is two entries: a template runs where its plugin is installed, so
+/// the newest report must not hide the other computer's copy.
 pub(crate) fn list_job_templates_db(conn: &Connection) -> rusqlite::Result<Vec<todo_shared::JobTemplate>> {
     let mut stmt = conn.prepare(
         "SELECT id, job_templates FROM computers WHERE job_templates IS NOT NULL ORDER BY job_templates_at DESC, rowid DESC",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-    let mut seen = HashSet::new();
     let mut out = Vec::new();
     for row in rows {
         let (computer, raw) = row?;
         for mut t in serde_json::from_str::<Vec<todo_shared::JobTemplate>>(&raw).unwrap_or_default() {
-            if seen.insert(t.name.clone()) {
-                t.computer_id = Some(computer.clone());
-                out.push(t);
-            }
+            t.computer_id = Some(computer.clone());
+            out.push(t);
         }
     }
-    out.sort_by(|a, b| a.title.cmp(&b.title));
+    out.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.computer_id.cmp(&b.computer_id)));
     Ok(out)
 }
 
@@ -1898,7 +1897,7 @@ pub(crate) mod tests {
     }
 
     #[actix_web::test]
-    async fn job_templates_reported_per_computer_and_listed_once() {
+    async fn job_templates_reported_per_computer_and_listed_per_computer() {
         use crate::test_support::{get, put};
         use actix_web::http::StatusCode;
         use serde_json::json;
@@ -1912,8 +1911,10 @@ pub(crate) mod tests {
         assert_eq!(put(&pool, "/api/computers/spread/job-templates", json!([newer])).await.0, StatusCode::OK);
         let (_, list) = get(&pool, "/api/job-templates").await;
         let list = list.as_array().unwrap();
-        assert_eq!(list.len(), 1, "one per name: {list:?}");
-        assert_eq!((&list[0]["prompt"], &list[0]["computer_id"]), (&json!("Check deps, v2."), &json!("spread")));
+        assert_eq!(list.len(), 2, "the same name from two computers is two entries: {list:?}");
+        let by = |c: &str| list.iter().find(|t| t["computer_id"] == json!(c)).unwrap_or_else(|| panic!("no entry for {c}: {list:?}"));
+        assert_eq!(by("spread")["prompt"], json!("Check deps, v2."));
+        assert_eq!(by("mac")["prompt"], json!("Check deps."));
         assert_eq!(put(&pool, "/api/computers/nope/job-templates", json!([])).await.0, StatusCode::NOT_FOUND);
         assert_eq!(put(&pool, "/api/computers/mac/job-templates", json!([{"name": "x", "cron": "bad cron"}])).await.0, StatusCode::BAD_REQUEST);
     }
