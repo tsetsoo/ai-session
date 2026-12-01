@@ -1,3 +1,4 @@
+import AISessionCore
 import Crypto
 import NIOSSH
 import XCTest
@@ -9,14 +10,18 @@ final class InMemoryHostKeyPinStorage: HostKeyPinStorage {
     private var map: [String: String] = [:]
     var failLoads = false
     var failSaves = false
+    /// A stored blob that doesn't decode, as `KeychainHostKeyPinStorage` reports it, until a save.
+    var corrupt = false
 
     func load() throws -> [String: String] {
         if failLoads { throw Failure() }
+        if corrupt { throw KeychainPrivateKeyStoreError.invalidData }
         return map
     }
 
     func save(_ map: [String: String]) throws {
         if failSaves { throw Failure() }
+        corrupt = false
         self.map = map
     }
 }
@@ -114,6 +119,28 @@ final class TOFUHostKeyStoreTests: XCTestCase {
         storage.failLoads = true
         let store = TOFUHostKeyStore(storage: storage, legacyDefaults: defaults)
         XCTAssertFalse(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
+    }
+
+    func testForgetStartsOverWhenThePinsAreCorrupt() throws {
+        let storage = InMemoryHostKeyPinStorage()
+        try storage.save(["other:22": "pinned"])
+        storage.corrupt = true
+        let store = TOFUHostKeyStore(storage: storage, legacyDefaults: defaults)
+        // Fails closed while the blob can't be read...
+        XCTAssertFalse(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
+        // ...and "Forget host key" recovers: the map starts over.
+        store.forget(hostID: "host:22")
+        XCTAssertEqual(try storage.load(), [:])
+        XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
+    }
+
+    func testForgetKeepsThePinsWhenTheKeychainCannotBeRead() throws {
+        let storage = InMemoryHostKeyPinStorage()
+        try storage.save(["host:22": "pinned"])
+        storage.failLoads = true
+        TOFUHostKeyStore(storage: storage, legacyDefaults: defaults).forget(hostID: "host:22")
+        storage.failLoads = false
+        XCTAssertEqual(try storage.load(), ["host:22": "pinned"])
     }
 
     func testForgetRemovesThePin() {

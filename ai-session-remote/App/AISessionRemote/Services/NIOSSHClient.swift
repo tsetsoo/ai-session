@@ -7,7 +7,8 @@ import NIOSSH
 /// Where the trusted host-key fingerprints (host id -> fingerprint) live.
 ///
 /// Both calls throw so a Keychain failure is never mistaken for "no pins": `load` returns an
-/// empty map only when nothing is stored yet.
+/// empty map only when nothing is stored yet, and throws `KeychainPrivateKeyStoreError.invalidData`
+/// for a stored map it can't decode.
 protocol HostKeyPinStorage {
     func load() throws -> [String: String]
     func save(_ map: [String: String]) throws
@@ -86,11 +87,22 @@ public struct TOFUHostKeyStore: @unchecked Sendable {
     /// a future host reusing the same hostname/port isn't silently compared against a stale
     /// fingerprint) and available for a manual "Forget host key" action if a host's key
     /// legitimately changed.
+    ///
+    /// A stored map that can't be decoded makes every connection fail closed; forgetting any
+    /// host then starts the map over (every host is trusted on first use again), so "Forget host
+    /// key" is the way out. Other failures (the Keychain can't be read) change nothing.
     public func forget(hostID: String) {
         SSHSignInRecord.clear(hostID: hostID)
         Self.lock.withLock {
             do {
-                var map = try storedFingerprints()
+                var map: [String: String]
+                do {
+                    map = try storedFingerprints()
+                } catch KeychainPrivateKeyStoreError.invalidData {
+                    NSLog("TOFUHostKeyStore: host key pins unreadable, starting over while forgetting %@", hostID)
+                    try storage.save([:])
+                    return
+                }
                 guard map.removeValue(forKey: hostID) != nil else { return }
                 try storage.save(map)
             } catch {
