@@ -3981,6 +3981,11 @@ due_run rg-guard01 proj-app '{"mode":"always"}'
 hub_edit "s['due_runs'][-1]['run']['note'] = 'watch:'; s['start_response'] = {'todo_id': 't-g', 'tmux_name': 'ai/claude/todo-g1', 'session_id': 'aaaaaaaa-0000-4000-8000-0000000000e1', 'tool': 'claude', 'prompt': 'P', 'read_only_worker': False, 'guarded': True}"
 runner tick || fail "tick failed"
 grep -qx -- "--guarded-worker" "$R_OPEN_LOG" || fail "a guarded start did not pass --guarded-worker: $(cat "$R_OPEN_LOG")"
+posts_to start | python3 -c '
+import json, sys
+rows = [json.loads(l) for l in sys.stdin]
+assert len(rows) == 1 and rows[0]["body"].get("guarded_worker") is True, rows
+' || fail "a debugging run's start did not say the runner can start guarded workers: $(posts_to start)"
 ! grep -qx -- "--read-only-worker" "$R_OPEN_LOG" || fail "a guarded start also passed --read-only-worker: $(cat "$R_OPEN_LOG")"
 runs_reset
 due_run rg-plain01 proj-app '{"mode":"always"}'
@@ -6490,6 +6495,7 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
     /usr/bin/sandbox-exec -p "$wp_profile" -D "AGENT=$1" -D "RUNTIME=$WP_RUNTIME" -D "WORKTREE=$WP_TREE" \
       -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" -D "PROJECT=$WP_PROJECT" \
       -D "BACKEND=${WP_SOCKS}/b.sock" -D "BACKEND_TARGET=${WP_SOCKS}/t.sock" \
+      -D "HUB_CONF=${WP_HOME}/.ai-remote/read-only-workers/todo-own-claude.hub.conf" \
       -D "HOME=$WP_HOME" /bin/sh -c "$2" >/dev/null 2>&1
   }
   wp_denied() { if wp_run "$1" "$2"; then fail "the read-only worker profile allowed: $2"; fi; }
@@ -6590,6 +6596,15 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_TREE}/README'"
   wp_allowed "${WP_HOME}/.codex" "cat '${WP_TREE}/README' '${WP_TREE}/.env' '${WP_TREE}/.envrc'"
   wp_allowed "${WP_HOME}/.codex" "cat '${WP_HOME}/.codex/config.toml' '${WP_HOME}/.claude/settings.json'"
+  # Only this run's own hub config, never another worker's.
+  mkdir -p "${WP_HOME}/.ai-remote/read-only-workers" "${WP_HOME}/.ai-remote/guarded-workers"
+  for f in read-only-workers/todo-own-claude.hub.conf read-only-workers/todo-other-claude.hub.conf \
+    guarded-workers/todo-other-claude.hub.conf; do
+    echo "TODO_HELPER_API_TOKEN='h'" >"${WP_HOME}/.ai-remote/${f}"
+  done
+  wp_allowed "${WP_HOME}/.claude" "cat '${WP_HOME}/.ai-remote/read-only-workers/todo-own-claude.hub.conf'"
+  wp_denied "${WP_HOME}/.claude" "cat '${WP_HOME}/.ai-remote/read-only-workers/todo-other-claude.hub.conf'"
+  wp_denied "${WP_HOME}/.claude" "cat '${WP_HOME}/.ai-remote/guarded-workers/todo-other-claude.hub.conf'"
   pass "worker_profile_read_only (secrets unreadable, CLI config unwritable, transcripts/runtime writable, worktree read-only)"
 
   python3 - "${WP_SOCKS}/t.sock" "${WP_SOCKS}/o.sock" <<'PY' &
@@ -6647,6 +6662,7 @@ PY
   echo doc >"${FXH}/Documents/a.txt"
   echo "TODO_API_TOKEN='x'" >"${FXH}/.ai-remote/todo-hub.conf"
   echo "TODO_HELPER_API_TOKEN='h'" >"${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf"
+  echo "TODO_HELPER_API_TOKEN='h'" >"${FXH}/.ai-remote/guarded-workers/todo-y-claude.hub.conf"
   echo "TODO_HUB_URL='http://hub.test'" >"${FX_RUNTIME}/hub.conf"
   echo transcript >"${FX_AGENT}/projects/-other/t.jsonl"
   echo 'model = "x"' >"${FXH}/.codex/config.toml"
@@ -6662,6 +6678,7 @@ PY
     /usr/bin/sandbox-exec -p "$fx_rules" -D "AGENT=$FX_AGENT" -D "RUNTIME=$FX_RUNTIME" -D "WORKTREE=$FX_TREE" \
       -D "GITDIR=$FX_GITDIR" -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" -D "PROJECT=$FX_PROJECT" \
       -D "BACKEND=${FX}/b.sock" -D "BACKEND_TARGET=${FX}/t.sock" -D "HOME=$FXH" \
+      -D "HUB_CONF=${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf" \
       /usr/bin/env HOME="$FXH" /bin/sh -c "$1" >/dev/null 2>&1
   }
   fx_denied() { if fx_run "$1"; then fail "the fix profile allowed: $1"; fi; }
@@ -6699,6 +6716,7 @@ PY
   fx_allowed "echo x >'${FXH}/Library/Caches/a'"
   fx_allowed "cat '${FX_RUNTIME}/hub.conf'"
   fx_allowed "cat '${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf'"
+  fx_denied "cat '${FXH}/.ai-remote/guarded-workers/todo-y-claude.hub.conf'"
   fx_allowed "echo x >'${FX}/scratch' && rm '${FX}/scratch'"
   fx_allowed "echo x >'${FX_PROJECT}/${WP_SESSION}.jsonl'"
   fx_allowed "echo x >'${FX_RUNTIME}/r/${WP_KEY}.json'"
@@ -6715,6 +6733,67 @@ PY
   for _ in $(seq 1 50); do [[ -S "${FX}/agent.sock" ]] && break; sleep 0.1; done
   python3 -c "$wp_connect" "${FX}/agent.sock" || fail "test agent socket not listening"
   fx_denied "SSH_AUTH_SOCK='${FX}/agent.sock' python3 -c '$wp_connect' \"\$SSH_AUTH_SOCK\""
+  # Tokens inside the caches a fix run may use stay unreadable.
+  mkdir -p "${FXH}/.gradle" "${FXH}/.cache/huggingface" "${FXH}/.cargo/bin" "${FXH}/.rustup/toolchains/stable-x/bin" \
+    "${FXH}/.rustup/toolchains/stable-x/lib" "${FXH}/.gradle/init.d"
+  for f in .cargo/credentials.toml .cargo/credentials .gradle/gradle.properties .cache/huggingface/token; do
+    echo secret >"${FXH}/${f}"
+    fx_denied "cat '${FXH}/${f}'"
+  done
+  # Cache files that later run outside the sandbox stay unwritable; the rest of the cache not.
+  for f in .cargo/bin/x .cargo/env .cargo/env.fish .cargo/config.toml .cargo/config .rustup/settings.toml \
+    .rustup/toolchains/stable-x/bin/cargo .gradle/init.d/a.gradle .gradle/init.gradle .gradle/gradle.properties; do
+    fx_denied "echo x >'${FXH}/${f}'"
+  done
+  # Nor a bin/ staged deeper and renamed into place, or a new toolchain folder.
+  fx_denied "mkdir -p '${FXH}/.rustup/toolchains/stage/inner/bin' && echo x >'${FXH}/.rustup/toolchains/stage/inner/bin/cargo'"
+  fx_denied "mv '${FXH}/.rustup/toolchains/stable-x' '${FXH}/.rustup/toolchains/old'"
+  [[ -d "${FXH}/.rustup/toolchains/stable-x/bin" ]] || fail "a guarded worker moved a toolchain"
+  fx_allowed "echo x >'${FXH}/.rustup/toolchains/stable-x/lib/a'"
+  fx_allowed "mkdir -p '${FXH}/.cargo/registry/src' && echo x >'${FXH}/.cargo/registry/src/a'"
+  fx_allowed "echo x >'${FXH}/.gradle/caches-a'"
+  # The main checkout's HEAD, index, packed refs and branches: only scheduled/ branches move.
+  fx_denied "git -C '${FX_TREE}' branch -f main HEAD"
+  fx_denied "git -C '${FX_TREE}' branch other HEAD"
+  [[ -z "$(git -C "$FX_TREE" branch --list other)" ]] || fail "a guarded worker made a branch outside scheduled/"
+  fx_denied "echo x >'${FX_GITDIR}/HEAD'"
+  fx_denied "echo x >'${FX_GITDIR}/index'"
+  fx_denied "echo x >'${FX_GITDIR}/packed-refs'"
+  fx_denied "echo x >'${FX_GITDIR}/refs/heads/main'"
+  fx_allowed "git -C '${FX_TREE}' commit --allow-empty -m t2 && git -C '${FX_TREE}' branch scheduled/fx-extra HEAD"
+  [[ "$(git -C "$FX_TREE" log -1 --format=%s scheduled/fx)" == t2 ]] || fail "the second guarded commit is not on scheduled/fx"
+  # LaunchServices would start an app outside the sandbox: open is refused.
+  fx_app="${FX}/LsProbe.app"
+  mkdir -p "${fx_app}/Contents/MacOS"
+  printf '#!/bin/sh\ntouch "%s"\n' "${FXH}/Documents/launched" >"${fx_app}/Contents/MacOS/LsProbe"
+  chmod +x "${fx_app}/Contents/MacOS/LsProbe"
+  cat >"${fx_app}/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>LsProbe</string>
+<key>CFBundleIdentifier</key><string>com.example.aitodo-lsprobe-$$</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSBackgroundOnly</key><true/>
+</dict></plist>
+PLIST
+  fx_denied "open -g -n '${fx_app}'"
+  wp_denied "${WP_HOME}/.claude" "open -g -n '${fx_app}'"
+  sleep 2
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$fx_app" >/dev/null 2>&1 || true
+  rm -rf "$fx_app"
+  [[ ! -e "${FXH}/Documents/launched" ]] || fail "a sandboxed worker started an app through LaunchServices"
+  # GITDIR never goes into a regex: a repo path with regex characters keeps its git denials.
+  FXR="${FXH}/re+po[1]"
+  git init -q "$FXR"
+  git -C "$FXR" commit -q --allow-empty -m init
+  git -C "$FXR" worktree add -q "${FXH}/.ai-remote/worktrees/fx2" -b scheduled/fx2 2>/dev/null
+  fx_saved_tree=$FX_TREE fx_saved_gitdir=$FX_GITDIR
+  FX_TREE="${FXH}/.ai-remote/worktrees/fx2" FX_GITDIR="$(cd "$FXR/.git" && pwd -P)"
+  fx_denied "echo x >'${FX_GITDIR}/worktrees/fx2/commondir'"
+  fx_denied "echo x >'${FX_GITDIR}/worktrees/fx2/config.worktree'"
+  fx_allowed "git -C '${FX_TREE}' commit --allow-empty -m t"
+  FX_TREE=$fx_saved_tree FX_GITDIR=$fx_saved_gitdir
   pass "worker_profile_fix (secrets, Documents, shell files, launch agents, git hooks/config unreachable; worktree, commits, caches, temp writable; no agent socket)"
 
   # ~/.ai-remote/sandbox-allow.conf adds read or write rules. The secret paths stay denied, a
@@ -6728,7 +6807,9 @@ PY
   fx_profile
   fx_denied "cat '${FXH}/.ssh/id_test'"
   for bad in 'bogus x' 'read relative/path' 'write ~' "write ${FXH}" "read ${FXH}/" 'read /' "read ${FX}" \
-    'write ~/.zshrc' "write ${FXH}/.bash_profile" 'read' 'write /a/../b' 'read /tmp/a"b'; do
+    'write ~/.zshrc' "write ${FXH}/.bash_profile" 'read' 'write /a/../b' 'read /tmp/a"b' \
+    'read ~/.ai-remote' 'write ~/.ai-remote/bin' 'write ~/.ai-remote/bin/x' 'read ~/Library' 'write ~/Library/LaunchAgents' \
+    'write ~/Library/LaunchAgents/a.plist' 'write ~/.claude' 'write ~/.claude/settings.json'; do
     printf 'read ~/Documents\n%s\n' "$bad" >"${FXH}/.ai-remote/sandbox-allow.conf"
     status=0
     HOME="$FXH" "$OPEN" --print-worker-profile fix >/dev/null 2>"${FX}/allow.err" || status=$?
