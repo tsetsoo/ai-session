@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 
 
@@ -48,12 +49,30 @@ async def handle(
     t2.cancel()
 
 
+def default_upstream() -> str:
+    conf = os.path.expanduser("~/.ai-remote/hosts.conf")
+    if not os.path.isfile(conf):
+        print(f"Missing {conf}: add a line 'user@host pi', or pass --upstream host:port", file=sys.stderr)
+        sys.exit(64)
+    with open(conf) as fh:
+        for line in fh:
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] == "pi" and "@" in parts[0] and not parts[0].startswith("#"):
+                return parts[0].split("@", 1)[1] + ":22"
+    print(f"{conf} has no entry labelled pi", file=sys.stderr)
+    sys.exit(64)
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--listen", default="127.0.0.1:18022")
-    parser.add_argument("--upstream", default="100.118.255.23:22")
+    parser.add_argument("--upstream", default=None,
+                        help="host:port; default is the entry labelled 'pi' in ~/.ai-remote/hosts.conf "
+                             "(one 'user@host [label]' per line), port 22")
     parser.add_argument("--delay-ms", type=float, default=75.0, help="one-way delay; RTT ≈ 2x")
     args = parser.parse_args()
+    if args.upstream is None:
+        args.upstream = default_upstream()
 
     listen_host, listen_port = args.listen.rsplit(":", 1)
     up_host, up_port = args.upstream.rsplit(":", 1)

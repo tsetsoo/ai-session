@@ -1634,7 +1634,7 @@ mod watch_runner_tests {
         let (_, v) = get(&pool, "/api/runner/due?computer_id=mac").await;
         assert_eq!(due_ids(&v).len(), 2, "{v}");
         let folders: Vec<&str> = v["runs"].as_array().unwrap().iter().map(|r| r["job"]["action"]["folder"].as_str().unwrap()).collect();
-        assert_eq!(folders, vec!["~/sigma/backend", "~/sigma/webapp"]);
+        assert_eq!(folders, vec!["~/globex/backend", "~/globex/webapp"]);
     }
 
     fn scrape_report(problems: Vec<todo_shared::WatchProblem>) -> todo_shared::WatchReport {

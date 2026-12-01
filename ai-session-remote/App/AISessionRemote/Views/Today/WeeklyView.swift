@@ -515,7 +515,7 @@ enum WeeklyFixtures {
                     ]
                 ),
                 WeeklySection(
-                    projectId: "sigma", projectName: "Sigma", failed: true, commits: 7, conversations: 6, daysWithWork: 3,
+                    projectId: "globex", projectName: "Globex", failed: true, commits: 7, conversations: 6, daysWithWork: 3,
                     days: [
                         WeeklyDayState(day: "2026-11-04", state: "failed"), WeeklyDayState(day: "2026-11-05", state: "update"),
                     ]
@@ -524,7 +524,7 @@ enum WeeklyFixtures {
             jobs: WeeklyJobs(
                 runs: 9, done: 7, failed: 1, skipped: 1, todosCreated: 3, conversationsStarted: 2, findings: 2,
                 jobs: [
-                    WeeklyJob(jobId: "j1", name: "Sentry watcher", projectName: "Sigma", isWatch: true, runs: 2, done: 2, checks: 40, findings: 2,
+                    WeeklyJob(jobId: "j1", name: "Sentry watcher", projectName: "Globex", isWatch: true, runs: 2, done: 2, checks: 40, findings: 2,
                               lines: [WeeklyRunLine(runId: "r1", dueAt: "2026-11-04 09:00:00", state: "done", outcome: "Fix null user in checkout", todoId: "t1")]),
                     WeeklyJob(jobId: "j2", name: "Upkeep", projectName: "AI Session", runs: 7, done: 5, failed: 1, skipped: 1,
                               lines: [WeeklyRunLine(runId: "r2", dueAt: "2026-11-05 07:00:00", state: "failed", outcome: "Runner timed out")]),

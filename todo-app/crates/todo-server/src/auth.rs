@@ -294,21 +294,21 @@ mod tests {
             conn.execute_batch(
                 "INSERT INTO projects (id, name, computer_id, folder) VALUES
                      ('allowed', 'Allowed', (SELECT id FROM computers WHERE id = 'spread'), '~/allowed'),
-                     ('private', 'Private', (SELECT id FROM computers WHERE id = 'codbex'), '~/private');
+                     ('private', 'Private', (SELECT id FROM computers WHERE id = 'contoso'), '~/private');
                  INSERT INTO todos (id, title, project_id) VALUES
                      ('in-project', 'Project todo', 'allowed'),
                      ('explicit', 'Shared todo', 'private'),
                      ('hidden', 'Private todo', 'private');
                  INSERT INTO conversations (id, todo_id, computer_id, cwd, tool, tmux_name, session_id) VALUES
                      ('visible-chat', 'in-project', 'spread', '/tmp', 'claude', 'visible', 'visible'),
-                     ('other-computer', 'in-project', 'codbex', '/tmp', 'claude', 'elsewhere', 'elsewhere'),
+                     ('other-computer', 'in-project', 'contoso', '/tmp', 'claude', 'elsewhere', 'elsewhere'),
                      ('other-todo', 'hidden', 'spread', '/tmp', 'claude', 'private', 'private');"
             ).unwrap();
         }
         let admin = ApiToken(Some("admin".into()));
         let config = serde_json::json!({
             (TOKEN): {"include_computer_projects": true, "computer_ids": ["spread", "mac"], "todo_ids": ["explicit"]},
-            (CODBEX_TOKEN): {"include_computer_projects": true, "computer_ids": ["codbex", "mac"]}
+            (CODBEX_TOKEN): {"include_computer_projects": true, "computer_ids": ["contoso", "mac"]}
         });
         let scoped = ScopedTokens::parse(config.to_string().as_bytes(), &admin).unwrap();
         let app = test::init_service(App::new()
@@ -347,10 +347,10 @@ mod tests {
                 std::fs::write(output.join(format!("scoped-{endpoint}.json")), bytes).unwrap();
             }
         }
-        let codbex_get = |path: &str| test::TestRequest::get().uri(path)
+        let contoso_get = |path: &str| test::TestRequest::get().uri(path)
             .insert_header(("Authorization", format!("Bearer {CODBEX_TOKEN}"))).to_request();
-        assert_eq!(test::call_service(&app, codbex_get("/api/todos/in-project")).await.status(), 404);
-        assert_eq!(test::call_service(&app, codbex_get("/api/todos/hidden")).await.status(), 200);
+        assert_eq!(test::call_service(&app, contoso_get("/api/todos/in-project")).await.status(), 404);
+        assert_eq!(test::call_service(&app, contoso_get("/api/todos/hidden")).await.status(), 200);
         let explicit: serde_json::Value = test::call_and_read_body_json(&app, get("/api/todos/explicit")).await;
         assert!(explicit.get("project_id").is_none());
         for path in ["/api/todos/hidden", "/api/projects/private"] {
@@ -380,7 +380,7 @@ mod tests {
             (Method::PATCH, "/api/projects/private", serde_json::json!({"name": "blocked"}), 404),
             (Method::PATCH, "/api/projects/allowed", serde_json::json!({"folder": "~/blocked"}), 403),
             (Method::PATCH, "/api/computers/spread", serde_json::json!({"name": "Renamed computer", "mcp_default": ["filesystem"]}), 200),
-            (Method::PATCH, "/api/computers/codbex", serde_json::json!({"name": "blocked"}), 404),
+            (Method::PATCH, "/api/computers/contoso", serde_json::json!({"name": "blocked"}), 404),
             (Method::PATCH, "/api/computers/spread", serde_json::json!({"hostname": "blocked.tailnet"}), 403),
         ] {
             let request = write(method, path, body);
@@ -391,7 +391,7 @@ mod tests {
             let conn = pool.get().unwrap();
             conn.execute_batch(
                 "INSERT INTO todos (id, title, project_id) VALUES
-                    ('start-spread', 'Spread start', 'allowed');
+                    ('start-spread', 'Sundial start', 'allowed');
                 UPDATE conversations SET status = 'waiting' WHERE id = 'other-computer';"
             ).unwrap();
         }
@@ -471,13 +471,13 @@ mod tests {
 
         {
             let conn = pool.get().unwrap();
-            conn.execute("UPDATE projects SET computer_id = 'codbex' WHERE computer_id = 'spread'", []).unwrap();
+            conn.execute("UPDATE projects SET computer_id = 'contoso' WHERE computer_id = 'spread'", []).unwrap();
             conn.execute("INSERT INTO projects (id, name, computer_id, folder) VALUES ('new', 'New', (SELECT id FROM computers WHERE id = 'mac'), '~/new')", []).unwrap();
         }
         assert_eq!(test::call_service(&app, get("/api/todos/in-project")).await.status(), 404);
         assert_eq!(test::call_service(&app, get("/api/projects/allowed")).await.status(), 404);
         assert_eq!(test::call_service(&app, get("/api/projects/new")).await.status(), 200);
-        assert_eq!(test::call_service(&app, codbex_get("/api/projects/new")).await.status(), 200);
+        assert_eq!(test::call_service(&app, contoso_get("/api/projects/new")).await.status(), 200);
         let new_todo = write(Method::POST, "/api/todos", serde_json::json!({"title": "New todo", "project_id": "new"}));
         let response = test::call_service(&app, new_todo).await;
         assert_eq!(response.status(), 201);
@@ -502,7 +502,7 @@ mod tests {
             crate::test_support::seed_computers(&conn);
             conn.execute_batch(
                 "INSERT INTO projects (id, name, computer_id, folder) VALUES
-                     ('spread-project', 'Spread', (SELECT id FROM computers WHERE id = 'spread'), '~/spread'),
+                     ('spread-project', 'Sundial', (SELECT id FROM computers WHERE id = 'spread'), '~/spread'),
                      ('mac-project', 'Mac', (SELECT id FROM computers WHERE id = 'mac'), '~/mac');
                  INSERT INTO todos (id, title, project_id) VALUES
                      ('own', 'Own', 'spread-project'),

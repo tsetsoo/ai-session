@@ -89,9 +89,9 @@ final class ConversationRowActionsTests: XCTestCase {
     }
 
     func testOtherHostsAreThoseMatchingNoHubComputer() {
-        let studio = HostEntity(displayName: "studio", hostname: "MAC-STUDIO", username: "tsvetelin")
+        let studio = HostEntity(displayName: "studio", hostname: "MAC-STUDIO", username: "<user>")
         let pi = HostEntity(displayName: "pi-garage", hostname: "pi", username: "pi")
-        let otherPort = HostEntity(displayName: "box", hostname: "linux-box", port: 2222, username: "tsvetelin")
+        let otherPort = HostEntity(displayName: "box", hostname: "linux-box", port: 2222, username: "<user>")
         let others = ComputerListView.otherHosts([studio, pi, otherPort], computers: DemoFixtures.computers)
         XCTAssertEqual(others.map(\.displayName), ["pi-garage", "box"])
     }

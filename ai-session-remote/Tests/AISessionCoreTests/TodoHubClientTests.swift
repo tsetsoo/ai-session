@@ -250,7 +250,7 @@ final class TodoHubClientTests: XCTestCase {
     }
 
     func testBaseURLParsing() {
-        XCTAssertEqual(TodoHubClient.baseURL(from: "100.118.255.23:8080")?.absoluteString, "http://100.118.255.23:8080")
+        XCTAssertEqual(TodoHubClient.baseURL(from: "192.0.2.10:8080")?.absoluteString, "http://192.0.2.10:8080")
         XCTAssertEqual(TodoHubClient.baseURL(from: " https://pi.ts.net/api/ ")?.absoluteString, "https://pi.ts.net")
         XCTAssertNil(TodoHubClient.baseURL(from: ""))
         XCTAssertNil(TodoHubClient.baseURL(from: "ftp://pi"))

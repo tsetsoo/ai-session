@@ -4,7 +4,7 @@ import XCTest
 
 final class TerminalLinkTests: XCTestCase {
     func testAbsolutePathIsAFileTarget() throws {
-        let path = "/Users/tsvetelinpantev/programming/sigma-revenue/rosslyn-period-pricing.html"
+        let path = "/Users/<user>/programming/globex-revenue/quarterly-pricing.html"
         guard case .file(let url) = try XCTUnwrap(TerminalLink.target(for: path)) else {
             return XCTFail("expected a file target")
         }

@@ -6,15 +6,15 @@ import SwiftUI
 /// Settings and the host editor:
 ///
 ///     # Mac
-///     "AI Session Remote" --hub-url http://100.118.255.23:8080 \
-///       --add-host "codbex" tsetso@100.107.204.56 ~/.ssh/id_ed25519_aisession
+///     "AI Session Remote" --hub-url http://192.0.2.10:8080 \
+///       --add-host "contoso" <user>@192.0.2.20 ~/.ssh/id_ed25519_aisession
 ///
 ///     # iPhone: copy the key into the app's data container first, then launch with a path
 ///     # relative to the container (the copied key file is deleted after it is imported)
 ///     xcrun devicectl device copy to --device <id> --domain-type appDataContainer \
 ///       --domain-identifier com.aisessionremote.app --source ~/.ssh/key --destination tmp/key
 ///     xcrun devicectl device process launch --device <id> com.aisessionremote.app \
-///       --hub-url http://100.118.255.23:8080 --add-host "codbex" tsetso@100.107.204.56 tmp/key
+///       --hub-url http://192.0.2.10:8080 --add-host "contoso" <user>@192.0.2.20 tmp/key
 ///
 /// - `--hub-url URL` saves the todo server address; the API token comes from the `TODO_API_TOKEN`
 ///   environment variable (it stays out of the process list), or `--hub-token TOKEN` (deprecated:

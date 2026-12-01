@@ -24,7 +24,7 @@ enum TerminalPromptFixtures {
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  Do you want to proceed?
  ❯ 1. Yes
-   2. Yes, and always allow access to /private/tmp/claude-501/-Users-tsvetelinpantev-programming-ai-
+   2. Yes, and always allow access to /private/tmp/claude-501/-Users-<user>-programming-ai-
       session/91aba451-187d-48a4-bc85-5f12d6e6aeef/scratchpad/promptlab from this project
    3. Yes, and switch to auto mode · auto mode handles these prompts for you
    4. No
@@ -203,7 +203,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 ────────────────────────────────────────────────────────────────────────────────────────────────────
  Accessing workspace:
 
- /private/tmp/claude-501/-Users-tsvetelinpantev-programming-ai-session/91aba451-187d-48a4-bc85-5f12
+ /private/tmp/claude-501/-Users-<user>-programming-ai-session/91aba451-187d-48a4-bc85-5f12
  d6e6aeef/scratchpad/promptlab
 
  Quick safety check: Is this a project you created or one you trust? (Like your own code, a
@@ -223,7 +223,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     static let codexCommand = #"""
 
   >_ OpenAI Codex (v0.166.0)
-     /private/tmp/claude-501/-Users-tsvetelinpantev-programming-ai-session/…/scratchpad/promptlab
+     /private/tmp/claude-501/-Users-<user>-programming-ai-session/…/scratchpad/promptlab
 
 
 › Run the shell command: touch codex-made.txt (it needs write access, request approval). Nothing
@@ -295,7 +295,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
   Description: Apply proposed file edits
   Destination:
-  /private/tmp/claude-501/-Users-tsvetelinpantev-programming-ai-session/91aba451-187d-48a4-bc85-5f
+  /private/tmp/claude-501/-Users-<user>-programming-ai-session/91aba451-187d-48a4-bc85-5f
   12d6e6aeef/scratchpad/promptlab/a.txt
 
 
@@ -334,7 +334,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     static let codexIdle = #"""
 
   >_ OpenAI Codex (v0.166.0)
-     /private/tmp/claude-501/-Users-tsvetelinpantev-programming-ai-session/…/scratchpad/promptlab
+     /private/tmp/claude-501/-Users-<user>-programming-ai-session/…/scratchpad/promptlab
 
 
 › Run the shell command: touch codex-made.txt (it needs write access, request approval). Nothing
@@ -370,14 +370,14 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
 › Ask Codex to do anything
 
-  GPT-6.1-Sol high · /private/tmp/claude-501/-Users-tsvetelinpantev-programming-ai-session/91aba451…
+  GPT-6.1-Sol high · /private/tmp/claude-501/-Users-<user>-programming-ai-session/91aba451…
   ← for agents · ? for shortcuts                                          ⚠ 2 warnings · f2 to view
 """#
 
     static let codexTrust = #"""
 
   Folder access
-  /private/tmp/claude-501/-Users-tsvetelinpantev-programming-ai-session/91aba451-187d-48a4-bc85-5f
+  /private/tmp/claude-501/-Users-<user>-programming-ai-session/91aba451-187d-48a4-bc85-5f
   12d6e6aeef/scratchpad/promptlab
 
   Trust this folder? Codex can read, edit, and run files here, subject to your permission
@@ -408,7 +408,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
   nothing changed.
 
 ⏺ Listing Swift files in the TodoHub folder
-  ⎿  $ ls -1 /Users/tsvetelinpantev/programming/ai-session
+  ⎿  $ ls -1 /Users/<user>/programming/ai-session
      /ai-session-remote/Sources/AISessionCore/TodoHub/ |
      grep '\.swift$'
 
@@ -418,7 +418,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
  "switch to auto mode" below
  List Swift files in the TodoHub folder
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
- │ ls -1 /Users/tsvetelinpantev/programming/ai-session/ai
+ │ ls -1 /Users/<user>/programming/ai-session/ai
  │ -session-remote/Sources/AISessionCore/TodoHub/ | grep
  │ '\.swift$'
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
@@ -457,7 +457,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  Do you want to proceed?
  ❯ 1. Yes
-   2. Yes, and always allow access to /private/tmp/claude-501/-Users-tsvetelinpantev-p
+   2. Yes, and always allow access to /private/tmp/claude-501/-Users-<user>-p
       rogramming-ai-session/cc97db91-a727-483b-ab76-97c84287bc3c/scratchpad/promptlab
       from this project
    3. Yes, and switch to auto mode · auto mode handles these prompts for you

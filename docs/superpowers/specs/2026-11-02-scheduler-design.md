@@ -142,8 +142,8 @@ How the check works:
 - **Deduplication:** a problem with the same `key` doesn't notify or start a conversation again until it has been `ok` once, or until 24 hours have passed. The run history keeps every check.
 - **Secrets:** watchers use secrets from `~/.ai-remote/watchers/env` (shell syntax, mode 600), never stored on the hub.
 - **First watchers:**
-  - Sigma Revenue: Sentry new issues, via the Sentry API with a token in the env file.
-  - The Spread laptop's projects: a log tail with a pattern.
+  - Globex Revenue: Sentry new issues, via the Sentry API with a token in the env file.
+  - The Sundial laptop's projects: a log tail with a pattern.
 
   They're shipped as examples. The user picks which to enable.
 
@@ -208,7 +208,7 @@ Built and shipped in this order, each usable on its own:
 - Scheduled conversations are normal todos with a scheduled marker.
 - Ideas are new, kept in the app. Agents can create them.
 - Reminders and birthdays are built in the app, not imported (the user's data isn't in Apple apps).
-- Watchers are per-project and flexible: Sigma Revenue and the Spread laptop's projects are the first targets.
+- Watchers are per-project and flexible: Globex Revenue and the Sundial laptop's projects are the first targets.
 - Re-ping is fine, but must not burn limits.
 - Scheduled conversations auto-approve permissions, each in its own git worktree; nothing is pushed or merged without the user.
 - Watcher problems push even during quiet hours.

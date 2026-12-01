@@ -12,11 +12,21 @@ if [[ ! -f "$KEY" || ! -f "$PUB" ]]; then
   exit 1
 fi
 
-HOSTS=(
-  "tsetso@100.107.204.56"            # codbexs-macbook-pro
-  "tsvetelinpantev@100.94.164.63"    # spreads-macbook-pro
-  "pi@100.118.255.23"                # raspberrypi
-)
+HOSTS_CONF="${HOME}/.ai-remote/hosts.conf"
+if [[ ! -f "$HOSTS_CONF" ]]; then
+  echo "Missing $HOSTS_CONF" >&2
+  echo "Create it with one 'user@host' per line (an optional label may follow; '#' starts a comment)." >&2
+  exit 64
+fi
+HOSTS=()
+while read -r entry _label; do
+  [[ -z "$entry" || "$entry" == \#* ]] && continue
+  HOSTS+=("$entry")
+done < "$HOSTS_CONF"
+if [[ ${#HOSTS[@]} == 0 ]]; then
+  echo "$HOSTS_CONF lists no hosts." >&2
+  exit 64
+fi
 
 PUBKEY="$(tr -d '\n\r' < "$PUB")"
 

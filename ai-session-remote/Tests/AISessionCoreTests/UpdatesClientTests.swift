@@ -22,24 +22,24 @@ final class UpdatesClientTests: XCTestCase {
 
     func testProjectUpdateDecodes() throws {
         let json = """
-        {"day":"2026-11-02","text":"- done","commits":3,"conversations":2,"waiting_on":["spreads-macbook-pro"],
+        {"day":"2026-11-02","text":"- done","commits":3,"conversations":2,"waiting_on":["<mac2>"],
          "written_at":"2026-11-03 06:02:11","rewriting":true}
         """
         let update = try TodoHubClient.makeDecoder().decode(ProjectUpdate.self, from: Data(json.utf8))
         XCTAssertEqual(update.id, "2026-11-02")
-        XCTAssertEqual(update.waitingOn, ["spreads-macbook-pro"])
+        XCTAssertEqual(update.waitingOn, ["<mac2>"])
         XCTAssertEqual(update.commits, 3)
         XCTAssertTrue(update.rewriting)
     }
 
     func testUpdateSummaryDecodes() throws {
         let json = """
-        {"tool":"claude","session_id":"s1","todo_id":null,"title":"T","summary":"S","jira_keys":["EIN-1"],"computer":"mac"}
+        {"tool":"claude","session_id":"s1","todo_id":null,"title":"T","summary":"S","jira_keys":["PRJ-1"],"computer":"mac"}
         """
         let summary = try TodoHubClient.makeDecoder().decode(UpdateSummary.self, from: Data(json.utf8))
         XCTAssertEqual(summary.id, "claude:s1")
         XCTAssertNil(summary.todoId)
-        XCTAssertEqual(summary.jiraKeys, ["EIN-1"])
+        XCTAssertEqual(summary.jiraKeys, ["PRJ-1"])
     }
 
     func testProjectWithoutUpdateFieldsDecodes() throws {

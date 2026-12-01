@@ -5,18 +5,18 @@ import XCTest
 /// exact requests the client sends (through `StubURLProtocol` from `TodoHubClientTests`).
 final class ProjectsClientTests: XCTestCase {
     static let computerJSON = """
-    {"id":"c1","name":"spreads-macbook-pro","hostname":"spread.tailnet","port":22,"username":"me","created_at":"2026-10-15 20:17:27","updated_at":"2026-10-15 20:17:27"}
+    {"id":"c1","name":"<mac2>","hostname":"sundial.tailnet","port":22,"username":"me","created_at":"2026-10-15 20:17:27","updated_at":"2026-10-15 20:17:27"}
     """
 
     static let projectJSON = """
-    {"id":"p1","name":"sigma-revenue","section":"Si","computer":\(computerJSON),"folder":"~/programming/sigma-revenue",
+    {"id":"p1","name":"globex-revenue","section":"Si","computer":\(computerJSON),"folder":"~/programming/globex-revenue",
      "repo_url":null,"digest_enabled":true,"created_at":"2026-10-16 08:00:00","updated_at":"2026-10-16 08:00:00",
      "open_todos":3,"sessions":41,"memories":57,"last_activity":"2026-10-16T09:12:03Z"}
     """
 
     static let suggestionJSON = """
-    [{"computer":\(computerJSON),"folder":"~/programming/sigma-revenue","name":"sigma-revenue","repo_url":null,
-      "sessions":19,"last_activity":"2026-10-16T09:12:03Z","example_cwds":["~/programming/sigma-revenue/sigma-revenue-backend"]}]
+    [{"computer":\(computerJSON),"folder":"~/programming/globex-revenue","name":"globex-revenue","repo_url":null,
+      "sessions":19,"last_activity":"2026-10-16T09:12:03Z","example_cwds":["~/programming/globex-revenue/globex-revenue-backend"]}]
     """
 
     static let memoryJSON = """
@@ -63,7 +63,7 @@ final class ProjectsClientTests: XCTestCase {
                     "cache_read_tokens":null,"cache_creation_tokens":null,"active_seconds":60,"files_touched":0},
                    {"section":null,"sessions":22,"prompts":179,"assistant_turns":175,"input_tokens":1000,"output_tokens":2000,
                     "cache_read_tokens":30000,"cache_creation_tokens":null,"active_seconds":61140,"files_touched":88}],
-     "by_computer":[{"computer_id":"c1","name":"spreads-macbook-pro","sessions":23,"prompts":180,"assistant_turns":176,
+     "by_computer":[{"computer_id":"c1","name":"<mac2>","sessions":23,"prompts":180,"assistant_turns":176,
                      "input_tokens":1000,"output_tokens":2000,"cache_read_tokens":30000,"cache_creation_tokens":null,
                      "active_seconds":61200,"files_touched":88}]}
     """
@@ -120,8 +120,8 @@ final class ProjectsClientTests: XCTestCase {
     func testDecodesProjectMemorySessionWeekly() throws {
         let decoder = TodoHubClient.makeDecoder()
         let project = try decoder.decode(Project.self, from: Data(Self.projectJSON.utf8))
-        XCTAssertEqual(project.name, "sigma-revenue")
-        XCTAssertEqual(project.computer.name, "spreads-macbook-pro")
+        XCTAssertEqual(project.name, "globex-revenue")
+        XCTAssertEqual(project.computer.name, "<mac2>")
         XCTAssertNil(project.repoUrl)
         XCTAssertTrue(project.digestEnabled)
         XCTAssertEqual(project.openTodos, 3)
@@ -140,10 +140,10 @@ final class ProjectsClientTests: XCTestCase {
         XCTAssertFalse(bare.digestEnabled)
 
         let suggestions = try decoder.decode([ProjectSuggestion].self, from: Data(Self.suggestionJSON.utf8))
-        XCTAssertEqual(suggestions.first?.folder, "~/programming/sigma-revenue")
+        XCTAssertEqual(suggestions.first?.folder, "~/programming/globex-revenue")
         XCTAssertEqual(suggestions.first?.sessions, 19)
-        XCTAssertEqual(suggestions.first?.exampleCwds, ["~/programming/sigma-revenue/sigma-revenue-backend"])
-        XCTAssertEqual(suggestions.first?.id, "c1|~/programming/sigma-revenue")
+        XCTAssertEqual(suggestions.first?.exampleCwds, ["~/programming/globex-revenue/globex-revenue-backend"])
+        XCTAssertEqual(suggestions.first?.id, "c1|~/programming/globex-revenue")
 
         let memory = try decoder.decode(Memory.self, from: Data(Self.memoryJSON.utf8))
         XCTAssertEqual(memory.kind, .gotcha)
@@ -195,7 +195,7 @@ final class ProjectsClientTests: XCTestCase {
         XCTAssertEqual(weekly.byProject[0].counters.activeSeconds, 60000)
         XCTAssertNil(weekly.byProject[1].projectId)
         XCTAssertNil(weekly.byProject[1].counters.totalTokens, "all-null tokens stay null")
-        XCTAssertEqual(weekly.byComputer[0].name, "spreads-macbook-pro")
+        XCTAssertEqual(weekly.byComputer[0].name, "<mac2>")
     }
 
     func testOldCacheFileWithoutProjectsLoads() throws {
@@ -258,7 +258,7 @@ final class ProjectsClientTests: XCTestCase {
     func testCreateProjectSendsComputerWithoutSection() async throws {
         respond(Self.projectJSON, status: 201)
         _ = try await client().createProject(CreateProjectRequest(
-            name: "sigma-revenue", computerId: "mac", folder: "~/programming/sigma-revenue"
+            name: "globex-revenue", computerId: "mac", folder: "~/programming/globex-revenue"
         ))
         let body = try lastBody()
         XCTAssertEqual(body["computer_id"] as? String, "mac")
@@ -278,15 +278,15 @@ final class ProjectsClientTests: XCTestCase {
 
         respond(Self.projectJSON, status: 201)
         _ = try await client().createProject(CreateProjectRequest(
-            name: "sigma-revenue", computerId: "mac", folder: "~/programming/sigma-revenue"
+            name: "globex-revenue", computerId: "mac", folder: "~/programming/globex-revenue"
         ))
         XCTAssertEqual(lastRequest.httpMethod, "POST")
         XCTAssertEqual(lastRequest.url?.path, "/api/projects")
         var body = try lastBody()
-        XCTAssertEqual(body["name"] as? String, "sigma-revenue")
+        XCTAssertEqual(body["name"] as? String, "globex-revenue")
         XCTAssertEqual(body["computer_id"] as? String, "mac")
         XCTAssertFalse(body.keys.contains("section"))
-        XCTAssertEqual(body["folder"] as? String, "~/programming/sigma-revenue")
+        XCTAssertEqual(body["folder"] as? String, "~/programming/globex-revenue")
         XCTAssertFalse(body.keys.contains("repo_url"))
         XCTAssertFalse(body.keys.contains("digest_enabled"))
 
@@ -319,12 +319,12 @@ final class ProjectsClientTests: XCTestCase {
     }
 
     func testProjectNestingConflictKeepsServerMessage() async {
-        respond(#"{"error":"Folder is inside project sigma-revenue"}"#, status: 409)
+        respond(#"{"error":"Folder is inside project globex-revenue"}"#, status: 409)
         do {
             _ = try await client().createProject(CreateProjectRequest(name: "x", computerId: "mac", folder: "~/a/b"))
             XCTFail("expected a conflict")
         } catch {
-            XCTAssertEqual(error as? TodoHubError, .conflict("Folder is inside project sigma-revenue"))
+            XCTAssertEqual(error as? TodoHubError, .conflict("Folder is inside project globex-revenue"))
         }
     }
 
@@ -567,8 +567,8 @@ final class ProjectsClientTests: XCTestCase {
 
     func testRepoWebURL() {
         XCTAssertEqual(RepoURL.web(from: "git@github.com:tsetsoo/todo-app.git")?.absoluteString, "https://github.com/tsetsoo/todo-app")
-        XCTAssertEqual(RepoURL.web(from: "ssh://git@gitlab.com:22/sigma-revenue/marketing.git")?.absoluteString,
-                       "https://gitlab.com/sigma-revenue/marketing")
+        XCTAssertEqual(RepoURL.web(from: "ssh://git@gitlab.com:22/globex-revenue/marketing.git")?.absoluteString,
+                       "https://gitlab.com/globex-revenue/marketing")
         XCTAssertEqual(RepoURL.web(from: "https://github.com/a/b.git")?.absoluteString, "https://github.com/a/b")
         XCTAssertNil(RepoURL.web(from: nil))
         XCTAssertNil(RepoURL.web(from: "/srv/git/repo"))

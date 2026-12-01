@@ -541,7 +541,7 @@ struct ConversationPickerDemo: View {
     var body: some View {
         NavigationStack {
             RemoteConversationPicker(
-                computerName: "spreads-macbook-pro",
+                computerName: "<mac2>",
                 linkedIDs: ["claude/c5c6d60c-0000-4000-8000-000000000002"],
                 actionError: nil,
                 isWorking: false,
@@ -558,15 +558,15 @@ struct ConversationPickerDemo: View {
             ISO8601DateFormatter().string(from: Date().addingTimeInterval(-minutes * 60))
         }
         return [
-            RemoteConversation(tool: "claude", sessionId: "49e9880f-0000-4000-8000-000000000001", cwd: "~/Spread/Repository",
-                               title: "review https://github.com/spread-ai/data-management/pull/630", updatedAt: ago(3),
+            RemoteConversation(tool: "claude", sessionId: "49e9880f-0000-4000-8000-000000000001", cwd: "~/Sundial/Repository",
+                               title: "review https://github.com/sundial-ai/data-management/pull/630", updatedAt: ago(3),
                                prompts: 7, running: true, tmuxSession: "work"),
-            RemoteConversation(tool: "claude", sessionId: "c5c6d60c-0000-4000-8000-000000000002", cwd: "~/Spread/Repository",
-                               title: "pickup and implement EIN-10570 generator types handover", updatedAt: ago(9), prompts: 8),
-            RemoteConversation(tool: "claude", sessionId: "e822d8b6-0000-4000-8000-000000000003", cwd: "~/Spread/Repository",
+            RemoteConversation(tool: "claude", sessionId: "c5c6d60c-0000-4000-8000-000000000002", cwd: "~/Sundial/Repository",
+                               title: "pickup and implement PRJ-10570 generator types handover", updatedAt: ago(9), prompts: 8),
+            RemoteConversation(tool: "claude", sessionId: "e822d8b6-0000-4000-8000-000000000003", cwd: "~/Sundial/Repository",
                                title: "help me log my hours in tempo", updatedAt: ago(190), prompts: 17),
             RemoteConversation(tool: "codex", sessionId: "019f8b4e-ff53-7201-8585-162b40a93fb3",
-                               cwd: "~/programming/sigma-revenue/sigma-revenue-webapp",
+                               cwd: "~/programming/globex-revenue/globex-revenue-webapp",
                                title: "fix the competitor rates screen sorting", updatedAt: ago(60 * 24 * 3), prompts: 3),
         ]
     }()

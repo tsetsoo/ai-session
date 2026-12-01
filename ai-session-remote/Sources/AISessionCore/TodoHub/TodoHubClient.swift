@@ -39,7 +39,7 @@ public struct TodoHubClient: Sendable {
     public let token: String?
     private let session: URLSession
 
-    /// - Parameter baseURL: server root, e.g. `http://100.118.255.23:8080` (no `/api`).
+    /// - Parameter baseURL: server root, e.g. `http://192.0.2.10:8080` (no `/api`).
     public init(baseURL: URL, token: String?, session: URLSession = .shared) {
         self.baseURL = baseURL
         let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines)

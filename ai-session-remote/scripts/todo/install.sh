@@ -577,7 +577,7 @@ write_hub_conf() {
       umask 077
       cat >"$HUB_CONF" <<'EOF'
 # todo-server for ai-todo-hook and ai-todo-memory (shell syntax). Example:
-#   TODO_HUB_URL='http://100.118.255.23:8080'
+#   TODO_HUB_URL='http://192.0.2.10:8080'
 TODO_HUB_URL=''
 TODO_API_TOKEN=''
 # This computer's id on todo-server (install.sh --computer-id); auto-detected when empty.

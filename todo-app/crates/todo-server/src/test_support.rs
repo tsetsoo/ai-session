@@ -22,14 +22,14 @@ pub(crate) fn pool(name: &str) -> (TestDb, DbPool) {
     (db, pool)
 }
 
-/// Three computers: `mac`, `spread` and `codbex`. The Macs'
-/// user is `me`, codbex's is `tsetso`.
+/// Three computers: `mac`, `spread` and `contoso`. The Macs'
+/// user is `me`, contoso's is `<user>`.
 pub(crate) fn seed_computers(conn: &Connection) {
     conn.execute_batch(
         "INSERT INTO computers (id, name, hostname, username) VALUES
-             ('mac', 'tsvetelins-macbook-pro', 'mac.tailnet', 'me'),
-             ('spread', 'spreads-macbook-pro', 'spread.tailnet', 'me'),
-             ('codbex', 'codbexs-macbook-pro', 'codbex.tailnet', 'tsetso');
+             ('mac', '<mac>', 'mac.tailnet', 'me'),
+             ('spread', '<mac2>', 'sundial.tailnet', 'me'),
+             ('contoso', '<mac3>', 'contoso.tailnet', '<user>');
 ",
     )
     .unwrap();

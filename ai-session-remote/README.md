@@ -136,8 +136,13 @@ From a clean, committed checkout on the signing Mac, run:
 ai-session-remote/scripts/deploy-mac-app.sh
 ```
 
-This builds once and updates this Mac, Spread, and codbex over SSH. To update
-this Mac and a subset of the others, pass their `user@host` destinations.
+This builds once and updates this Mac and the other Macs listed in
+`~/.ai-remote/hosts.conf` over SSH. That file has one `user@host` per line, an
+optional label after it, and `#` comments. The entry labelled `pi` (the hub's
+Raspberry Pi) is skipped here; `setup-aisession-hosts.sh` uses every entry, and
+`measure_stage1_latency.sh` and `delay_proxy.py` use the `pi` one. The scripts
+exit 64 when the file is missing. To update this Mac and a subset of the others,
+pass their `user@host` destinations.
 Deployments use the existing `~/.ssh/id_ed25519_aisession` key by default and
 require known SSH host keys. Set `AISESSION_DEPLOY_KEY` to select a different key.
 A running app is asked to quit before the verified bundle replaces it, then
@@ -161,7 +166,7 @@ independent schedules.
 ## Sessions and metadata
 
 Session names are slugs (`[a-z0-9-]+`) and are namespaced by tool as
-`ai/<tool>/<slug>` (for example, `ai/claude/sigma-revenue`). The app creates and attaches
+`ai/<tool>/<slug>` (for example, `ai/claude/globex-revenue`). The app creates and attaches
 these sessions through `tmux`; it does not rename arbitrary pre-existing tmux sessions.
 On the host, session metadata is stored under `~/.ai-remote/` so the app can associate
 sessions with their tool, working directory, and display title. This directory is host data
@@ -173,8 +178,8 @@ The Mac app can add SSH hosts without the host editor, then exit:
 
 ```sh
 "/path/to/AI Session Remote.app/Contents/MacOS/AI Session Remote" \
-  --add-host "codbexs-macbook-pro" tsetso@100.107.204.56 ~/.ssh/id_ed25519_aisession \
-  --add-host "this Mac" me@100.103.53.126:22 ~/.ssh/id_ed25519_aisession
+  --add-host "<mac3>" <user>@192.0.2.20 ~/.ssh/id_ed25519_aisession \
+  --add-host "this Mac" me@192.0.2.40:22 ~/.ssh/id_ed25519_aisession
 ```
 
 - Each key must be an unencrypted Ed25519 or ECDSA key. It is stored in the app's Keychain, the same as when you pick it in the editor. The Mac app is signed with the Apple Development certificate for team 233QTK6KCL so that prompt does not come back on every rebuild. After this signing change, click Always Allow once for keys already stored.
@@ -189,7 +194,7 @@ and runs a helper there. Install the helpers on every computer that hosts conver
 
 ```sh
 export TODO_API_TOKEN=...              # install.sh reads the token from the environment
-scripts/todo/install.sh --hub-url http://100.118.255.23:8080
+scripts/todo/install.sh --hub-url http://192.0.2.10:8080
 scripts/todo/install.sh --dry-run      # show what would change
 scripts/todo/install.sh --uninstall    # remove scripts, hooks and the tmux line
 ```

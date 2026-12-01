@@ -365,7 +365,7 @@
 ### Task 11: Roll out and try it
 
 - [ ] **Step 1:** Whole-branch review. Push to `main` (the hub first) and wait for the "Deploy Pi" workflow. Confirm `GET /api/jobs` answers on the Pi.
-- [ ] **Step 2:** Install the helpers on this Mac, the Codbex Mac and the Spread Mac (`tar | ssh … install.sh`). Check `ai-todo-runner status` on each.
+- [ ] **Step 2:** Install the helpers on this Mac, the Contoso Mac and the Sundial Mac (`tar | ssh … install.sh`). Check `ai-todo-runner status` on each.
 - [ ] **Step 3:** Create a manual job "Scheduler smoke test" (Claude, project ai-session, background, wait mode, prompt "List the three largest files in this worktree and stop.") and press Run now. Within 2 minutes expect:
   - a scheduled todo
   - a worktree under `~/.ai-remote/worktrees`

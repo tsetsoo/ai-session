@@ -17,7 +17,7 @@ Every section (Sp / I / Si / P) is assigned a computer, and every todo can have 
 
 ## Context (current)
 
-- todo-server: Actix-web + SQLite on the Pi (`100.118.255.23:8080`, Tailscale), no auth, CORS open, WebSocket refresh pings on every mutation.
+- todo-server: Actix-web + SQLite on the Pi (`192.0.2.10:8080`, Tailscale), no auth, CORS open, WebSocket refresh pings on every mutation.
 - `todos.section` is one of `Sp`/`I`/`Si`/`P` (CHECK constraint). Sections are the todo types.
 - ai-session-remote: iOS-only SwiftUI app; SSH straight to hosts; sessions are tmux `ai/<tool>/<slug>`; no backend; no Claude session tracking.
 - `describe.rs` currently expands section codes into guessed names — to be removed.

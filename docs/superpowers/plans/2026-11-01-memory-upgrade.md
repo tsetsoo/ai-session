@@ -374,7 +374,7 @@
 **Files:** none (deploy and check).
 
 - [ ] **Step 1:** Run the whole-branch review, then merge to `main` and push. Server changes publish `pi-latest`. Wait for the Pi to update, then check `GET /api/memories?q=signing` answers.
-- [ ] **Step 2:** On each computer (this Mac, the Spread Mac, the Codbex Mac): update the helpers with `install.sh`, then run `ai-todo-memory import` and `ai-todo-memory refresh`.
+- [ ] **Step 2:** On each computer (this Mac, the Sundial Mac, the Contoso Mac): update the helpers with `install.sh`, then run `ai-todo-memory import` and `ai-todo-memory refresh`.
 - [ ] **Step 3:** Check `ai-todo-memory status --json` shows both hooks installed and a cache, and that `index --cwd ~/programming/ai-session` is at most 2,048 bytes.
 - [ ] **Step 4:** Start a fresh Claude session and a fresh Codex session in `~/programming/ai-session`, and ask each "what's the signing team id?". Expected: each answers from the index or with one `ai-todo-memory search`, without reading `project.yml`.
 - [ ] **Step 5:** Rebuild the Mac app with `ai-session-remote/scripts/rebuild-mac-app.sh`, and install on the iPhone following the deploy-over-SSH memory. Run `ai-todo-memory add "test fact" --cwd ~/programming/ai-session`, check it appears under "Waiting for OK", and reject it.

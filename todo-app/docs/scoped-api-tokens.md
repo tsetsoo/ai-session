@@ -8,7 +8,7 @@ Set `TODO_SCOPED_TOKENS_FILE` in the server environment to the path of a JSON fi
 {
   "replace-with-a-generated-random-token": {
     "project_ids": ["project-id"],
-    "computer_ids": ["spread-computer-id", "tsvetelin-computer-id"],
+    "computer_ids": ["spread-computer-id", "<user>-computer-id"],
     "todo_ids": ["individually-shared-todo-id"]
   }
 }
@@ -41,12 +41,12 @@ When switching an existing app installation from a full-access token to a scoped
 
 ## MacBook policy
 
-Use the full-access token for Tsvetelin’s app. Use separate scoped tokens for Spread and codbex, with `include_computer_projects` enabled and the `computer_ids` returned by the hub for these grants:
+Use the full-access token for <user>’s app. Use separate scoped tokens for Sundial and contoso, with `include_computer_projects` enabled and the `computer_ids` returned by the hub for these grants:
 
 | Installation | Computers |
 | --- | --- |
-| Spread | Spread and Tsvetelin |
-| codbex | codbex and Tsvetelin |
+| Sundial | Sundial and <user> |
+| contoso | contoso and <user> |
 
 Machine-wide enforcement also requires removing full-access credentials from accounts on the restricted Macs and preventing those accounts from reaching a full-access account over SSH. Existing host helpers use endpoints outside the scoped app policy. Plan their credential migration before revoking the shared token, so status reporting and background jobs continue to work.
 

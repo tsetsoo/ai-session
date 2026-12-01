@@ -234,6 +234,6 @@
 - [ ] **Step 1:** Merge `origin/main` into the branch. Resolve `project.pbxproj` with `git checkout --theirs` + `xcodegen generate`. Run `cargo test`, clippy, `test-updates.py`, `swift test`.
 - [ ] **Step 2:** Code review with superpowers:requesting-code-review, then fix what it finds.
 - [ ] **Step 3:** Push: `git -c credential.helper='!gh auth git-credential' push https://github.com/tsetsoo/ai-session.git HEAD:main`. Wait for the `pi-latest` release, update the Pi, and check `curl $TODO_HUB_URL/api/weekly` returns `[]` and the schema is v21.
-- [ ] **Step 4:** Install helpers on this Mac (`scripts/todo/install.sh`) and on the Codbex and Spread Macs (`tar -czf - scripts/todo watchers jobs | ssh -i ~/.ssh/id_ed25519_aisession -o IdentitiesOnly=yes <host> …install.sh`). Run `ai-todo-updates status` on each.
+- [ ] **Step 4:** Install helpers on this Mac (`scripts/todo/install.sh`) and on the Contoso and Sundial Macs (`tar -czf - scripts/todo watchers jobs | ssh -i ~/.ssh/id_ed25519_aisession -o IdentitiesOnly=yes <host> …install.sh`). Run `ai-todo-updates status` on each.
 - [ ] **Step 5:** `ai-session-remote/scripts/rebuild-mac-app.sh`; install the iPhone app (`DEVELOPMENT_TEAM=233QTK6KCL`, `xcrun devicectl`).
 - [ ] **Step 6:** Mark the hub idea "Weekly scheduled-jobs summary" done. Update the memory file `daily-updates.md` or add `weekly-recap.md` with: shipped, first real recap Mon 2026-11-09.

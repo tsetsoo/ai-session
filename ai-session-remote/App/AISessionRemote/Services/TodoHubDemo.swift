@@ -32,15 +32,15 @@ struct TodoHubDemo {
         func ago(_ minutes: Double) -> String {
             ISO8601DateFormatter().string(from: Date().addingTimeInterval(-minutes * 60))
         }
-        let mac = Computer(id: "demo-mac", name: "tsvetelins-macbook-pro", hostname: "mac.tailnet", username: "me")
-        let spread = Computer(id: "demo-spread", name: "spreads-macbook-pro", hostname: "spread.tailnet", username: "me")
+        let mac = Computer(id: "demo-mac", name: "<mac>", hostname: "mac.tailnet", username: "me")
+        let spread = Computer(id: "demo-spread", name: "<mac2>", hostname: "sundial.tailnet", username: "me")
         let todoApp = Project(id: "demo-p1", name: "todo-app", computer: mac, folder: "~/programming/todo-app",
                               repoUrl: "https://github.com/tsetsoo/todo-app", openTodos: 2, sessions: 14,
                               memories: 6, lastActivity: ago(4))
         let remote = Project(id: "demo-p2", name: "ai-session-remote", computer: mac,
                              folder: "~/programming/ai-session-remote", openTodos: 1, sessions: 22,
                              memories: 11, lastActivity: ago(60 * 5))
-        let repository = Project(id: "demo-p3", name: "Repository", computer: spread, folder: "~/Spread/Repository",
+        let repository = Project(id: "demo-p3", name: "Repository", computer: spread, folder: "~/Sundial/Repository",
                                  digestEnabled: false, openTodos: 0, sessions: 31, memories: 18,
                                  lastActivity: ago(60 * 26))
         let todos = [
@@ -89,9 +89,9 @@ struct TodoHubDemo {
             computers: [mac, spread],
             projects: [remote, repository, todoApp],
             suggestions: [
-                ProjectSuggestion(computer: mac, folder: "~/programming/sigma-revenue", name: "sigma-revenue",
+                ProjectSuggestion(computer: mac, folder: "~/programming/globex-revenue", name: "globex-revenue",
                                   sessions: 19, lastActivity: ago(60 * 3),
-                                  exampleCwds: ["~/programming/sigma-revenue/sigma-revenue-backend"]),
+                                  exampleCwds: ["~/programming/globex-revenue/globex-revenue-backend"]),
                 ProjectSuggestion(computer: mac, folder: "~/programming/marketing", name: "marketing",
                                   sessions: 4, lastActivity: ago(60 * 24 * 2)),
             ],

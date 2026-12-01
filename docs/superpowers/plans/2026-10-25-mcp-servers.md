@@ -14,7 +14,7 @@
 
 - A server's **name** is its file name without `.json` in `~/.ai-remote/mcp/`; each file holds exactly one entry under `"mcpServers"`. Names match `^[A-Za-z0-9._-]{1,64}$`; at most 32 per selection.
 - `null` vs `[]` differ everywhere: `null` = not managed (today's behaviour, no `--mcp`), `[]` = managed with no extra servers (`--mcp ''`).
-- Strict for extra servers, **plugins untouched**: Claude gets `--strict-mcp-config` (verified on the Spread Mac 2026-10-25: drops connectors, keeps plugins and skills). Codex disables every `[mcp_servers.<key>]` in `~/.codex/config.toml` not selected; plugin/app servers (`code-review`, `codex_app`, `cua_repl`, `node_repl` if not in config.toml) are left alone.
+- Strict for extra servers, **plugins untouched**: Claude gets `--strict-mcp-config` (verified on the Sundial Mac 2026-10-25: drops connectors, keeps plugins and skills). Codex disables every `[mcp_servers.<key>]` in `~/.codex/config.toml` not selected; plugin/app servers (`code-review`, `codex_app`, `cua_repl`, `node_repl` if not in config.toml) are left alone.
 - Resolved secret values never appear in any argv, tmux command, app or hub. Only `${VAR}` references and variable names travel.
 - A ticked server whose file is missing or malformed: start without it, print `ai-todo-mcp: skipped <name>: <reason>` on stderr, exit 0.
 - Selection applies only when the tool process starts. Attaching to a running tmux session applies and reports nothing.
@@ -80,7 +80,7 @@
       - http: `url`; an `Authorization: Bearer ${X}` header → `bearer_token_env_var="X"`; any other header whose value is exactly `${X}` → `env_http_headers.<Header>="X"`; anything else → skipped with reason `header can't be passed without its value`.
     - Values are TOML-encoded (`json.dumps(…, ensure_ascii=False)` gives valid TOML basic strings/arrays) inside `-c key=value`.
 
-- [ ] **Step 1: Write failing tests** (fixtures under `$HOME/.ai-remote/mcp/` in the sandbox: copies of the Spread Mac's `grafana.json`, `slack.json`, `atlassian.json`, `github.json` shapes with fake values; a `config.toml` with `[mcp_servers.grafana]`, `[mcp_servers.miro]`, `[mcp_servers."node_repl"]`):
+- [ ] **Step 1: Write failing tests** (fixtures under `$HOME/.ai-remote/mcp/` in the sandbox: copies of the Sundial Mac's `grafana.json`, `slack.json`, `atlassian.json`, `github.json` shapes with fake values; a `config.toml` with `[mcp_servers.grafana]`, `[mcp_servers.miro]`, `[mcp_servers."node_repl"]`):
   - `list_json_hides_secrets`: list shows 4 servers with kind/summary; output contains no `${`, no `Bearer`, no fake token text.
   - `launch_args_claude_strict`: `eval "set -- $(ai-todo-mcp launch-args claude grafana,slack)"`; `$@` = `--strict-mcp-config --mcp-config <dir>/grafana.json --mcp-config <dir>/slack.json`; empty selection → `--strict-mcp-config`.
   - `launch_args_codex_disables_unselected_config_servers`: selection `grafana` → contains `-c mcp_servers.miro.enabled=false`, not `node_repl.enabled=false` or `grafana.enabled=false`.
@@ -91,7 +91,7 @@
   - `install_mcp_link`: `install.sh --mcp-link <dir>` creates `~/.ai-remote/mcp/<f>.json` symlinks; re-run doesn't duplicate or replace an existing regular file.
 - [ ] **Step 2:** Run `scripts/todo/test-todo-scripts.sh` — new tests fail.
 - [ ] **Step 3:** Implement `ai-todo-mcp` and the install changes.
-- [ ] **Step 4:** Run the suite — all pass. (When this Mac is loaded, timing tests elsewhere in the suite can fail on unchanged main; run it on spreads-macbook-pro then — see memory `spread-mac-access`.)
+- [ ] **Step 4:** Run the suite — all pass. (When this Mac is loaded, timing tests elsewhere in the suite can fail on unchanged main; run it on <mac2> then — see memory `spread-mac-access`.)
 - [ ] **Step 5: Commit** `feat(scripts): ai-todo-mcp lists MCP servers and builds launch arguments`
 
 ### Task 3: `ai-todo-open --mcp`
@@ -201,13 +201,13 @@
 - [ ] **Step 2–4:** Run, implement, run iOS tests + Mac build.
 - [ ] **Step 5: Commit** `feat(app): default MCP servers per project and per computer`
 
-### Task 8: Spread Mac setup and end-to-end check
+### Task 8: Sundial Mac setup and end-to-end check
 
 Not code-reviewed like the others; it is the acceptance check.
 
 - [ ] **Step 1:** Land Tasks 1–7 on `main`, push (hub publishes `pi-latest`; wait for the Pi to update, then check `GET /api/todos` returns `mcp_servers` on conversations).
-- [ ] **Step 2:** On spreads-macbook-pro: `scripts/todo/install.sh --mcp-link ~/Spread/Repository/.claude/mcp`; write `~/.ai-remote/mcp/env` containing `. "$HOME/.zshenv"`; `ai-todo-mcp list --json` lists the seven servers.
-- [ ] **Step 3:** In the app, set the Spread Mac's default servers to `grafana`, `slack`, `atlassian`.
+- [ ] **Step 2:** On <mac2>: `scripts/todo/install.sh --mcp-link ~/Sundial/Repository/.claude/mcp`; write `~/.ai-remote/mcp/env` containing `. "$HOME/.zshenv"`; `ai-todo-mcp list --json` lists the seven servers.
+- [ ] **Step 3:** In the app, set the Sundial Mac's default servers to `grafana`, `slack`, `atlassian`.
 - [ ] **Step 4:** Start a new Claude todo conversation there; in it run `/mcp` → exactly grafana, slack, mcp-atlassian connected, no claude.ai connectors; plugins' skills still listed.
 - [ ] **Step 5:** Same for Codex: `/mcp` shows the three plus plugin servers, and `github`, `miro` absent.
 - [ ] **Step 6:** "Servers…" → untick Slack → conversation restarts; `/mcp` no longer lists slack; hub conversation shows `["grafana","atlassian"]`.

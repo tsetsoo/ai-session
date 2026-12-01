@@ -928,7 +928,7 @@ mod tests {
 
     fn item(sid: &str, cwd: &str, summary: &str) -> serde_json::Value {
         json!({"tool": "claude", "session_id": sid, "cwd": cwd, "title": "T", "summary": summary,
-               "jira_keys": ["EIN-1"], "model": "haiku"})
+               "jira_keys": ["PRJ-1"], "model": "haiku"})
     }
 
     #[actix_web::test]
@@ -954,7 +954,7 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(rows, vec![("second".to_string(), Some("t1".to_string()), "[\"EIN-1\"]".to_string())]);
+        assert_eq!(rows, vec![("second".to_string(), Some("t1".to_string()), "[\"PRJ-1\"]".to_string())]);
     }
 
     #[actix_web::test]
@@ -1101,7 +1101,7 @@ mod tests {
         let now = utc("2026-11-04 08:01:00"); // 10:01 Sofia
         assert_eq!(write_days(&runner_db(&conn, "mac", now).ok().unwrap()), vec![("pa".to_string(), "2026-11-03".to_string())]);
         let update = put_update_db(&conn, "pa", "2026-11-03", &PutUpdateRequest { text: "done".into(), commits: 2, generation: None }, now).ok().unwrap();
-        assert_eq!(update.waiting_on, vec!["spreads-macbook-pro".to_string()]);
+        assert_eq!(update.waiting_on, vec!["<mac2>".to_string()]);
     }
 
     #[actix_web::test]
@@ -1149,9 +1149,9 @@ mod tests {
         let (_db, pool) = pool("updates");
         let conn = pool.get().unwrap();
         seed(&conn);
-        let work = runner_db(&conn, "codbex", utc("2026-11-06 09:00:00")).ok().unwrap();
+        let work = runner_db(&conn, "contoso", utc("2026-11-06 09:00:00")).ok().unwrap();
         assert!(work.write.is_empty() && work.projects.is_empty());
-        assert!(!work.days.is_empty(), "codbex still summarizes its own conversations");
+        assert!(!work.days.is_empty(), "contoso still summarizes its own conversations");
     }
 
     #[actix_web::test]
@@ -1162,16 +1162,16 @@ mod tests {
         conn.execute("UPDATE projects SET daily_updates_since = '2026-11-03'", []).unwrap();
         conn.execute_batch(
             "INSERT INTO todos (id, title, project_id, completed, completed_at) VALUES
-                 ('t1', 'EIN-5 in window', 'pa', 1, '2026-11-03 10:00:00'),
+                 ('t1', 'PRJ-5 in window', 'pa', 1, '2026-11-03 10:00:00'),
                  ('t2', 'before window', 'pa', 1, '2026-11-03 05:59:59'),
-                 ('t3', 'open EIN-7', 'pa', 0, NULL);",
+                 ('t3', 'open PRJ-7', 'pa', 0, NULL);",
         )
         .unwrap();
         report(&conn, "mac", "2026-11-03");
         let work = runner_db(&conn, "mac", utc("2026-11-04 08:01:00")).ok().unwrap();
         let w = &work.write[0];
-        assert_eq!(w.completed_todos.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), vec!["EIN-5 in window"]);
-        assert!(w.todo_titles.contains(&"open EIN-7".to_string()));
+        assert_eq!(w.completed_todos.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), vec!["PRJ-5 in window"]);
+        assert!(w.todo_titles.contains(&"open PRJ-7".to_string()));
     }
 
     #[actix_web::test]
@@ -1253,7 +1253,7 @@ mod tests {
         assert_eq!(body.as_array().unwrap().len(), 2);
         assert_eq!(
             (&body[0]["summary"], &body[0]["computer"], &body[0]["jira_keys"], &body[0]["todo_id"]),
-            (&json!("first"), &json!("tsvetelins-macbook-pro"), &json!(["EIN-1"]), &json!(null))
+            (&json!("first"), &json!("<mac>"), &json!(["PRJ-1"]), &json!(null))
         );
     }
 

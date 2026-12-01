@@ -86,7 +86,7 @@ ai/<tool>/<slug>
 
 Examples:
 
-- `ai/claude/sigma-revenue`
+- `ai/claude/globex-revenue`
 - `ai/codex/overnight`
 - `ai/cursor/portfolio`
 
@@ -107,7 +107,7 @@ On create, write:
 ~/.ai-remote/sessions/<tmux-name>.json
 ```
 
-Where `<tmux-name>` has `/` replaced by `__` (e.g. `ai__claude__sigma-revenue.json`).
+Where `<tmux-name>` has `/` replaced by `__` (e.g. `ai__claude__globex-revenue.json`).
 
 Suggested fields: `tool`, `cwd`, `title`, `started_at`, `cli` (exact argv).  
 v1 may list sessions from `tmux ls` alone; metadata improves cwd/title and unlocks a future agent.

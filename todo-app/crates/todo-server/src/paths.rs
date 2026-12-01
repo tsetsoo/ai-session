@@ -116,31 +116,31 @@ mod tests {
     fn best_project_picks_longest() {
         let projects = vec![
             ("outer".to_string(), "~/programming".to_string()),
-            ("inner".to_string(), "~/programming/sigma-revenue".to_string()),
-            ("other".to_string(), "~/programming/sigma-revenue-old".to_string()),
+            ("inner".to_string(), "~/programming/globex-revenue".to_string()),
+            ("other".to_string(), "~/programming/globex-revenue-old".to_string()),
         ];
         assert_eq!(
-            best_project("~/programming/sigma-revenue/sigma-revenue-backend/.claude/worktrees/x", &projects),
+            best_project("~/programming/globex-revenue/globex-revenue-backend/.claude/worktrees/x", &projects),
             Some("inner")
         );
-        assert_eq!(best_project("~/programming/sigma-revenue-old/a", &projects), Some("other"));
+        assert_eq!(best_project("~/programming/globex-revenue-old/a", &projects), Some("other"));
         assert_eq!(best_project("~/programming/todo-app", &projects), Some("outer"));
-        assert_eq!(best_project("~/Spread", &projects), None);
-        assert_eq!(best_project("~/programming/sigma-revenue/", &projects), Some("inner"));
+        assert_eq!(best_project("~/Sundial", &projects), None);
+        assert_eq!(best_project("~/programming/globex-revenue/", &projects), Some("inner"));
     }
 
     #[test]
     fn suggestion_folder_strips_worktrees() {
         assert_eq!(
-            suggestion_folder("~/programming/sigma-revenue/sigma-revenue-backend/.claude/worktrees/x"),
-            "~/programming/sigma-revenue"
+            suggestion_folder("~/programming/globex-revenue/globex-revenue-backend/.claude/worktrees/x"),
+            "~/programming/globex-revenue"
         );
         assert_eq!(suggestion_folder("~/programming/todo-app/.claude/worktrees/x/sub"), "~/programming/todo-app");
         assert_eq!(suggestion_folder("~/programming"), "~/programming");
         assert_eq!(suggestion_folder("~"), "~");
         assert_eq!(suggestion_folder("/opt/a/b/c/d"), "/opt/a/b");
         assert_eq!(suggestion_folder("/opt/a"), "/opt/a");
-        assert_eq!(suggestion_folder("~/Spread/Repository/"), "~/Spread/Repository");
+        assert_eq!(suggestion_folder("~/Sundial/Repository/"), "~/Sundial/Repository");
         // A folder merely named .claude is kept; only .claude/worktrees is stripped.
         assert_eq!(suggestion_folder("~/x/.claude/rules"), "~/x/.claude");
     }

@@ -96,8 +96,8 @@ import XCTest
 
 final class SessionNameTests: XCTestCase {
     func testTmuxNameFormat() {
-        let name = SessionName(tool: .claude, slug: "sigma-revenue")
-        XCTAssertEqual(name.tmuxName, "ai/claude/sigma-revenue")
+        let name = SessionName(tool: .claude, slug: "globex-revenue")
+        XCTAssertEqual(name.tmuxName, "ai/claude/globex-revenue")
     }
 
     func testParseValid() {
@@ -186,8 +186,8 @@ git commit -m "feat(core): add AITool and SessionName tmux contract"
 ```swift
 func testFilenameReplacesSlashes() {
     XCTAssertEqual(
-        SessionMetadataStore.filename(for: "ai/claude/sigma-revenue"),
-        "ai__claude__sigma-revenue.json"
+        SessionMetadataStore.filename(for: "ai/claude/globex-revenue"),
+        "ai__claude__globex-revenue.json"
     )
 }
 
@@ -263,7 +263,7 @@ Shell quoting helper: wrap in single quotes; replace `'` with `'"'"'`.
 ```swift
 func testParseSplitsAIAndOther() {
     let output = """
-    ai/claude/sigma-revenue: 1 windows (created …)
+    ai/claude/globex-revenue: 1 windows (created …)
     ai/codex/overnight: 1 windows (created …)
     random: 1 windows (created …)
     """
@@ -271,9 +271,9 @@ func testParseSplitsAIAndOther() {
 }
 
 func testParseFormatNamesOnly() {
-    let output = "ai/claude/sigma-revenue\nai/codex/overnight\nrandom\n"
+    let output = "ai/claude/globex-revenue\nai/codex/overnight\nrandom\n"
     let result = TmuxListParser.parse(listSessionsOutput: output)
-    XCTAssertEqual(result.ai.map(\.tmuxName), ["ai/claude/sigma-revenue", "ai/codex/overnight"])
+    XCTAssertEqual(result.ai.map(\.tmuxName), ["ai/claude/globex-revenue", "ai/codex/overnight"])
     XCTAssertEqual(result.other.map(\.tmuxName), ["random"])
 }
 

@@ -6,7 +6,7 @@ final class WatchTests: XCTestCase {
         func q(_ v: String?) -> String { v.map { "\"\($0)\"" } ?? "null" }
         return """
         {"id":"\(id)","watcher":"sentry","key":"sentry:\(id)","job_id":"w","project_id":"ps","title":"GO-HTTP-9: boom",
-         "details":"handler.go","url":"https://s/1","folder":"sigma-revenue-backend","state":"\(state)","taken_run_id":\(q(taken)),
+         "details":"handler.go","url":"https://s/1","folder":"globex-revenue-backend","state":"\(state)","taken_run_id":\(q(taken)),
          "todo_id":\(q(taken.map { "t-\($0)" })),"outcome":\(q(outcome)),"outcome_note":null,"resolve_error":null,
          "first_seen":"2026-11-03 07:00:00","last_seen":"2026-11-03 08:00:00","cleared_at":null,"updated_at":"x"}
         """
@@ -60,7 +60,7 @@ final class WatchTests: XCTestCase {
     func testWatchDraftRoundTripsAndNeedsComputer() {
         var draft = JobDraft.new(defaultProjectID: "ps")
         draft.kind = .watch
-        draft.name = "Sigma Sentry"
+        draft.name = "Globex Sentry"
         XCTAssertFalse(draft.canSave, "a watch job needs its computer")
         draft.computerId = "mac"
         XCTAssertTrue(draft.canSave)
@@ -71,7 +71,7 @@ final class WatchTests: XCTestCase {
         draft.debugTool = ""
         guard case let .watch(pushOnly) = draft.action else { return XCTFail() }
         XCTAssertNil(pushOnly.debugTool)
-        let job = SchedulerJob(id: "w", name: "Sigma Sentry", enabled: true, trigger: .cron("*/10 * * * *"), action: draft.action,
+        let job = SchedulerJob(id: "w", name: "Globex Sentry", enabled: true, trigger: .cron("*/10 * * * *"), action: draft.action,
                                maxRunsPerDay: 4, createdAt: "x", updatedAt: "x")
         let back = JobDraft(job: job)
         XCTAssertEqual(back.kind, .watch)

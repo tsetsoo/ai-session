@@ -7,7 +7,7 @@ The user's decisions from 2026-11-05. Anything marked *my call* was decided by t
 On Monday morning the user wants to look back at last week and **feel a sense of accomplishment**: what
 they worked on, the big things and how much. It's for the user only. Nobody else reads it, and nobody
 posts it anywhere. The daily updates (spec `2026-11-04-daily-updates-design.md`) already record each day
-per project, but they're written for whoever reads them (the team for codbex and spread) and are mostly
+per project, but they're written for whoever reads them (the team for contoso and spread) and are mostly
 about what's next and what's blocked. The weekly recap turns a week of them into wins.
 
 ## User's decisions
@@ -16,7 +16,7 @@ about what's next and what's blocked. The weekly recap turns a week of them into
 - **The scheduled jobs are part of it**: what the jobs did that week (this absorbs the pending idea
   "Weekly scheduled-jobs summary").
 - **Every section is written as a win for the user**, whatever the project's Update style is. That holds
-  for codbex and spread too, even though their daily updates are written for the team.
+  for contoso and spread too, even though their daily updates are written for the team.
 - **Both the big things and the volume**: the highlights plus counts.
 - **Ready Monday morning**, in its **own Weekly section** of the app, not on project pages or in Today's briefing.
 - The sketch they saw was accepted ("gogo"). It had totals on top, a headline, a section per project with
@@ -43,7 +43,7 @@ about what's next and what's blocked. The weekly recap turns a week of them into
   inflating ("shipped" when the update says "PR open").
 - **Turning into a to-do list.** If a project had nothing finished, its section says what moved, briefly,
   and doesn't fill up with what's pending.
-- **Work content leaving its computer's account.** codbex and spread work is only summarized by
+- **Work content leaving its computer's account.** contoso and spread work is only summarized by
   models run on that project's own computer, as it is today for daily updates. See "No cross-project model call".
 - **Noticeable usage cost.** One cheap-model call per project per week.
 
@@ -89,7 +89,7 @@ Top to bottom (the sketch the user accepted, with the changes noted):
 ### No cross-project model call
 
 The hub makes no model calls. Each project's section is written by **that project's computer**, as its
-daily updates are. So codbex and spread content only goes to the models on the Codbex and Spread Macs. That's
+daily updates are. So contoso and spread content only goes to the models on the Contoso and Sundial Macs. That's
 why there's no single cross-project headline: writing one would mean sending every project's work to one
 machine's model. *My call*, from the daily-updates rule that summaries stay on the computer that owns the work.
 
@@ -167,7 +167,7 @@ machine's model. *My call*, from the daily-updates rule that summaries stay on t
 ## Constraints
 
 - Rust hub on the Pi. Clippy runs with `-D warnings` on deploy.
-- Runner and helpers are Python 3 stdlib only, on this Mac, the Codbex Mac and the Spread Mac.
+- Runner and helpers are Python 3 stdlib only, on this Mac, the Contoso Mac and the Sundial Mac.
 - Times are Europe/Sofia.
 
 ## Left to the builder

@@ -3,8 +3,8 @@ import XCTest
 
 final class SessionNameTests: XCTestCase {
     func testTmuxNameFormat() {
-        let name = SessionName(tool: .claude, slug: "sigma-revenue")
-        XCTAssertEqual(name?.tmuxName, "ai/claude/sigma-revenue")
+        let name = SessionName(tool: .claude, slug: "globex-revenue")
+        XCTAssertEqual(name?.tmuxName, "ai/claude/globex-revenue")
     }
 
     func testParseValid() {

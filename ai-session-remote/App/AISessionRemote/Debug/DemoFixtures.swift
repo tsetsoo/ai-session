@@ -31,8 +31,8 @@ enum DemoFixtures {
         return args[i + 1]
     }
 
-    static let macStudio = Computer(id: "mac-studio", name: "mac-studio", hostname: "mac-studio", username: "tsvetelin")
-    static let linuxBox = Computer(id: "linux-box", name: "linux-box", hostname: "linux-box", username: "tsvetelin")
+    static let macStudio = Computer(id: "mac-studio", name: "mac-studio", hostname: "mac-studio", username: "<user>")
+    static let linuxBox = Computer(id: "linux-box", name: "linux-box", hostname: "linux-box", username: "<user>")
     static let computers: [Computer] = [macStudio, linuxBox]
 
     private enum DemoProject: String, CaseIterable {

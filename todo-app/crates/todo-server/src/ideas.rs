@@ -858,7 +858,7 @@ mod tests {
         let id = i["id"].as_str().unwrap();
         let (status, v) = research_with(&pool, id, json!({"computer_id": "mac", "attempts": [{"tool": "codex"}]})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(v.to_string().contains("Codex isn't installed on tsvetelins-macbook-pro"), "{v}");
+        assert!(v.to_string().contains("Codex isn't installed on <mac>"), "{v}");
         let (status, _) = research_with(&pool, id, json!({"computer_id": "spread", "attempts": [{"tool": "codex"}]})).await;
         assert_eq!(status, StatusCode::CREATED, "a computer that reported no tools takes any");
     }

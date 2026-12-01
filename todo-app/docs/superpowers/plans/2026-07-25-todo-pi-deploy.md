@@ -431,8 +431,8 @@ Expected: `/opt/todo/current/SHA` set; `todo.service` active; timer listed.
 - [ ] **Step 3: Smoke test over Tailscale**
 
 ```bash
-curl -fsS "http://100.118.255.23:8080/api/sections"
-curl -fsS -o /dev/null -w "%{http_code}\n" "http://100.118.255.23:8080/"
+curl -fsS "http://192.0.2.10:8080/api/sections"
+curl -fsS -o /dev/null -w "%{http_code}\n" "http://192.0.2.10:8080/"
 ssh raspberrypi 'systemctl is-active todo; cat /opt/todo/current/SHA; readlink -f /opt/todo/current'
 ```
 

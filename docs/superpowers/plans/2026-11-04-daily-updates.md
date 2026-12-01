@@ -148,9 +148,9 @@
   - `days_start_at_switch_on`: a project switched on with `daily_updates_since = "2026-11-04"`, at `2026-11-06 07:00Z`, gives days `["2026-11-04"]`. That's no backfill: the window of the 4th starts at 08:00 on the 4th.
   - `write_waits_for_expected_computers`: `mac` and `spread` were seen today and only `mac` has reported, so `write` is empty at 07:00 Sofia. Once `spread` reports, it lists `pa`.
   - `write_ignores_computer_unseen_for_three_days`: `spread` was last seen 4 days ago, so the day is ready once `mac` reports.
-  - `write_after_ten_without_reports`: at `2026-11-04 08:01Z` (10:01 Sofia), day `2026-11-03` is in `write` even though `spread` hasn't reported. After the PUT, `waiting_on == ["spreads-macbook-pro"]`.
+  - `write_after_ten_without_reports`: at `2026-11-04 08:01Z` (10:01 Sofia), day `2026-11-03` is in `write` even though `spread` hasn't reported. After the PUT, `waiting_on == ["<mac2>"]`.
   - `put_clears_stale_and_rewrite`: PUT, then a late summary sets stale, `write` lists it again, and a new PUT clears it.
-  - `write_only_for_project_computer`: `codbex` gets no `write` items for `pa` (section Si is `mac`).
+  - `write_only_for_project_computer`: `contoso` gets no `write` items for `pa` (section Si is `mac`).
 - [ ] **Step 2: Run the tests and confirm they fail.**
 - [ ] **Step 3: Implement `runner_db`, `expected_computers` and `put_update_db`.**
 - [ ] **Step 4: Run `cargo test -p todo-server updates::` and confirm the tests pass.**
@@ -228,7 +228,7 @@
     - With `FAKE_5H=70`, `pick_model` returns codex.
     - With Claude's weekly at 90 and Codex's 5-hour at 70, it returns `None`, the run posts no report, and the log says `wait`.
     - With no reading, it returns claude.
-  - **Keys:** with a fake model answering `jira_keys: ["EIN-1","XYZ-9"]` and only `EIN-1` in the transcript, the posted item has `["EIN-1"]`.
+  - **Keys:** with a fake model answering `jira_keys: ["PRJ-1","XYZ-9"]` and only `PRJ-1` in the transcript, the posted item has `["PRJ-1"]`.
   - **Off projects:** a session the hub's match leaves out is never summarized; the fake `claude` call count is 0 for it.
   - **Redaction:** a transcript containing `sk-ant-…` isn't seen by the model (the fake `claude` records stdin), and the posted summary contains no secret.
   - **Retries:** after 3 failed runs for one conversation, the day is reported without it.
@@ -267,7 +267,7 @@
   - **Rebase copies:** a cherry-pick of the same commit onto another branch is counted once.
   - **Nested repos:** `repos_in` on a folder with `a/.git` and `b/c/.git` returns both.
   - **Empty day:** with no summaries, todos or commits, the PUT body is `{"text":"","commits":0}` and the fake `claude` isn't called.
-  - **Made-up keys:** a fake model answering `[XYZ-9](https://solveit.atlassian.net/browse/XYZ-9)` twice gives a posted text containing `XYZ-9` but no `browse/XYZ-9`.
+  - **Made-up keys:** a fake model answering `[XYZ-9](https://example.atlassian.net/browse/XYZ-9)` twice gives a posted text containing `XYZ-9` but no `browse/XYZ-9`.
   - **Runner:** `ai-todo-runner tick` with a fake `AI_TODO_UPDATES_BIN` (which records its start) starts it once. A second tick within 300 s doesn't.
 - [ ] **Step 2: Run the tests and confirm they fail.**
 - [ ] **Step 3: Implement the writing part and `maybe_start_updates`.**
@@ -349,9 +349,9 @@
 - [ ] **Step 2: Merge.** `git fetch origin && git merge origin/main`, resolve as in Global Constraints, and rerun Step 1.
 - [ ] **Step 3: Push.** `git push origin HEAD:main`. The auto-mode classifier blocks this, so ask the user to run it with `!`. Watch the Pi deploy workflow until it succeeds. Then `GET /api/describe` shows the updates endpoints and `GET /api/projects` has `daily_updates`.
 - [ ] **Step 4: Set the four style texts.** Use `PATCH /api/projects/{id}` with `update_style` only, and leave `daily_updates` off.
-  - **Repositories** (codbex): "Work update for the team. Group by Jira task: **[KEY](https://jira.digital.ingka.com/browse/KEY) Title** then 1–2 bullets: what moved, what's next. Work with no key under **Other work**. Short, no internal tool names."
-  - **Repository** (spread): the same, with `https://solveit.atlassian.net/browse/KEY`.
-  - **sigma-revenue**: "A few plain sentences, as told to a teammate: what got done, what's waiting for review or blocked. No bullet lists, no Jira."
+  - **Repositories** (contoso): "Work update for the team. Group by Jira task: **[KEY](https://jira.digital.ingka.com/browse/KEY) Title** then 1–2 bullets: what moved, what's next. Work with no key under **Other work**. Short, no internal tool names."
+  - **Repository** (spread): the same, with `https://example.atlassian.net/browse/KEY`.
+  - **globex-revenue**: "A few plain sentences, as told to a teammate: what got done, what's waiting for review or blocked. No bullet lists, no Jira."
   - **ai-session**: "Notes for myself: terse, technical, complete. Bullets per area (hub, scripts, apps): what shipped (commit subjects), what's half-done, open threads."
 - [ ] **Step 5: Install the helpers on all three Macs.**
   - This Mac: `scripts/todo/install.sh` from the worktree.

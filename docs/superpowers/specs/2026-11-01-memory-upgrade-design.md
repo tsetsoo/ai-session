@@ -44,7 +44,7 @@ This is an upgrade of the existing system, not a new one. It's the first of seve
 
 ## Constraints
 
-- Hosts: the user's Mac, the Spread Mac and the Codbex Mac all run the helpers (`~/.ai-remote/bin`, installed and updated by `scripts/todo/install.sh`). The hub runs on the Pi.
+- Hosts: the user's Mac, the Sundial Mac and the Contoso Mac all run the helpers (`~/.ai-remote/bin`, installed and updated by `scripts/todo/install.sh`). The hub runs on the Pi.
 - Claude runs hooks from `~/.claude/settings.json`. Codex 0.163+ runs hooks from `~/.codex/hooks.json` once trusted. `install.sh` already merges both.
 - Conversations started through the app use `--strict-mcp-config` (Claude) or turn off unselected MCP servers (Codex). Anything that depends on an MCP server being present would fail there. This is why search is a shell command and not an MCP server.
 - Existing redaction (`ai_todo_redact.py`) applies to everything posted to the hub, including imported Claude memory files.
@@ -59,9 +59,9 @@ This is an upgrade of the existing system, not a new one. It's the first of seve
 
 ### 2. Global memories
 
-A memory with no `project_id` is global (for example, "Codbex Mac login is tsetso@… with the AI Session key").
+A memory with no `project_id` is global (for example, "Contoso Mac login is <user>@… with the AI Session key").
 
-- **Global stays on its computer (user's decision).** A global memory belongs to the computer it came from (`computer_id`) and only reaches that computer's index, search and cache. General facts from the personal Mac never show up on the Spread work Mac or the Codbex Mac.
+- **Global stays on its computer (user's decision).** A global memory belongs to the computer it came from (`computer_id`) and only reaches that computer's index, search and cache. General facts from the personal Mac never show up on the Sundial work Mac or the Contoso Mac.
 - **Server changes:**
   - `POST /api/memories` and the bulk endpoint accept a memory with neither project nor todo when it has a `computer_id`.
   - List and search take `computer_id` so a host asks for "global memories of this computer".

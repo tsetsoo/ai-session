@@ -63,7 +63,7 @@ Spec: docs/superpowers/specs/2026-11-06-competing-agents-design.md, section "Sta
 - Don't add conversations to the shared DemoFixtures: MacShellTests count the demo board.
 - Install, only when the user says go:
   1. `git fetch`, then fast-forward to `origin/main` right before any app build. On 2026-11-08 a rebuild from a branch tip wiped another session's just-pushed shell panel.
-  2. install.sh on all three Macs if scripts changed: here, the Spread Mac (tsvetelinpantev@100.94.164.63) and codbex (tsetso@100.107.204.56), via `tar -czf - scripts/todo watchers jobs | ssh -i ~/.ssh/id_ed25519_aisession -o IdentitiesOnly=yes <host> 'd=$(mktemp -d) && tar -xzf - -C "$d" && "$d/scripts/todo/install.sh"'`.
+  2. install.sh on all three Macs if scripts changed: here, the Sundial Mac (<user>@192.0.2.30) and contoso (<user>@192.0.2.20), via `tar -czf - scripts/todo watchers jobs | ssh -i ~/.ssh/id_ed25519_aisession -o IdentitiesOnly=yes <host> 'd=$(mktemp -d) && tar -xzf - -C "$d" && "$d/scripts/todo/install.sh"'`.
   3. Push to main. The Pi deploys the hub in ~4 min (check the "Deploy Pi" workflow).
   4. `ai-session-remote/scripts/rebuild-mac-app.sh`.
   5. iPhone: Release `generic/platform=iOS` with `DEVELOPMENT_TEAM=233QTK6KCL -allowProvisioningUpdates` and a separate `-derivedDataPath`, then `xcrun devicectl device install app --device 4D12CF95-8742-5E85-B437-8FA575F0DF13 <app>`.

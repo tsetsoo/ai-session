@@ -162,8 +162,8 @@ mod tests {
         let (_db, pool) = crate::test_support::pool("health");
         let conn = pool.get().unwrap();
         crate::test_support::seed_computers(&conn);
-        set_health_db(&conn, "codbex", &json!({"doctor_version": 3})).unwrap();
-        conn.execute("DELETE FROM computers WHERE id = 'codbex'", []).unwrap();
+        set_health_db(&conn, "contoso", &json!({"doctor_version": 3})).unwrap();
+        conn.execute("DELETE FROM computers WHERE id = 'contoso'", []).unwrap();
         let left: i64 = conn.query_row("SELECT COUNT(*) FROM computer_health", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
     }

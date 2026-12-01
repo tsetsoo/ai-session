@@ -5,11 +5,11 @@ document.
 
 ## Intent
 
-On the Spread MacBook Pro (`spreads-macbook-pro`, hub computer
+On the Sundial MacBook Pro (`<mac2>`, hub computer
 `6becb214-a0f3-447c-9f18-d48aa2ce1805`) every Claude and Codex conversation the app starts
 should come up with the Grafana, Slack and Confluence (Atlassian) MCP servers, without the user
 doing anything. Today Codex gets them from its global `~/.codex/config.toml`, but Claude has
-none of them unless started by hand through `just claude-tsetso` in `~/Spread/Repository`. The
+none of them unless started by hand through `just claude-<user>` in `~/Sundial/Repository`. The
 app starts conversations through `ai-todo-open`, which knows nothing about MCP.
 
 The user also wants to choose servers when starting a conversation, have a default per
@@ -28,17 +28,17 @@ project, and change a running conversation's servers later.
 5. A "Servers…" item in the conversation's ⋯ menu changes them; the conversation restarts
    (tmux session ended, then resumed) with the new set.
 6. A default per project (edited in the project editor) and per computer.
-7. The Spread Mac's default is Grafana, Slack and Atlassian.
+7. The Sundial Mac's default is Grafana, Slack and Atlassian.
 
 ## Non-goals
 
 - Conversations started outside the app (`claude` / `codex` typed in a terminal). Untouched.
 - Cursor conversations. No checklist, no change.
 - Editing server definitions in the app. They are files on the computer.
-- Named profiles (the justfile's base / devops / pm / tsetso…). The user chose individual
+- Named profiles (the justfile's base / devops / pm / <user>…). The user chose individual
   servers.
 - Managing secrets. Server files reference environment variables (`${ATLASSIAN_API_TOKEN}`
-  etc.) that the computer's shell already provides (`~/.zshenv` on the Spread Mac).
+  etc.) that the computer's shell already provides (`~/.zshenv` on the Sundial Mac).
 
 ## Anti-goals (would make this a failure even if it works)
 
@@ -52,7 +52,7 @@ project, and change a running conversation's servers later.
 - **Individual servers**, ticked on and off. No profiles.
 - **A list per computer**: `~/.ai-remote/mcp/<name>.json`, one server per file, in Claude's
   `--mcp-config` format (`{"mcpServers": {"<key>": {...}}}`), the format of
-  `~/Spread/Repository/.claude/mcp/*.json`. On the Spread Mac the files start out as symlinks
+  `~/Sundial/Repository/.claude/mcp/*.json`. On the Sundial Mac the files start out as symlinks
   to that folder's `grafana.json`, `slack.json`, `atlassian.json` (and the others it has), so
   they follow the team's definitions.
 - **Strict for extra servers, plugins untouched**: only the ticked servers among configured
@@ -80,7 +80,7 @@ Today (see `ai-session-remote/scripts/todo/ai-todo-open`, `TmuxCommandBuilder.op
 
 **1. Server list on the computer.** `~/.ai-remote/mcp/*.json`. The server's name is the file
 name without `.json` (that is what the app shows and the hub stores). Each file holds exactly
-one entry under `mcpServers`. `install.sh` creates the folder (mode 700). On the Spread Mac,
+one entry under `mcpServers`. `install.sh` creates the folder (mode 700). On the Sundial Mac,
 the setup step links the Repository files; elsewhere the folder starts empty.
 
 **2. Listing.** A new `ai-todo-sessions mcp list --json` (or a small new helper; builder's
@@ -140,7 +140,7 @@ against a computer (it can't see the files).
   `project.mcp_default ?? computer.mcp_default`. Store the result on the conversation.
   The checklist has a "Tool's own servers" choice (= `null`, not managed), selected when
   neither the project nor the computer has a default (Claude's call). So on computers nobody
-  set up nothing changes, and on the Spread Mac the default is ticked. A computer with no
+  set up nothing changes, and on the Sundial Mac the default is ticked. A computer with no
   server list (no folder, or older scripts) shows no checklist at all.
 - Existing conversation with `mcp_servers == null` (from before this feature, or imported):
   apply `project.mcp_default ?? computer.mcp_default` the next time the tool **actually
@@ -190,10 +190,10 @@ pasted command gives the same conversation.
   the **tmux server's** environment (whatever shell first started that tmux server), not a
   fresh read of `~/.zshenv`. The builder must make sure the variables the server files
   reference (`GRAFANA_SERVICE_ACCOUNT_TOKEN`, `ATLASSIAN_EMAIL`, `ATLASSIAN_API_TOKEN`,
-  `SLACK_BOT_TOKEN`, `SLACK_TEAM_ID`, `GITHUB_TOKEN` on the Spread Mac) reach the tool, e.g. by
+  `SLACK_BOT_TOKEN`, `SLACK_TEAM_ID`, `GITHUB_TOKEN` on the Sundial Mac) reach the tool, e.g. by
   sourcing `~/.zshenv` for the launch, and test it with a tmux server started without them.
 
-## Open questions for the builder to settle (and verify on the Spread Mac)
+## Open questions for the builder to settle (and verify on the Sundial Mac)
 
 - Whether `claude --strict-mcp-config` drops claude.ai connectors (it must) while keeping
   plugin MCP servers (it should; if it also drops plugin servers, that's acceptable only if
@@ -206,6 +206,6 @@ pasted command gives the same conversation.
 
 ## Left to the builder
 
-Layout of the checklist, wording, the endpoint shapes, test structure, and how the Spread Mac's
+Layout of the checklist, wording, the endpoint shapes, test structure, and how the Sundial Mac's
 initial links and computer default get set up (an install flag, a one-off step, or done by
 hand and documented).

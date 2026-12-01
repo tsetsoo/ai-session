@@ -4,8 +4,8 @@ import XCTest
 final class SessionMetadataTests: XCTestCase {
     func testFilenameReplacesSlashes() {
         XCTAssertEqual(
-            SessionMetadataStore.filename(for: "ai/claude/sigma-revenue"),
-            "ai__claude__sigma-revenue.json"
+            SessionMetadataStore.filename(for: "ai/claude/globex-revenue"),
+            "ai__claude__globex-revenue.json"
         )
     }
 

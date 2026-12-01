@@ -11,7 +11,7 @@ final class FakeSSHExecutorTests: XCTestCase {
     )
 
     func testFakeReturnsCannedTmuxListOutput() async throws {
-        let listOutput = "ai/claude/sigma-revenue\nai/codex/overnight\nrandom\n"
+        let listOutput = "ai/claude/globex-revenue\nai/codex/overnight\nrandom\n"
         let fake = FakeSSHExecutor(responsesByPrefix: [
             "tmux ls": SSHExecResult(exitCode: 0, stdout: listOutput, stderr: ""),
         ])
@@ -24,7 +24,7 @@ final class FakeSSHExecutorTests: XCTestCase {
     }
 
     func testFakeCannedOutputParsesWithTmuxListParser() async throws {
-        let listOutput = "ai/claude/sigma-revenue\nai/codex/overnight\nrandom\n"
+        let listOutput = "ai/claude/globex-revenue\nai/codex/overnight\nrandom\n"
         let fake = FakeSSHExecutor(responsesByPrefix: [
             "tmux ls": SSHExecResult(exitCode: 0, stdout: listOutput, stderr: ""),
         ])
@@ -32,7 +32,7 @@ final class FakeSSHExecutorTests: XCTestCase {
         let result = try await fake.exec(config, command: TmuxCommandBuilder.listSessions())
         let parsed = TmuxListParser.parse(listSessionsOutput: result.stdout)
 
-        XCTAssertEqual(parsed.ai.map(\.tmuxName), ["ai/claude/sigma-revenue", "ai/codex/overnight"])
+        XCTAssertEqual(parsed.ai.map(\.tmuxName), ["ai/claude/globex-revenue", "ai/codex/overnight"])
         XCTAssertEqual(parsed.other.map(\.tmuxName), ["random"])
     }
 

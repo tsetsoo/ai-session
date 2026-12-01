@@ -1,7 +1,7 @@
 # iOS Live Activities & Dynamic Island Implementation Plan
 
 > **Goal:** Ambient visibility on iPhone Lock Screen & Dynamic Island for background AI agent sessions, with 1-tap interactive approvals via Hub relay.
-> **Spec:** [docs/superpowers/specs/2026-11-24-live-activities-design.md](file:///Users/tsvetelinpantev/.ai-remote/worktrees/89fdb36c-131c-4bbb-ac83-d8bfbc3c8a10/e2d323b2-cf3e-4309-953b-06c2438e94c0/docs/superpowers/specs/2026-11-24-live-activities-design.md)
+> **Spec:** [docs/superpowers/specs/2026-11-24-live-activities-design.md](file:///Users/<user>/.ai-remote/worktrees/89fdb36c-131c-4bbb-ac83-d8bfbc3c8a10/e2d323b2-cf3e-4309-953b-06c2438e94c0/docs/superpowers/specs/2026-11-24-live-activities-design.md)
 
 ---
 

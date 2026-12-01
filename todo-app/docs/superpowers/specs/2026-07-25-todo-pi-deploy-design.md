@@ -5,7 +5,7 @@
 
 
 **Repo:** [tsetsoo/todo-app](https://github.com/tsetsoo/todo-app) (public)  
-**Target:** `raspberrypi` (armv7l, Tailscale `100.118.255.23`)
+**Target:** `raspberrypi` (armv7l, Tailscale `192.0.2.10`)
 
 ## Goal
 
@@ -91,7 +91,7 @@ Existing clippy/build CI stays unchanged for PRs and `main`.
 - **Restart:** `on-failure`
 - Working directory: `/opt/todo/current`
 
-App listens on all interfaces; access via Tailscale (`http://raspberrypi:8080` / `http://100.118.255.23:8080`) or LAN.
+App listens on all interfaces; access via Tailscale (`http://raspberrypi:8080` / `http://192.0.2.10:8080`) or LAN.
 
 ### 3. Updater — `todo-update.sh` + timer
 

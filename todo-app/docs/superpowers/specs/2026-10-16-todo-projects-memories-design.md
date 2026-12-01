@@ -30,9 +30,9 @@ Group work into **projects** (a folder on a computer), and keep what was learned
   - `conversations`, keyed by `todo_id` (one per todo), `UNIQUE(tool, session_id)`.
   - Conversations exist only for todos. Most transcripts on a computer are not linked to any todo.
 - Computers on the hub. All three are Macs, so launchd is the only scheduler needed:
-  - `tsvetelins-macbook-pro` (Si, P → `~/programming`)
-  - `spreads-macbook-pro` (Sp → `~/Spread/Repository`)
-  - `codbexs-macbook-pro` (I → `~/Repositories`)
+  - `<mac>` (Si, P → `~/programming`)
+  - `<mac2>` (Sp → `~/Sundial/Repository`)
+  - `<mac3>` (I → `~/Repositories`)
 - Host scripts (ai-session-remote `scripts/todo`):
   - `ai-todo-open`.
   - `ai-todo-hook <busy|waiting|idle|tool>`. It runs from Claude hooks and reports only for tmux sessions named `ai/claude/todo-*`.
@@ -61,7 +61,7 @@ Group work into **projects** (a folder on a computer), and keep what was learned
   - Auto-memory only auto-loads `MEMORY.md`; its other files are read on demand.
   - `@`-imports must live in a file we'd have to edit, and imports from outside the cwd show an approval dialog.
   - **Codex:** reads at most one file per directory from the git root down to the cwd (`AGENTS.override.md` > `AGENTS.md` > fallbacks), and concatenates them up to `project_doc_max_bytes` (32 KiB). `AGENTS.override.md` *replaces* `AGENTS.md` in the same directory, so it would hide the user's own instructions.
-  - `sigma-revenue/sigma-revenue-backend/AGENTS.md` is tracked by git.
+  - `globex-revenue/globex-revenue-backend/AGENTS.md` is tracked by git.
 
 ## Product decisions
 
@@ -69,7 +69,7 @@ Group work into **projects** (a folder on a computer), and keep what was learned
 |---|---|
 | Project | A folder on one computer. Fields: name, computer, folder (may start with `~`), optional repo URL. Unique per (computer, folder). **No nesting:** on one computer, a project's folder may not be inside, or contain, another project's folder (decided 2026-10-16). Otherwise a parent's `CLAUDE.local.md` digest would load in the child project's conversations. Projects don't have a section. |
 | Todos ↔ projects | A todo keeps its section and may also have one project (`todos.project_id`, nullable). Projects group todos *within* the section system, not instead of it. |
-| Conversation → project | Automatic: the project on the same computer whose folder is the **longest path-segment prefix** of the conversation's cwd. `~/programming/sigma-revenue` matches `~/programming/sigma-revenue/sigma-revenue-backend/.claude/worktrees/x` but not `~/programming/sigma-revenue-old`. The app can override it per conversation; an override is never replaced by auto-matching. Creating, editing or deleting a project re-matches every conversation that has no override. |
+| Conversation → project | Automatic: the project on the same computer whose folder is the **longest path-segment prefix** of the conversation's cwd. `~/programming/globex-revenue` matches `~/programming/globex-revenue/globex-revenue-backend/.claude/worktrees/x` but not `~/programming/globex-revenue-old`. The app can override it per conversation; an override is never replaced by auto-matching. Creating, editing or deleting a project re-matches every conversation that has no override. |
 | Conversation cwd (added during the end-to-end test, 2026-10-17) | A conversation's cwd is its **effective cwd**, not the first one in the transcript. Most sessions here start in `~/programming` and then work in a repo or worktree below it, so the first cwd would put almost every conversation in no project. Rule: count the cwd of every (non-sidechain) user/assistant entry; Codex uses the cwd from `turn_context`. Drop a cwd that is an ancestor of other cwds used in the session when those account for ≥ 25% of the entries. The most used remaining cwd wins; ties go to the most recent. `repo_root` / `repo_url` of a cwd that no longer exists (a removed worktree) come from its nearest existing parent, at most 4 levels up and never HOME or above. |
 | Which conversations | Every Claude/Codex transcript on a computer can become a known **session** (stats, project). This is the new `sessions` table; todo links stay in `conversations`. Memory extraction only runs on sessions inside a project folder. |
 | Memory kinds | `decision`, `gotcha`, `open_thread`, `done`, `files_changed` |
@@ -81,7 +81,7 @@ Group work into **projects** (a folder on a computer), and keep what was learned
 | Cost bounds | 48 000 chars per chunk; at most 3 chunks per idle trigger and 40 per night per computer. The first run only backfills sessions active in the last 7 days; older history is marked as already read. Default model `sonnet`, configurable. |
 | Digest | Per project, on the project's own computer only: the pinned and recent memories, newest first and grouped by kind, ≤ 40 items / 8 KB. It goes into a **separate managed file** (see Feeding memories back). It is on by default and can be switched off per project in the app (`digest_enabled`) or for a whole computer in `todo-hub.conf`. |
 | Stats | No LLM. Computed per conversation **and per local day** by `ai-todo-sessions stats --json`, pushed by `ai-todo-memory`, stored per session and per day. The weekly rollup sums days. |
-| Section of a conversation (for rollups) | The linked todo's section. Otherwise the single section mapped to the conversation's computer (`spreads-macbook-pro` → Sp, `codbexs-macbook-pro` → I). Otherwise `null` ("unassigned": e.g. an unlinked conversation on this Mac, which serves both Si and P). |
+| Section of a conversation (for rollups) | The linked todo's section. Otherwise the single section mapped to the conversation's computer (`<mac2>` → Sp, `<mac3>` → I). Otherwise `null` ("unassigned": e.g. an unlinked conversation on this Mac, which serves both Si and P). |
 | Terminal | Unchanged. Memories show in an inspector next to it on the Mac and in a sheet on iOS. |
 
 ## Data model (schema v3)
@@ -211,14 +211,14 @@ Shared types go in `todo-shared`. New fields on existing types use `#[serde(defa
 `Project` JSON:
 
 ```json
-{"id":"…","name":"sigma-revenue","computer":{…Computer…},"folder":"~/programming/sigma-revenue",
+{"id":"…","name":"globex-revenue","computer":{…Computer…},"folder":"~/programming/globex-revenue",
  "repo_url":null,"digest_enabled":true,"created_at":"…","updated_at":"…",
  "open_todos":3,"sessions":41,"memories":57,"last_activity":"2026-10-16T09:12:03Z"}
 ```
 
 **Suggestions:**
 
-- **Folders:** for every known cwd (`sessions.cwd`, `conversations.cwd`) of a computer, strip a `/.claude/worktrees/<x>` suffix and everything after it. Then cut to the first two segments below `~`, or the first three for absolute paths outside home. Examples: `~/programming/sigma-revenue`, `~/Spread/Repository`. A folder with fewer segments is used as is, e.g. `~/programming`.
+- **Folders:** for every known cwd (`sessions.cwd`, `conversations.cwd`) of a computer, strip a `/.claude/worktrees/<x>` suffix and everything after it. Then cut to the first two segments below `~`, or the first three for absolute paths outside home. Examples: `~/programming/globex-revenue`, `~/Sundial/Repository`. A folder with fewer segments is used as is, e.g. `~/programming`.
 - **Grouping:** by (computer, folder), counting sessions and the latest activity.
 - **Dropped:** folders that already are a project, lie inside one, or contain one, since those could not be created.
 - **Name:** the folder's last segment.
@@ -226,8 +226,8 @@ Shared types go in `todo-shared`. New fields on existing types use `#[serde(defa
 - **Order:** by session count, descending.
 
 ```json
-[{"computer":{…},"folder":"~/programming/sigma-revenue","name":"sigma-revenue","repo_url":null,
-  "sessions":19,"last_activity":"2026-10-16T09:12:03Z","example_cwds":["~/programming/sigma-revenue/sigma-revenue-backend"]}]
+[{"computer":{…},"folder":"~/programming/globex-revenue","name":"globex-revenue","repo_url":null,
+  "sessions":19,"last_activity":"2026-10-16T09:12:03Z","example_cwds":["~/programming/globex-revenue/globex-revenue-backend"]}]
 ```
 
 The app accepts a suggestion through `POST /projects` (adjusting the name or folder first if needed). There is no separate "accept" endpoint.
@@ -265,7 +265,7 @@ The app accepts a suggestion through `POST /projects` (adjusting the name or fol
            "cache_read_tokens":…,"cache_creation_tokens":…,"active_seconds":61200,"files_touched":88},
  "by_project":[{"project_id":"…","name":"todo-app", …same counters…},{"project_id":null,"name":null, …}],
  "by_section":[{"section":"Sp", …},{"section":null, …}],
- "by_computer":[{"computer_id":"…","name":"spreads-macbook-pro", …}]}
+ "by_computer":[{"computer_id":"…","name":"<mac2>", …}]}
 ```
 
 - **Counting:** `sessions` = distinct sessions with at least one day in the week. Tokens are summed over non-null values; when every value is null, the token fields are null.
@@ -312,7 +312,7 @@ Unchanged. `Conversation` and `Todo` gain only the optional `project_id`. The ho
 ### Configuration (`~/.ai-remote/todo-hub.conf`, existing file, new optional keys)
 
 ```sh
-TODO_HUB_URL='http://100.118.255.23:8080'
+TODO_HUB_URL='http://192.0.2.10:8080'
 TODO_API_TOKEN='…'
 TODO_COMPUTER_ID='78e7ef89-…'          # new; install.sh --computer-id, or auto-detected (below)
 AI_TODO_MEMORY='on'                     # on|off — master switch for extraction on this computer
@@ -477,7 +477,7 @@ Why this beats the candidates:
 Git safety:
 
 - **Inside a git work tree:** when the managed file isn't already ignored (`git check-ignore -q`), the script appends its path once to `$(git rev-parse --git-common-dir)/info/exclude`. That file is local-only and never committed, so the managed file can't land in a commit.
-- **A plain folder** that contains repos (e.g. `~/programming/sigma-revenue`) needs nothing; the ancestor walk still reaches every repo below it.
+- **A plain folder** that contains repos (e.g. `~/programming/globex-revenue`) needs nothing; the ancestor walk still reaches every repo below it.
 
 **Codex:**
 
@@ -497,7 +497,7 @@ Git safety:
 
   The block is replaced in place, and every byte outside the markers is preserved. A missing block is appended after one blank line. A file with an unbalanced or duplicated marker is left untouched and the error is logged.
 - **Missing AGENTS.md:** the file is created with only the block, git-excluded as above, and `created_by_us` is recorded. Removing the block deletes the file again if nothing else is in it.
-- **Tracked AGENTS.md** (e.g. sigma-revenue-backend): **skipped**, and `status` and the log report it. The block would otherwise show in `git diff` and end up in commits.
+- **Tracked AGENTS.md** (e.g. globex-revenue-backend): **skipped**, and `status` and the log report it. The block would otherwise show in `git diff` and end up in commits.
 - **Size:** the block is capped at 6 KB to stay well inside Codex's 32 KiB doc budget.
 
 ### Digest format (both tools; Codex gets the same body inside the markers)
@@ -674,15 +674,15 @@ UI:
 The contract above is the source of truth. Three parallel workers, each in its own worktree created with `git -C <repo> worktree add <absolute path>`:
 
 1. **Server:**
-   - Worktree: `todo-app` → `/Users/tsvetelinpantev/programming/todo-app/.claude/worktrees/projects-memories-server`.
+   - Worktree: `todo-app` → `/Users/<user>/programming/todo-app/.claude/worktrees/projects-memories-server`.
    - Branch: `feature/projects-memories-server`.
    - Work: schema v3 + migration, `paths.rs`, `projects.rs`, `memories.rs`, `stats.rs`, shared types, describe, tests.
 2. **Scripts:**
-   - Worktree: `ai-session-remote` → `/Users/tsvetelinpantev/programming/ai-session-remote/.claude/worktrees/projects-memories-scripts`.
+   - Worktree: `ai-session-remote` → `/Users/<user>/programming/ai-session-remote/.claude/worktrees/projects-memories-scripts`.
    - Branch: `feature/projects-memories-scripts`.
    - Work: `stats` subcommand, `ai-todo-memory`, the hook change, the installer, script tests.
 3. **App:**
-   - Worktree: `ai-session-remote` → `/Users/tsvetelinpantev/programming/ai-session-remote/.claude/worktrees/projects-memories-app`.
+   - Worktree: `ai-session-remote` → `/Users/<user>/programming/ai-session-remote/.claude/worktrees/projects-memories-app`.
    - Branch: `feature/projects-memories-app`.
    - Work: core models and client, store, views, Swift tests.
 

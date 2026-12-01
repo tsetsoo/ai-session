@@ -1244,7 +1244,7 @@ pub(crate) mod tests {
 
     pub(crate) fn seed_watch(conn: &Connection, debug_tool: Option<&str>) -> String {
         seed_computers(conn);
-        conn.execute_batch("INSERT INTO projects (id, name, computer_id, folder) VALUES ('ps', 'sigma', (SELECT id FROM computers WHERE id = 'mac'), '~/sigma');").unwrap();
+        conn.execute_batch("INSERT INTO projects (id, name, computer_id, folder) VALUES ('ps', 'globex', (SELECT id FROM computers WHERE id = 'mac'), '~/globex');").unwrap();
         let action = JobAction::Watch {
             project_id: "ps".into(),
             computer_id: "mac".into(),
@@ -1253,7 +1253,7 @@ pub(crate) mod tests {
             prompt: String::new(),
         };
         conn.execute(
-            "INSERT INTO jobs (id, name, enabled, trigger, action, max_runs_per_day) VALUES ('w', 'Sigma Sentry', 1, '{\"kind\":\"manual\"}', ?1, 4)",
+            "INSERT INTO jobs (id, name, enabled, trigger, action, max_runs_per_day) VALUES ('w', 'Globex Sentry', 1, '{\"kind\":\"manual\"}', ?1, 4)",
             params![serde_json::to_string(&action).unwrap()],
         )
         .unwrap();
@@ -1876,7 +1876,7 @@ pub(crate) mod tests {
         assert!(failed_checks_alert(&conn, "w", now()).unwrap().is_none(), "two failures in a row are not enough");
         failed("f3", 0);
         let (title, body) = failed_checks_alert(&conn, "w", now()).unwrap().expect("third failure pushes");
-        assert_eq!(title, "Sigma Sentry can't check");
+        assert_eq!(title, "Globex Sentry can't check");
         assert!(body.contains("HTTP 401"), "{body}");
         failed("f4", -1);
         assert!(failed_checks_alert(&conn, "w", now()).unwrap().is_none(), "once a day");

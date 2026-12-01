@@ -180,13 +180,13 @@ fn base_description() -> Value {
                 "parameters": [
                     {"name": "replace", "in": "query", "required": false, "type": "boolean", "description": "Replace the todo's current conversation when it has exactly one. More than one is 409 conversation_id required. The replacement gets its own tmux name (ai/<tool>/todo-<8>-<first 8 of session_id>), so it never attaches to the old conversation's still-running tmux session"}
                 ],
-                "example_request": {"computer_id": "<uuid>", "tool": "codex", "session_id": "019f8b4e-ff53-7201-8585-162b40a93fb3", "cwd": "~/programming/sigma-revenue"}
+                "example_request": {"computer_id": "<uuid>", "tool": "codex", "session_id": "019f8b4e-ff53-7201-8585-162b40a93fb3", "cwd": "~/programming/globex-revenue"}
             },
             {
                 "method": "POST",
                 "path": "/api/todos/from-conversation",
                 "description": "Create a todo linked to an existing conversation, atomically. project_id is required and stored in the same transaction; 400 when it is missing, 404 when the project does not exist. 201 {todo, conversation}. Same 400/404/409 rules as link. Optional importance and due_date, as for POST /api/todos",
-                "example_request": {"title": "Review data-management PR 630", "project_id": "<uuid>", "computer_id": "<uuid>", "tool": "claude", "session_id": "<uuid>", "cwd": "~/Spread/Repository", "importance": "high"},
+                "example_request": {"title": "Review data-management PR 630", "project_id": "<uuid>", "computer_id": "<uuid>", "tool": "claude", "session_id": "<uuid>", "cwd": "~/Sundial/Repository", "importance": "high"},
                 "response_status": 201
             },
             {
@@ -339,7 +339,7 @@ fn project_endpoints() -> Vec<Value> {
             "method": "GET",
             "path": "/api/projects/suggestions",
             "description": "Suggested projects from the cwds of known conversations: a /.claude/worktrees/<x> suffix is dropped, then the path is cut to two segments below ~ (three for other absolute paths). Grouped by computer and folder, with the session count, latest activity, example cwds and the repo URL of a session whose repo root is that folder. A folder that is already a project on that computer is left out. Ordered by session count. Accept one with POST /api/projects",
-            "example_response": [{"computer": "Computer", "folder": "~/programming/sigma-revenue", "name": "sigma-revenue", "repo_url": null, "sessions": 19, "last_activity": "2026-10-16T09:12:03Z", "example_cwds": ["~/programming/sigma-revenue/sigma-revenue-backend"]}]
+            "example_response": [{"computer": "Computer", "folder": "~/programming/globex-revenue", "name": "globex-revenue", "repo_url": null, "sessions": 19, "last_activity": "2026-10-16T09:12:03Z", "example_cwds": ["~/programming/globex-revenue/globex-revenue-backend"]}]
         }),
         json!({"method": "GET", "path": "/api/projects/{id}", "description": "One project (same shape as the list items); 404 if missing"}),
         json!({
@@ -358,13 +358,13 @@ fn project_endpoints() -> Vec<Value> {
             "method": "GET",
             "path": "/api/projects/{id}/updates",
             "description": "The project's daily updates, newest first (days with nothing are left out). A day is the window from 08:00 Sofia on that date to 08:00 the next. Query: before=<YYYY-MM-DD>, limit (default 14, at most 30). Kept 90 days",
-            "example_response": [{"day": "2026-11-02", "text": "- **[EIN-1](https://…)** …", "commits": 3, "conversations": 2, "waiting_on": [], "written_at": "2026-11-03 06:02:11", "rewriting": false}]
+            "example_response": [{"day": "2026-11-02", "text": "- **[PRJ-1](https://…)** …", "commits": 3, "conversations": 2, "waiting_on": [], "written_at": "2026-11-03 06:02:11", "rewriting": false}]
         }),
         json!({
             "method": "GET",
             "path": "/api/projects/{id}/updates/{day}/summaries",
             "description": "The conversation summaries a day's update was written from, oldest first",
-            "example_response": [{"tool": "claude", "session_id": "…", "todo_id": null, "title": "…", "summary": "…", "jira_keys": ["EIN-1"], "computer": "tsvetelins-macbook-pro"}]
+            "example_response": [{"tool": "claude", "session_id": "…", "todo_id": null, "title": "…", "summary": "…", "jira_keys": ["PRJ-1"], "computer": "<mac>"}]
         }),
         json!({
             "method": "POST",
@@ -392,7 +392,7 @@ fn project_endpoints() -> Vec<Value> {
             "method": "POST",
             "path": "/api/updates/summaries",
             "description": "Runners: store conversation summaries for a day (summary cut to 2000 characters; \"failed\": true for one that couldn't be summarized, counted on the day); marks an already written update of that day for rewriting",
-            "example_request": {"computer_id": "…", "day": "2026-11-02", "items": [{"tool": "claude", "session_id": "…", "cwd": "~/w/a", "title": "…", "summary": "…", "jira_keys": ["EIN-1"], "model": "haiku"}]}
+            "example_request": {"computer_id": "…", "day": "2026-11-02", "items": [{"tool": "claude", "session_id": "…", "cwd": "~/w/a", "title": "…", "summary": "…", "jira_keys": ["PRJ-1"], "model": "haiku"}]}
         }),
         json!({
             "method": "POST",
@@ -441,7 +441,7 @@ fn session_endpoints() -> Vec<Value> {
             "example_response": {"week_start": "2026-10-12", "week_end": "2026-10-18",
                 "totals": {"sessions": 23, "prompts": 180, "assistant_turns": 176, "input_tokens": 51_000, "output_tokens": 830_000, "cache_read_tokens": 90_000_000, "cache_creation_tokens": 4_000_000, "active_seconds": 61200, "files_touched": 88},
                 "by_project": [{"project_id": "<uuid>", "name": "todo-app", "sessions": 5}, {"project_id": null, "name": null, "sessions": 18}],
-                "by_computer": [{"computer_id": "<uuid>", "name": "spreads-macbook-pro", "sessions": 4}]}
+                "by_computer": [{"computer_id": "<uuid>", "name": "<mac2>", "sessions": 4}]}
         }),
         json!({
             "method": "GET",

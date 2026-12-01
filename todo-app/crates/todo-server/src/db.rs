@@ -2286,11 +2286,11 @@ mod tests {
             created_at        TEXT NOT NULL DEFAULT (datetime('now'))
         );
         INSERT INTO computers (id, name, hostname, username) VALUES
-            ('mac', 'this Mac', '100.103.53.126', 'me'),
-            ('codbex', 'codbex', '100.107.204.56', 'tsetso'),
-            ('spread', 'spread', '100.94.164.63', 'me');
+            ('mac', 'this Mac', '192.0.2.40', 'me'),
+            ('contoso', 'contoso', '192.0.2.20', '<user>'),
+            ('spread', 'spread', '192.0.2.30', 'me');
         INSERT INTO section_computers (section, computer_id, cwd) VALUES
-            ('Sp', 'spread', '~/Spread/Repository'), ('I', 'codbex', '~/Repositories'),
+            ('Sp', 'spread', '~/Sundial/Repository'), ('I', 'contoso', '~/Repositories'),
             ('Si', 'mac', '~/programming'), ('P', 'mac', '~/programming');
         INSERT INTO todos (id, section, title) VALUES ('t1', 'Si', 'linked'), ('t2', 'P', 'plain');
         INSERT INTO conversations (todo_id, computer_id, cwd, tool, tmux_name, claude_session_id, status, status_message)
@@ -2341,16 +2341,16 @@ mod tests {
         );
         CREATE INDEX conversations_session_id ON conversations(session_id);
         INSERT INTO computers (id, name, hostname, username) VALUES
-            ('mac', 'this Mac', '100.103.53.126', 'me'),
-            ('codbex', 'codbex', '100.107.204.56', 'tsetso');
+            ('mac', 'this Mac', '192.0.2.40', 'me'),
+            ('contoso', 'contoso', '192.0.2.20', '<user>');
         INSERT INTO section_computers (section, computer_id, cwd, tool) VALUES
-            ('I', 'codbex', '~/Repositories', 'codex'), ('Si', 'mac', '~/programming', 'claude');
+            ('I', 'contoso', '~/Repositories', 'codex'), ('Si', 'mac', '~/programming', 'claude');
         INSERT INTO todos (id, section, title, due_date) VALUES
             ('t1', 'Si', 'linked', '2026-10-20'), ('t2', 'I', 'plain', NULL), ('t3', 'P', 'third', NULL);
         INSERT INTO daily_days (date) VALUES ('2026-10-16');
         INSERT INTO conversations (todo_id, computer_id, cwd, tool, tmux_name, session_id, status)
             VALUES ('t1', 'mac', '~/programming', 'claude', 'ai/claude/todo-t1', 'sess-1', 'idle'),
-                   ('t2', 'codbex', '~/Repositories', 'codex', 'ai/codex/todo-t2', 'sess-2', 'busy');
+                   ('t2', 'contoso', '~/Repositories', 'codex', 'ai/codex/todo-t2', 'sess-2', 'busy');
         PRAGMA user_version = 2;
     ";
 
@@ -2451,7 +2451,7 @@ mod tests {
              INSERT INTO section_computers (section, computer_id, cwd, tool)
                  VALUES ('P', 'mac', '~/programming', 'claude');
              INSERT INTO projects (id, name, computer_id, folder)
-                 VALUES ('p1', 'sigma', 'mac', '~/programming/sigma-revenue');
+                 VALUES ('p1', 'globex', 'mac', '~/programming/globex-revenue');
              UPDATE todos SET project_id = 'p1' WHERE id = 't1';
              UPDATE todos SET section = 'P', project_id = 'p1' WHERE id = 't3';
              INSERT INTO todos (id, section, title) VALUES ('t-loose', 'Si', 'loose');
@@ -2472,7 +2472,7 @@ mod tests {
         assert!(!section_cols.iter().any(|c| c == "cwd" || c == "tool"));
 
         let pieces: Vec<(String, String)> = conn
-            .prepare("SELECT section, folder FROM projects WHERE name = 'sigma' ORDER BY section")
+            .prepare("SELECT section, folder FROM projects WHERE name = 'globex' ORDER BY section")
             .unwrap()
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
@@ -2481,8 +2481,8 @@ mod tests {
         assert_eq!(
             pieces,
             vec![
-                ("P".into(), "~/programming/sigma-revenue".into()),
-                ("Si".into(), "~/programming/sigma-revenue".into()),
+                ("P".into(), "~/programming/globex-revenue".into()),
+                ("Si".into(), "~/programming/globex-revenue".into()),
             ]
         );
         let t1_section: String = conn
@@ -2511,7 +2511,7 @@ mod tests {
         assert_eq!(loose, ("Si".into(), "~/programming".into(), "programming".into()));
         let sigma_on_si: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM projects WHERE section = 'Si' AND folder = '~/programming/sigma-revenue'",
+                "SELECT COUNT(*) FROM projects WHERE section = 'Si' AND folder = '~/programming/globex-revenue'",
                 [],
                 |r| r.get(0),
             )
@@ -2648,7 +2648,7 @@ mod tests {
              INSERT INTO section_computers (section, computer_id, cwd, tool)
                  VALUES ('P', 'mac', '~/programming', 'claude');
              INSERT INTO projects (id, name, computer_id, folder)
-                 VALUES ('p1', 'sigma', 'mac', '~/programming/sigma-revenue');
+                 VALUES ('p1', 'globex', 'mac', '~/programming/globex-revenue');
              UPDATE todos SET project_id = 'p1' WHERE id = 't1';
              UPDATE todos SET section = 'P', project_id = 'p1' WHERE id = 't3';
              INSERT INTO todos (id, section, title) VALUES ('t-loose', 'Si', 'loose');
@@ -2875,7 +2875,7 @@ mod tests {
         assert!(conn.execute("UPDATE conversations SET tool = 'vim' WHERE todo_id = 't1'", []).is_err());
         conn.execute(
             "INSERT INTO conversations (todo_id, computer_id, cwd, tool, tmux_name, session_id)
-             VALUES ('t2', 'codbex', '~/Repositories', 'codex', 'ai/codex/todo-t2', 'sess-1')",
+             VALUES ('t2', 'contoso', '~/Repositories', 'codex', 'ai/codex/todo-t2', 'sess-1')",
             [],
         )
         .unwrap();

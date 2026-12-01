@@ -647,7 +647,7 @@ mod tests {
         let conn = pool.get().unwrap();
         seed_computers(&conn);
         drop(conn);
-        let id = create_ok(&pool, "mac", "~/programming/sigma-revenue").await;
+        let id = create_ok(&pool, "mac", "~/programming/globex-revenue").await;
         let uri = format!("/api/projects/{id}");
         let (status, body) = patch(&pool, &uri, json!({"mcp_default": ["grafana", "slack"]})).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -684,7 +684,7 @@ mod tests {
         let (status, body) = post(
             &pool,
             "/api/projects",
-            json!({"name": "sigma", "computer_id": "mac", "folder": "~/programming/sigma-revenue"}),
+            json!({"name": "globex", "computer_id": "mac", "folder": "~/programming/globex-revenue"}),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -700,7 +700,7 @@ mod tests {
         let (_db, pool) = pool("proj");
         seed_computers(&pool.get().unwrap());
         create_ok(&pool, "mac", "~/programming").await;
-        let (status, body) = create(&pool, "mac", "~/programming/sigma-revenue").await;
+        let (status, body) = create(&pool, "mac", "~/programming/globex-revenue").await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
 
@@ -718,18 +718,18 @@ mod tests {
         let (_db, pool) = pool("proj");
         let conn = pool.get().unwrap();
         seed_computers(&conn);
-        let si = create_ok(&pool, "mac", "~/programming/sigma-revenue").await;
+        let si = create_ok(&pool, "mac", "~/programming/globex-revenue").await;
         let p = "legacy-p".to_string();
         conn.execute(
             "INSERT INTO projects (id, name, folder, computer_id)
-             VALUES (?1, 'Legacy', '~/programming/sigma-revenue', 'mac')", [&p],
+             VALUES (?1, 'Legacy', '~/programming/globex-revenue', 'mac')", [&p],
         ).unwrap();
-        insert_session(&conn, "mac", "claude", "s1", "~/programming/sigma-revenue/src");
+        insert_session(&conn, "mac", "claude", "s1", "~/programming/globex-revenue/src");
         conn.execute("UPDATE sessions SET project_id = ?1 WHERE session_id = 's1'", [&p]).unwrap();
         crate::projects::rematch_sessions(&conn, "mac").unwrap();
         assert_eq!(session_project(&conn, "claude", "s1").as_deref(), Some(p.as_str()));
 
-        insert_session(&conn, "mac", "claude", "s-todo", "~/programming/sigma-revenue/src");
+        insert_session(&conn, "mac", "claude", "s-todo", "~/programming/globex-revenue/src");
         conn.execute("UPDATE sessions SET project_id = ?1 WHERE session_id = 's-todo'", [&si]).unwrap();
         conn.execute(
             "INSERT INTO todos (id, title, project_id) VALUES ('t-p', 'on P', ?1)",
@@ -738,7 +738,7 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO conversations (todo_id, computer_id, cwd, tool, tmux_name, session_id)
-             VALUES ('t-p', 'mac', '~/programming/sigma-revenue/src', 'claude', 'ai/claude/todo-t-p', 's-todo')",
+             VALUES ('t-p', 'mac', '~/programming/globex-revenue/src', 'claude', 'ai/claude/todo-t-p', 's-todo')",
             [],
         )
         .unwrap();
@@ -1066,17 +1066,17 @@ mod tests {
         let (_db, pool) = pool("proj");
         let conn = pool.get().unwrap();
         seed_computers(&conn);
-        insert_session(&conn, "mac", "claude", "s1", "~/programming/sigma-revenue/x");
-        insert_session(&conn, "mac", "claude", "s2", "~/programming/sigma-revenue/y/.claude/worktrees/z");
-        insert_session(&conn, "spread", "claude", "s3", "/Users/me/Spread/Repository");
+        insert_session(&conn, "mac", "claude", "s1", "~/programming/globex-revenue/x");
+        insert_session(&conn, "mac", "claude", "s2", "~/programming/globex-revenue/y/.claude/worktrees/z");
+        insert_session(&conn, "spread", "claude", "s3", "/Users/me/Sundial/Repository");
         conn.execute_batch(
             "UPDATE sessions SET last_activity = '2026-10-16T09:12:03Z' WHERE session_id = 's1';
              UPDATE sessions SET last_activity = '2026-10-15T09:00:00Z' WHERE session_id = 's2';
-             UPDATE sessions SET repo_root = '~/programming/sigma-revenue', repo_url = 'git@example.com:s/r.git'
+             UPDATE sessions SET repo_root = '~/programming/globex-revenue', repo_url = 'git@example.com:s/r.git'
                  WHERE session_id = 's2';
              INSERT INTO todos (id, title) VALUES ('t1', 'linked');
              INSERT INTO conversations (todo_id, computer_id, cwd, tool, tmux_name, session_id)
-                 VALUES ('t1', 'mac', '~/programming/sigma-revenue/x', 'claude', 'ai/claude/todo-t1', 's1');",
+                 VALUES ('t1', 'mac', '~/programming/globex-revenue/x', 'claude', 'ai/claude/todo-t1', 's1');",
         )
         .unwrap();
 
@@ -1084,19 +1084,19 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         let list = body.as_array().unwrap();
         assert_eq!(list.len(), 2, "{body}");
-        assert_eq!(list[0]["folder"], "~/programming/sigma-revenue");
-        assert_eq!(list[0]["name"], "sigma-revenue");
+        assert_eq!(list[0]["folder"], "~/programming/globex-revenue");
+        assert_eq!(list[0]["name"], "globex-revenue");
         assert_eq!(list[0]["computer"]["id"], "mac");
         assert_eq!(list[0]["sessions"], 2, "a conversation that is also a session counts once");
         assert_eq!(list[0]["last_activity"], "2026-10-16T09:12:03Z");
         assert_eq!(list[0]["repo_url"], "git@example.com:s/r.git");
         let examples: Vec<&str> = list[0]["example_cwds"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-        assert!(examples.contains(&"~/programming/sigma-revenue/x"), "{examples:?}");
-        assert_eq!(list[1]["folder"], "~/Spread/Repository", "absolute home paths are normalized");
+        assert!(examples.contains(&"~/programming/globex-revenue/x"), "{examples:?}");
+        assert_eq!(list[1]["folder"], "~/Sundial/Repository", "absolute home paths are normalized");
         assert_eq!(list[1]["sessions"], 1);
         assert!(list[1]["repo_url"].is_null());
 
-        create_ok(&pool, "spread", "~/Spread/Repository").await;
+        create_ok(&pool, "spread", "~/Sundial/Repository").await;
         let (_, body) = get(&pool, "/api/projects/suggestions").await;
         assert_eq!(body.as_array().unwrap().len(), 1, "{body}");
 
@@ -1104,7 +1104,7 @@ mod tests {
         insert_session(&conn, "mac", "codex", "s4", "~/programming");
         let (_, body) = get(&pool, "/api/projects/suggestions").await;
         assert_eq!(body.as_array().unwrap().len(), 2, "{body}");
-        create_ok(&pool, "mac", "~/programming/sigma-revenue").await;
+        create_ok(&pool, "mac", "~/programming/globex-revenue").await;
         let (_, body) = get(&pool, "/api/projects/suggestions").await;
         let left = body.as_array().unwrap();
         assert_eq!(left.len(), 1, "{body}");

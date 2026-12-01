@@ -971,7 +971,7 @@ mod tests {
         assert_eq!(get(&pool, "/api/sessions?since=soon").await.0, StatusCode::BAD_REQUEST);
     }
 
-    /// A Mac with sections Si + P, spread with Sp, codbex with I. One week, 2026-10-12 – 18.
+    /// A Mac with sections Si + P, spread with Sp, contoso with I. One week, 2026-10-12 – 18.
     fn weekly_fixture(conn: &Connection) {
         seed(conn);
         let session = |id: &str, computer: &str, project: Option<&str>| {
@@ -1034,8 +1034,8 @@ mod tests {
         assert_eq!(
             computers,
             vec![
-                (json!("spread"), json!("spreads-macbook-pro"), 1),
-                (json!("mac"), json!("tsvetelins-macbook-pro"), 2),
+                (json!("spread"), json!("<mac2>"), 1),
+                (json!("mac"), json!("<mac>"), 2),
             ]
         );
 

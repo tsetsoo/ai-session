@@ -11,7 +11,21 @@ if [[ -n "$(git -C "$root" status --porcelain --untracked-files=all)" ]]; then
 fi
 
 if [[ $# == 0 ]]; then
-  set -- tsvetelinpantev@100.94.164.63 tsetso@100.107.204.56
+  # Default targets: every entry in ~/.ai-remote/hosts.conf except the one labelled `pi`
+  # (the hub's Raspberry Pi, which runs no Mac app). Format: `user@host [label]` per line.
+  hosts_conf="$HOME/.ai-remote/hosts.conf"
+  if [[ ! -f "$hosts_conf" ]]; then
+    echo "Missing $hosts_conf: add one 'user@host [label]' per line, or pass user@host arguments." >&2
+    exit 64
+  fi
+  while read -r entry label; do
+    [[ -z "$entry" || "$entry" == \#* || "$label" == pi ]] && continue
+    set -- "$@" "$entry"
+  done < "$hosts_conf"
+  if [[ $# == 0 ]]; then
+    echo "$hosts_conf lists no Mac hosts (entries labelled pi are skipped)." >&2
+    exit 64
+  fi
 fi
 for host in "$@"; do
   [[ "$host" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || {

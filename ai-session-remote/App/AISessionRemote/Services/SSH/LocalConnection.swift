@@ -9,7 +9,7 @@ import SwiftTerm
 ///
 /// Hosts are usually saved by Tailscale IP, so the address is matched against this Mac's own
 /// interface addresses; names match this Mac's host name, with or without a domain
-/// (`tsvetelins-macbook-pro.tail0fa5cc.ts.net`). The port is ignored: nothing listens on it.
+/// (`<mac>.<tailnet>.ts.net`). The port is ignored: nothing listens on it.
 enum ThisMac {
     static func matches(_ config: HostConnectionConfig) -> Bool {
         matches(hostname: config.host, username: config.username)
@@ -31,7 +31,7 @@ enum ThisMac {
         String(name.split(separator: ".", maxSplits: 1).first ?? "")
     }
 
-    /// `gethostname`, lowercased: `tsvetelins-macbook-pro.local`. No DNS lookup.
+    /// `gethostname`, lowercased: `<mac>.local`. No DNS lookup.
     private static func hostName() -> String? {
         var buffer = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
         guard gethostname(&buffer, buffer.count) == 0 else { return nil }

@@ -15,7 +15,7 @@ final class AutomationModelTests: XCTestCase {
     private func project(_ id: String, name: String) throws -> Project {
         let json = ProjectsClientTests.projectJSON
             .replacingOccurrences(of: #""id":"p1""#, with: #""id":"\#(id)""#)
-            .replacingOccurrences(of: #""name":"sigma-revenue""#, with: #""name":"\#(name)""#)
+            .replacingOccurrences(of: #""name":"globex-revenue""#, with: #""name":"\#(name)""#)
         return try decoder.decode(Project.self, from: Data(json.utf8))
     }
 

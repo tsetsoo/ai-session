@@ -4,7 +4,23 @@
 set -euo pipefail
 
 HOST="${MEASURE_HOST:-raspberrypi}"
-UPSTREAM_IP="${MEASURE_UPSTREAM_IP:-100.118.255.23}"
+# Upstream: MEASURE_UPSTREAM_IP, else the host labelled `pi` in ~/.ai-remote/hosts.conf
+# (`user@host [label]` per line).
+UPSTREAM_IP="${MEASURE_UPSTREAM_IP:-}"
+if [[ -z "$UPSTREAM_IP" ]]; then
+  hosts_conf="$HOME/.ai-remote/hosts.conf"
+  if [[ ! -f "$hosts_conf" ]]; then
+    echo "Missing $hosts_conf: add a line 'user@host pi', or set MEASURE_UPSTREAM_IP." >&2
+    exit 64
+  fi
+  while read -r entry label; do
+    [[ "$label" == pi && "$entry" == *@* ]] && { UPSTREAM_IP="${entry#*@}"; break; }
+  done < "$hosts_conf"
+  if [[ -z "$UPSTREAM_IP" ]]; then
+    echo "$hosts_conf has no entry labelled pi." >&2
+    exit 64
+  fi
+fi
 PROXY_PORT="${MEASURE_PROXY_PORT:-18022}"
 DELAY_MS="${MEASURE_DELAY_MS:-75}"
 RUNS="${MEASURE_RUNS:-3}"

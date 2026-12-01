@@ -22,8 +22,8 @@ show **exactly the PR/MR or branch that conversation is working on**, with all o
 files. It should not show the conversation's folder (often a checkout on `main` with nothing
 uncommitted), and not a long list of unrelated PRs.
 
-Their test case: the todo **"Cypher query simplification"** on **spreads-macbook-pro**.
-- It is a Codex conversation in `~/Spread/Repository/esf-domain`: hub conversation id
+Their test case: the todo **"Query simplification"** on **<mac2>**.
+- It is a Codex conversation in `~/Sundial/Repository/billing-domain`: hub conversation id
   `e6388597-160c-4ed1-be2f-6efb411ee839`, Codex session `01a15ed1-3d29-7fd1-b72e-efb9f1287608`.
 - It has run since 2026-10-22 and opened dozens of PRs, each from a worktree it made itself
   under `/private/tmp/ein…` or `~/.codex/worktrees/…`.
@@ -39,7 +39,7 @@ Their test case: the todo **"Cypher query simplification"** on **spreads-macbook
 History of their complaints, in order:
 1. Wrong tree reviewed.
 2. "Can't find the right PR or branch."
-3. Empty window: a stale host helper on the Spread Mac.
+3. Empty window: a stale host helper on the Sundial Mac.
 4. 30 PRs filled the sidebar, so the files were off screen, and the empty-state text overlapped them.
 5. "Only the relevant PRs" led to the transcript scan.
 6. Now: "still a bit buggy".
@@ -126,11 +126,11 @@ History of their complaints, in order:
 ## Other open items
 
 - **Publish / Approve / Merge** to GitHub or GitLab have never been run against a real PR.
-  Try them first on a throwaway PR in this repo (`tsetsoo/ai-session`), not a Spread or Sigma one.
+  Try them first on a throwaway PR in this repo (`tsetsoo/ai-session`), not a Sundial or Globex one.
 - **Kept branches:** a code review finding is still open. When a conversation's worktree is gone
   and its kept branch is reviewed, that branch isn't reset to where the conversation left it.
 - **glab and codex:** glab is only on this Mac, so the other two can't read GitLab MRs. codex is
-  only on the Spread Mac (`~/.local/bin`), so "Review with Codex" fails elsewhere.
+  only on the Sundial Mac (`~/.local/bin`), so "Review with Codex" fails elsewhere.
 - **install.sh:** it has no guard against an older checkout reinstalling old scripts. The app
   rebuild has one (`~/Applications/.ai-session-remote-commit`). Another session overwrote the
   helper before, which caused complaint 3.
@@ -138,7 +138,7 @@ History of their complaints, in order:
 ## Rules for shipping (from the original handover and the user's memory)
 
 - **Repos:** work in your own worktree, never in `programming/ai-session`. Never commit, push,
-  MR or deploy in other projects such as Sigma.
+  MR or deploy in other projects such as Globex.
 - **Before pushing:** run the tests, then `/code-review high`, and fix its findings. Then
   rebase onto `origin/main` and run `git push origin HEAD:main`. Commit messages end with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -161,12 +161,12 @@ History of their complaints, in order:
   - This Mac: `scripts/todo/install.sh`.
   - The other two:
     `tar -czf - scripts/todo watchers jobs | ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_aisession <host> 'd=$(mktemp -d) && tar -xzf - -C "$d" && "$d/scripts/todo/install.sh"'`
-  - Spread Mac: `tsvetelinpantev@100.94.164.63`. Codbex: `tsetso@100.107.204.56`.
+  - Sundial Mac: `<user>@192.0.2.30`. Contoso: `<user>@192.0.2.20`.
   - Verify with e.g. `grep -c "def conversation_work" ~/.ai-remote/bin/ai-todo-review`.
 - **Mac app:** `ai-session-remote/scripts/rebuild-mac-app.sh` from that clean worktree (team
   233QTK6KCL). Before asking the user to look, check `~/Applications/.ai-session-remote-commit`:
   other sessions rebuild from old checkouts. Other sessions pushed to main again on 2026-11-10.
 - **iPhone:** deploy only when the phone UI changes.
-- **Real data:** reproduce on the Spread Mac. Example:
+- **Real data:** reproduce on the Sundial Mac. Example:
   `cd /private/tmp/ein13910-cross-dataset-deadlocks && ai-todo-review prs . --since 2026-10-22T20:38:40Z --session codex:01a15ed1-3d29-7fd1-b72e-efb9f1287608`
   (a full rescan is only needed when transcript parsing changes; ownership/PR enrichment is live).

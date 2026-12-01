@@ -1258,7 +1258,7 @@ pass "hook ignores invalid JSON, unknown statuses and seed without an id"
 # session: report them by id anyway, unattended unless a todo pane shows the conversation.
 OUTSIDE_SID="4bb0448b-c814-41b3-a216-32cc0d398499"
 printf '{"session_id":"%s","hook_event_name":"Stop"}' "$OUTSIDE_SID" | env -u TMUX -u AI_TODO_TMUX_SESSION "$HOOK" idle
-printf '{"session_id":"%s","hook_event_name":"Stop"}' "$OUTSIDE_SID" | AI_TODO_TMUX_SESSION="ai/claude/sigma-revenue" "$HOOK" idle
+printf '{"session_id":"%s","hook_event_name":"Stop"}' "$OUTSIDE_SID" | AI_TODO_TMUX_SESSION="ai/claude/globex-revenue" "$HOOK" idle
 [[ $(wc -l <"$HUB_LOG") -eq 4 ]] || fail "hook did not post outside a todo session"
 python3 -c 'import json,sys; b=json.loads(open(sys.argv[1]).read().splitlines()[-1])["body"]; assert isinstance(b.pop("event_timestamp_ns"),int); assert b=={"tool":"claude","session_id":sys.argv[2],"status":"idle","attended":False}, b' "$HUB_LOG" "$OUTSIDE_SID" \
   || fail "outside-tmux body wrong: $(tail -1 "$HUB_LOG")"
@@ -1508,7 +1508,7 @@ pass "hook_noop_under_memory_run: no status post and no trigger inside ai-todo-m
 
 start=$(python3 -c 'import time; print(time.time())')
 printf '{"session_id":"%s","transcript_path":"/x/p q/%s.jsonl","hook_event_name":"Stop"}' "$SID" "$SID" \
-  | AI_TODO_MEMORY_BIN="$FAKE_MEMORY" AI_TODO_TMUX_SESSION="ai/claude/sigma-revenue" "$HOOK" idle
+  | AI_TODO_MEMORY_BIN="$FAKE_MEMORY" AI_TODO_TMUX_SESSION="ai/claude/globex-revenue" "$HOOK" idle
 # The fake ai-todo-memory sleeps 5 s: returning well before that means it runs detached.
 python3 -c 'import sys, time; sys.exit(0 if time.time() - float(sys.argv[1]) < 4 else 1)' "$start" || fail "the hook waited for ai-todo-memory"
 for _ in $(seq 1 30); do [[ -s "$MEMORY_TRIGGERS" ]] && break; sleep 0.1; done
@@ -2688,7 +2688,7 @@ s["memories"] = [
     m("d3", "Pushing to main runs the Pi deploy workflow; clippy treats warnings as errors.", pinned=True),
     m("d4", "Pushing to main runs the Pi deploy workflow with clippy warnings as errors!", source="manual"),
     m("other", "The iPhone build needs team 233QTK6KCL on the command line."),
-    m("stale", "Spread laptop used to need a VPN for the hub.", use_count=0, last_used_at=None, created_at="2026-07-01 10:00:00"),
+    m("stale", "Sundial laptop used to need a VPN for the hub.", use_count=0, last_used_at=None, created_at="2026-07-01 10:00:00"),
     m("young", "Brand new fact nobody used yet.", use_count=0, last_used_at=None, created_at="2026-10-31 10:00:00"),
     m("gone", "Archived already, pushing to main runs the Pi deploy workflow with clippy.", archived=True),
     m("imp", "Pushing to main runs the Pi deploy workflow with clippy warnings as errors.", source="claude-memory"),
@@ -2757,7 +2757,7 @@ hub_edit "s.pop('patch_status', None)"
 hub_edit "s['memories'] = s.pop('_saved_memories', []); s['projects'] = [p for p in s['projects'] if p['id'] != 'proj-big']"
 pass "edit_rewrites_text_redacted (refuses manual)"
 pass "add_redacts_secret"
-mem add "Codbex login needs the AI Session key" --global --kind decision --cwd "$M_APP" >/dev/null || fail "add --global failed"
+mem add "Contoso login needs the AI Session key" --global --kind decision --cwd "$M_APP" >/dev/null || fail "add --global failed"
 last_body POST /api/memories | python3 -c '
 import json, sys
 b = json.load(sys.stdin)
@@ -4001,7 +4001,7 @@ case "$1" in
 esac
 FAKE
 chmod +x "${W_DIR}/fakew"
-printf "# Sentry\nexport SENTRY_TOKEN='secret123'\nSENTRY_ORG=sigma\n" >"${W_DIR}/env"
+printf "# Sentry\nexport SENTRY_TOKEN='secret123'\nSENTRY_ORG=globex\n" >"${W_DIR}/env"
 chmod 600 "${W_DIR}/env"
 wrunner() { AI_TODO_WATCHERS_DIR="$W_DIR" runner "$@"; }
 watch_due() { # <run id> [watcher]
@@ -4011,7 +4011,7 @@ p, rid, watcher = sys.argv[1:4]
 s = json.load(open(p))
 s.setdefault("due_runs", []).append({"wait_runs_24h": 0,
   "run": {"id": rid, "job_id": "job-w", "due_at": "2026-11-03 07:00:00", "state": "due"},
-  "job": {"id": "job-w", "name": "Sigma Sentry", "enabled": True, "trigger": {"kind": "manual"}, "max_runs_per_day": 4,
+  "job": {"id": "job-w", "name": "Globex Sentry", "enabled": True, "trigger": {"kind": "manual"}, "max_runs_per_day": 4,
           "action": {"kind": "watch", "project_id": "proj-app", "computer_id": "comp-1", "watcher": watcher,
                      "debug_tool": "claude", "prompt": ""}}})
 json.dump(s, open(p, "w"))
@@ -6014,7 +6014,7 @@ MCP="${SCRIPT_DIR}/ai-todo-mcp"
 MCP_DIR="${HOME}/.ai-remote/mcp"
 rm -rf "$MCP_DIR"
 mkdir -p "$MCP_DIR"
-# The Spread Mac's server shapes, with fake values.
+# The Sundial Mac's server shapes, with fake values.
 cat >"${MCP_DIR}/grafana.json" <<'EOF'
 {"mcpServers":{"grafana":{"command":"docker","args":["run","--rm","-i","-e","GRAFANA_URL","-e","GRAFANA_SERVICE_ACCOUNT_TOKEN","mcp/grafana","-t","stdio"],"env":{"GRAFANA_URL":"https://grafana.example.test"}}}}
 EOF
@@ -6724,10 +6724,10 @@ PY
     || fail "a worker started through a symlinked HOME lost its runtime or project writes: $(cat "$WP_OUT" 2>/dev/null)"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
   # Claude names a project folder over 200 characters by its first 200, '-' and a base-36
-  # hash of the path. Vectors seen live (Claude 2.1.332), then a long worktree here.
+  # hash of the path. Hash vector computed by the function itself (originally seen live, Claude 2.1.332), then a long worktree here.
   eval "$(sed -n '/^claude_project_slug()/,/^}/p' "$OPEN")"
-  wp_live="/private/tmp/claude-501/-Users-tsvetelinpantev--ai-remote-worktrees-89fdb36c-131c-4bbb-ac83-d8bfbc3c8a10-b16bc16f-41b9-4917-ab30-b938d2a88feb/d31dd4dd-ab64-49a2-91c0-a068d73ec1e5/scratchpad/trees/live/r-livechk-0001"
-  [[ "$(claude_project_slug "$wp_live")" == "$(printf '%s' "$wp_live" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g' | cut -c1-200)-64hfmm" ]] \
+  wp_live="/private/tmp/claude-501/-Users-<user>--ai-remote-worktrees-89fdb36c-131c-4bbb-ac83-d8bfbc3c8a10-b16bc16f-41b9-4917-ab30-b938d2a88feb/d31dd4dd-ab64-49a2-91c0-a068d73ec1e5/scratchpad/trees/live/r-livechk-0001"
+  [[ "$(claude_project_slug "$wp_live")" == "$(printf '%s' "$wp_live" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g' | cut -c1-200)-gtg22d" ]] \
     || fail "a long path's Claude project folder: $(claude_project_slug "$wp_live")"
   [[ "$(claude_project_slug /Users/x/a.b_c)" == -Users-x-a-b-c ]] || fail "a short path's Claude project folder"
   wp_long="${HOME}/wp-long/$(printf 'd%.0s' $(seq 1 200))"
@@ -6834,10 +6834,10 @@ PY
 EXTRA_PIDS="$EXTRA_PIDS $!"
 for _ in $(seq 1 50); do [[ -s "${SN_DIR}/port" ]] && break; sleep 0.1; done
 sentry_issue() { # <id> <short> <project slug>
-  printf '{"id":"%s","shortId":"%s","title":"boom %s","culprit":"handler.go in Serve","level":"error","count":"36","userCount":2,"firstSeen":"2026-10-01T10:00:00Z","lastSeen":"2026-11-02T09:00:00Z","permalink":"https://sigma.sentry.io/issues/%s/","project":{"slug":"%s"}}' "$1" "$2" "$1" "$1" "$3"
+  printf '{"id":"%s","shortId":"%s","title":"boom %s","culprit":"handler.go in Serve","level":"error","count":"36","userCount":2,"firstSeen":"2026-10-01T10:00:00Z","lastSeen":"2026-11-02T09:00:00Z","permalink":"https://globex.sentry.io/issues/%s/","project":{"slug":"%s"}}' "$1" "$2" "$1" "$1" "$3"
 }
 printf '[%s,%s,%s]' "$(sentry_issue 11 GO-HTTP-9 go-http)" "$(sentry_issue 12 GO-HTTP-N go-http)" "$(sentry_issue 13 GO-HTTP-P go-http)" >"${SN_DIR}/issues-go-http.json"
-printf '[%s]' "$(sentry_issue 21 WEBAPP-1 sigma-revenue-webapp)" >"${SN_DIR}/issues-sigma-revenue-webapp.json"
+printf '[%s]' "$(sentry_issue 21 WEBAPP-1 globex-revenue-webapp)" >"${SN_DIR}/issues-globex-revenue-webapp.json"
 cat >"${SN_DIR}/event-11.json" <<'JSON'
 {"eventID": "sample-event", "contexts": {"trace": {"trace_id": "sample-trace", "op": "http.server"}}, "tags": [{"key": "environment", "value": "production"}], "message": "", "entries": [{"type": "exception", "data": {"values": [{"type": "*errors.errorString", "value": "serpapi request failed: 429",
  "stacktrace": {"frames": [{"filename": "runtime/proc.go", "lineNo": 1, "function": "main", "inApp": false},
@@ -6845,8 +6845,8 @@ cat >"${SN_DIR}/event-11.json" <<'JSON'
 JSON
 echo 2 >"${SN_DIR}/page"
 sentry() {
-  SENTRY_API="http://127.0.0.1:$(cat "${SN_DIR}/port")" SENTRY_TOKEN=sntrys_secret_token SENTRY_ORG=sigma-revenue \
-    SENTRY_PROJECTS=go-http,sigma-revenue-webapp SENTRY_FOLDERS=go-http=sigma-revenue-backend,sigma-revenue-webapp=sigma-revenue-webapp \
+  SENTRY_API="http://127.0.0.1:$(cat "${SN_DIR}/port")" SENTRY_TOKEN=sntrys_secret_token SENTRY_ORG=globex-revenue \
+    SENTRY_PROJECTS=go-http,globex-revenue-webapp SENTRY_FOLDERS=go-http=globex-revenue-backend,globex-revenue-webapp=globex-revenue-webapp \
     AI_TODO_WATCH_STATE_DIR="${SN_DIR}/state" "$SENTRY" "$@"
 }
 
@@ -6859,8 +6859,8 @@ keys = [p["key"] for p in r["problems"]]
 assert keys == ["sentry:11", "sentry:12", "sentry:13", "sentry:21"], keys
 p = r["problems"][0]
 assert p["title"] == "GO-HTTP-9: boom 11", p
-assert p["folder"] == "sigma-revenue-backend" and r["problems"][3]["folder"] == "sigma-revenue-webapp", r
-assert p["url"] == "https://sigma.sentry.io/issues/11/", p
+assert p["folder"] == "globex-revenue-backend" and r["problems"][3]["folder"] == "globex-revenue-webapp", r
+assert p["url"] == "https://globex.sentry.io/issues/11/", p
 assert "handler.go in Serve" in p["details"] and "36 events" in p["details"], p["details"]
 assert "serpapi request failed: 429" in p["details"] and "internal/serp/client.go:88 in Fetch" in p["details"], p["details"]
 assert "runtime/proc.go:1 in main [library]" in p["details"], p["details"]
@@ -6956,7 +6956,7 @@ pass "sentry_event_fetches_capped_per_check (a big backlog fills in over several
 
 : >"${SN_DIR}/log"
 out=$(sentry resolve sentry:11) || fail "resolve failed"
-grep -q '"method": "PUT", "path": "/organizations/sigma-revenue/issues/11/"' "${SN_DIR}/log" || fail "resolve request: $(cat "${SN_DIR}/log")"
+grep -q '"method": "PUT", "path": "/organizations/globex-revenue/issues/11/"' "${SN_DIR}/log" || fail "resolve request: $(cat "${SN_DIR}/log")"
 grep -q 'resolved' "${SN_DIR}/log" || fail "resolve body"
 status=0; sentry resolve nonsense >/dev/null 2>&1 || status=$?
 [[ $status -eq 64 ]] || fail "bad key exit $status"

@@ -186,22 +186,22 @@ class PureTests(unittest.TestCase):
         self.assertIsNone(up.pick_model(s, usage({"claude": {"5h": 10, "weekly": 90}, "codex": {"5h": 70, "weekly": 10}})))
 
     def test_verified_keys(self):
-        self.assertEqual(up.verified_keys(["EIN-1", "XYZ-9", "lower-1", "EIN-1"], "worked on EIN-1", "title"), ["EIN-1"])
+        self.assertEqual(up.verified_keys(["PRJ-1", "XYZ-9", "lower-1", "PRJ-1"], "worked on PRJ-1", "title"), ["PRJ-1"])
         self.assertEqual(up.verified_keys(["CH-12"], "x", "CH-12 title"), ["CH-12"])
-        self.assertEqual(up.verified_keys(["EIN-1"], "EIN-12 only"), [])
+        self.assertEqual(up.verified_keys(["PRJ-1"], "PRJ-12 only"), [])
 
 
 class SummarizeRunTests(Base):
     def test_posts_summaries_and_reports(self):
-        self.add_session("s1", entries=[entry("work on EIN-1 please", "2026-11-02T09:00:00Z"),
+        self.add_session("s1", entries=[entry("work on PRJ-1 please", "2026-11-02T09:00:00Z"),
                                         entry("done", "2026-11-02T09:05:00Z", "assistant")])
-        self.answer({"summary": "Fixed EIN-1.", "jira_keys": ["EIN-1", "XYZ-9"], "committed": True})
+        self.answer({"summary": "Fixed PRJ-1.", "jira_keys": ["PRJ-1", "XYZ-9"], "committed": True})
         self.assertEqual(up.main(["run"]), 0)
         posted = self.hub.posted("/api/updates/summaries")
         self.assertEqual(len(posted), 1)
         item = posted[0]["items"][0]
         self.assertEqual((posted[0]["day"], item["session_id"], item["summary"], item["jira_keys"], item["model"]),
-                         (DAY, "s1", "Fixed EIN-1.", ["EIN-1"], "claude haiku"))
+                         (DAY, "s1", "Fixed PRJ-1.", ["PRJ-1"], "claude haiku"))
         self.assertEqual(self.hub.posted("/api/updates/reports"), [{"computer_id": "mac", "day": DAY}])
 
     def test_skips_sessions_outside_window_and_unmatched(self):
@@ -341,18 +341,18 @@ class CommitTests(unittest.TestCase):
         self.assertEqual(up.repos_in(str(single)), [str(single)])
 
     def test_unknown_keys(self):
-        text = "- **[EIN-1](https://j/browse/EIN-1)** done\n- [XYZ-9](https://j/browse/XYZ-9) made up"
-        self.assertEqual(up.unknown_keys(text, ["EIN-1 summary"]), {"XYZ-9"})
+        text = "- **[PRJ-1](https://j/browse/PRJ-1)** done\n- [XYZ-9](https://j/browse/XYZ-9) made up"
+        self.assertEqual(up.unknown_keys(text, ["PRJ-1 summary"]), {"XYZ-9"})
 
     def test_delink(self):
-        text = "[XYZ-9](https://j/browse/XYZ-9) and [EIN-1](https://j/browse/EIN-1)"
-        self.assertEqual(up.delink(text, {"XYZ-9"}), "XYZ-9 and [EIN-1](https://j/browse/EIN-1)")
+        text = "[XYZ-9](https://j/browse/XYZ-9) and [PRJ-1](https://j/browse/PRJ-1)"
+        self.assertEqual(up.delink(text, {"XYZ-9"}), "XYZ-9 and [PRJ-1](https://j/browse/PRJ-1)")
 
 
 class WriteRunTests(Base):
     def write_item(self, **kw):
         item = {"project_id": "pa", "project_name": "a", "folder": str(self.home / "nope"), "day": DAY,
-                "style": "Group by Jira: [KEY](https://solveit.atlassian.net/browse/KEY)",
+                "style": "Group by Jira: [KEY](https://example.atlassian.net/browse/KEY)",
                 "summaries": [], "completed_todos": [], "todo_titles": [], "generation": 7}
         item.update(kw)
         self.hub.work["days"] = []
@@ -365,18 +365,18 @@ class WriteRunTests(Base):
         self.assertEqual(self.hub.posted("/api/projects/pa/updates/%s" % DAY), [{"text": "", "commits": 0, "generation": 7}])
 
     def test_writes_markdown_from_summaries(self):
-        self.write_item(summaries=[{"title": "T", "summary": "Fixed EIN-1.", "jira_keys": ["EIN-1"], "computer": "mac"}])
-        self.answer({"text": "- **[EIN-1](https://solveit.atlassian.net/browse/EIN-1)** fixed"})
+        self.write_item(summaries=[{"title": "T", "summary": "Fixed PRJ-1.", "jira_keys": ["PRJ-1"], "computer": "mac"}])
+        self.answer({"text": "- **[PRJ-1](https://example.atlassian.net/browse/PRJ-1)** fixed"})
         up.main(["run"])
         put = self.hub.posted("/api/projects/pa/updates/%s" % DAY)
-        self.assertEqual(put, [{"text": "- **[EIN-1](https://solveit.atlassian.net/browse/EIN-1)** fixed", "commits": 0,
+        self.assertEqual(put, [{"text": "- **[PRJ-1](https://example.atlassian.net/browse/PRJ-1)** fixed", "commits": 0,
                                 "generation": 7}])
-        self.assertIn("Fixed EIN-1.", self.model_log.read_text())
+        self.assertIn("Fixed PRJ-1.", self.model_log.read_text())
         self.assertIn("Group by Jira", self.model_log.read_text())
 
     def test_made_up_key_retried_then_delinked(self):
-        self.write_item(summaries=[{"title": "T", "summary": "Fixed EIN-1.", "jira_keys": ["EIN-1"], "computer": "mac"}])
-        bad = {"text": "[XYZ-9](https://solveit.atlassian.net/browse/XYZ-9) fixed"}
+        self.write_item(summaries=[{"title": "T", "summary": "Fixed PRJ-1.", "jira_keys": ["PRJ-1"], "computer": "mac"}])
+        bad = {"text": "[XYZ-9](https://example.atlassian.net/browse/XYZ-9) fixed"}
         self.answer(bad, bad)
         up.main(["run"])
         self.assertEqual(len(self.model_calls()), 2)
@@ -411,7 +411,7 @@ class WriteRunTests(Base):
 
     def test_key_made_up_in_summary_prose_is_delinked(self):
         self.write_item(summaries=[{"title": "T", "summary": "Fixed XYZ-9 (invented).", "jira_keys": [], "computer": "mac"}])
-        bad = {"text": "[XYZ-9](https://solveit.atlassian.net/browse/XYZ-9) fixed"}
+        bad = {"text": "[XYZ-9](https://example.atlassian.net/browse/XYZ-9) fixed"}
         self.answer(bad, bad)
         up.main(["run"])
         text = self.hub.posted("/api/projects/pa/updates/%s" % DAY)[0]["text"]
@@ -444,8 +444,8 @@ WEEK = "2026-11-02"
 class WeeklyRunTests(Base):
     def weekly_item(self, **kw):
         item = {"project_id": "pa", "project_name": "a", "week": WEEK,
-                "style": "Jira site: https://solveit.atlassian.net",
-                "days": [{"day": "2026-11-02", "state": "update", "text": "- Fixed EIN-1 export", "summaries": []},
+                "style": "Jira site: https://example.atlassian.net",
+                "days": [{"day": "2026-11-02", "state": "update", "text": "- Fixed PRJ-1 export", "summaries": []},
                          {"day": "2026-11-03", "state": "quiet", "text": "", "summaries": []},
                          {"day": "2026-11-04", "state": "missing", "text": "",
                           "summaries": [{"title": "Spike", "summary": "Tried the importer."}]},
@@ -464,7 +464,7 @@ class WeeklyRunTests(Base):
         up.main(["run"])
         self.assertEqual(self.hub.posted(self.put_path()),
                          [{"headline": "Export shipped", "wins": "- You fixed the export", "failed": False}])
-        self.assertIn("Fixed EIN-1 export", self.model_log.read_text())
+        self.assertIn("Fixed PRJ-1 export", self.model_log.read_text())
 
     def test_weekly_put_echoes_built_at(self):
         self.weekly_item(built_at="2026-11-09 08:05:00")
@@ -485,7 +485,7 @@ class WeeklyRunTests(Base):
         msg = up.weekly_message(self.weekly_item())
         self.assertIn("<<<MATERIAL", msg)
         self.assertIn("MATERIAL>>>", msg)
-        self.assertIn("## 2026-11-02 (update)\n- Fixed EIN-1 export", msg)
+        self.assertIn("## 2026-11-02 (update)\n- Fixed PRJ-1 export", msg)
         self.assertIn("## 2026-11-04 (no update; conversation summaries)", msg)
         self.assertIn("Tried the importer.", msg)
         self.assertNotIn("2026-11-03", msg)
@@ -517,13 +517,13 @@ class WeeklyRunTests(Base):
 
     def test_weekly_unknown_jira_key_delinked(self):
         self.weekly_item()
-        bad = {"headline": "h", "wins": "- [XYZ-9](https://solveit.atlassian.net/browse/XYZ-9) and "
-                                        "[EIN-1](https://solveit.atlassian.net/browse/EIN-1)"}
+        bad = {"headline": "h", "wins": "- [XYZ-9](https://example.atlassian.net/browse/XYZ-9) and "
+                                        "[PRJ-1](https://example.atlassian.net/browse/PRJ-1)"}
         self.answer(bad, bad)
         up.main(["run"])
         wins = self.hub.posted(self.put_path())[0]["wins"]
         self.assertNotIn("browse/XYZ-9", wins)
-        self.assertIn("browse/EIN-1", wins)
+        self.assertIn("browse/PRJ-1", wins)
 
     def test_weekly_without_material_skipped_without_model_or_put(self):
         self.weekly_item(days=[{"day": "2026-11-02", "state": "quiet", "text": "", "summaries": []},

@@ -202,7 +202,7 @@ mod tests {
             "environment": "sandbox",
             "bundle_id": "com.aisessionremote.app",
             "app_version": "1.0 (7)",
-            "device_name": "Tsvetelin"
+            "device_name": "<user>"
         })
     }
 

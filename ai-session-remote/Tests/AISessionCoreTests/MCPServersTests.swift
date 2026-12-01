@@ -3,7 +3,7 @@ import XCTest
 
 final class MCPServersTests: XCTestCase {
     private let decoder = TodoHubClient.makeDecoder()
-    private let computerJSON = #"{"id":"m1","name":"Spread","hostname":"h","port":22,"username":"me","created_at":"","updated_at":""}"#
+    private let computerJSON = #"{"id":"m1","name":"Sundial","hostname":"h","port":22,"username":"me","created_at":"","updated_at":""}"#
 
     private func conversationJSON(_ extra: String) -> Data {
         Data("""

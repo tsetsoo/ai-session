@@ -53,7 +53,7 @@
 
 ## Track S — todo-server (repo `todo-app`)
 
-Worktree `/Users/tsvetelinpantev/programming/todo-app/.claude/worktrees/projects-memories-server`, branch `feature/projects-memories-server` (from `origin/main`). Follow the existing style of `conversations.rs`: small `*_db(conn, …)` functions with unit tests on a `TestDb`, and thin async handlers that map errors to the `error()` helpers. New modules: `paths.rs`, `projects.rs`, `sessions.rs` (sessions + stats + weekly), `memories.rs`. Shared types go in `todo-shared/src/lib.rs`.
+Worktree `/Users/<user>/programming/todo-app/.claude/worktrees/projects-memories-server`, branch `feature/projects-memories-server` (from `origin/main`). Follow the existing style of `conversations.rs`: small `*_db(conn, …)` functions with unit tests on a `TestDb`, and thin async handlers that map errors to the `error()` helpers. New modules: `paths.rs`, `projects.rs`, `sessions.rs` (sessions + stats + weekly), `memories.rs`. Shared types go in `todo-shared/src/lib.rs`.
 
 ### Task S1: Schema v3, path matching, shared types
 
@@ -80,7 +80,7 @@ Worktree `/Users/tsvetelinpantev/programming/todo-app/.claude/worktrees/projects
     - `normalize_equates_spellings`: `~/x`, `/Users/me/x`, `~/x/` and `~//x` → `~/x` for username `me`.
     - `within_respects_segments`: `~/x/y` is within `~/x`; `~/xy` is not.
     - `best_project_picks_longest`.
-    - `suggestion_folder_strips_worktrees`: `~/programming/sigma-revenue/sigma-revenue-backend/.claude/worktrees/x` → `~/programming/sigma-revenue`; `~/programming` → `~/programming`; `/opt/a/b/c/d` → `/opt/a/b`.
+    - `suggestion_folder_strips_worktrees`: `~/programming/globex-revenue/globex-revenue-backend/.claude/worktrees/x` → `~/programming/globex-revenue`; `~/programming` → `~/programming`; `/opt/a/b/c/d` → `/opt/a/b`.
   - **In `todo-shared`:**
     - `todo_without_project_omits_field`.
     - `update_todo_project_null_vs_absent`: `{"project_id":null}` → `Some(None)`; `{}` → `None`.
@@ -118,9 +118,9 @@ Worktree `/Users/tsvetelinpantev/programming/todo-app/.claude/worktrees/projects
   - `delete_project_keeps_memories_and_clears_todos`.
   - `delete_computer_with_project_is_409`.
   - `suggestions_group_and_exclude`:
-    - cwds `~/programming/sigma-revenue/x`, `~/programming/sigma-revenue/y/.claude/worktrees/z` and `~/Spread/Repository` → 2 suggestions, counts 2/1, ordered by count;
-    - after creating `~/Spread/Repository`, only one is left;
-    - a cwd `~/programming` is dropped while `~/programming/sigma-revenue` is a project (it would contain it).
+    - cwds `~/programming/globex-revenue/x`, `~/programming/globex-revenue/y/.claude/worktrees/z` and `~/Sundial/Repository` → 2 suggestions, counts 2/1, ordered by count;
+    - after creating `~/Sundial/Repository`, only one is left;
+    - a cwd `~/programming` is dropped while `~/programming/globex-revenue` is a project (it would contain it).
   - `todo_project_id_create_patch_clear_filter`: unknown project → 404; `PATCH {"project_id":null}` clears; `GET /api/todos?project_id=` filters. The existing todo tests are still green.
   - `project_counts`: `open_todos`, `sessions`, `memories` (non-archived), `last_activity`.
 - [ ] **Step 2:** The tests fail.
@@ -207,7 +207,7 @@ Worktree `/Users/tsvetelinpantev/programming/todo-app/.claude/worktrees/projects
 
 ## Track H — host scripts (repo `ai-session-remote`, `scripts/todo`)
 
-Worktree `/Users/tsvetelinpantev/programming/ai-session-remote/.claude/worktrees/projects-memories-scripts`, branch `feature/projects-memories-scripts` (from `origin/main`). Tests extend `scripts/todo/test-todo-scripts.sh` (same sandbox: temp HOME, `pass`/`fail`, a fake hub). Add a small Python fake hub that records every request body to a file and serves canned `GET` responses from a JSON file, if the existing one can't. Fixtures live in `scripts/todo/fixtures/` (new): Claude and Codex transcripts. Python is stdlib only, embedded in sh wrappers like `ai-todo-sessions`.
+Worktree `/Users/<user>/programming/ai-session-remote/.claude/worktrees/projects-memories-scripts`, branch `feature/projects-memories-scripts` (from `origin/main`). Tests extend `scripts/todo/test-todo-scripts.sh` (same sandbox: temp HOME, `pass`/`fail`, a fake hub). Add a small Python fake hub that records every request body to a file and serves canned `GET` responses from a JSON file, if the existing one can't. Fixtures live in `scripts/todo/fixtures/` (new): Claude and Codex transcripts. Python is stdlib only, embedded in sh wrappers like `ai-todo-sessions`.
 
 ### Task H1: `ai-todo-sessions stats --json`
 
@@ -375,7 +375,7 @@ Worktree `/Users/tsvetelinpantev/programming/ai-session-remote/.claude/worktrees
 
 ## Track A — SwiftUI app (repo `ai-session-remote`)
 
-Worktree `/Users/tsvetelinpantev/programming/ai-session-remote/.claude/worktrees/projects-memories-app`, branch `feature/projects-memories-app` (from `origin/main`). Follow `TodoHubClient` / `TodoHubModels` / `TodoHubStore` / `TodosView` patterns. JSON is snake_case on the wire, converted by the client's decoder.
+Worktree `/Users/<user>/programming/ai-session-remote/.claude/worktrees/projects-memories-app`, branch `feature/projects-memories-app` (from `origin/main`). Follow `TodoHubClient` / `TodoHubModels` / `TodoHubStore` / `TodosView` patterns. JSON is snake_case on the wire, converted by the client's decoder.
 
 ### Task A1: Core models + client + cache
 

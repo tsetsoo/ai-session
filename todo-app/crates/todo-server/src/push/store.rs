@@ -293,7 +293,7 @@ mod tests {
             environment: env,
             bundle_id: "com.aisessionremote.app".into(),
             app_version: "1.0".into(),
-            device_name: Some("Tsvetelin".into()),
+            device_name: Some("<user>".into()),
             sound: None,
         }
     }
@@ -399,7 +399,7 @@ mod tests {
         let ctx = push_context(&conn, "t1").unwrap().unwrap();
         assert_eq!(ctx.title, "Fix invoice export");
         assert_eq!(ctx.project_name.as_deref(), Some("Invoices"));
-        assert_eq!(ctx.computer_name.as_deref(), Some("tsvetelins-macbook-pro"));
+        assert_eq!(ctx.computer_name.as_deref(), Some("<mac>"));
         assert_eq!(ctx.session_id, "sess-1");
         assert_eq!(ctx.status, ConversationStatus::Waiting);
         assert!(push_context(&conn, "t2").unwrap().is_none(), "no conversation");

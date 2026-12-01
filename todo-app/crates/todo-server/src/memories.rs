@@ -960,7 +960,7 @@ mod tests {
         seed(&pool.get().unwrap());
         let (status, _) = post(&pool, "/api/memories", json!({"kind": "gotcha", "text": "No owner at all"})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        let (status, m) = post(&pool, "/api/memories", json!({"kind": "gotcha", "text": "Codbex login uses the AI Session key", "computer_id": "mac"})).await;
+        let (status, m) = post(&pool, "/api/memories", json!({"kind": "gotcha", "text": "Contoso login uses the AI Session key", "computer_id": "mac"})).await;
         assert_eq!(status, StatusCode::CREATED, "{m}");
         assert_eq!((&m["project_id"], &m["todo_id"], &m["computer_id"]), (&Value::Null, &Value::Null, &json!("mac")));
         let (status, _) = post(&pool, "/api/memories", json!({"kind": "gotcha", "text": "x y z", "computer_id": "nope"})).await;
@@ -1149,12 +1149,12 @@ mod tests {
             {"source_key": "d/a.md", "project_id": "pa", "kind": "gotcha", "text": "File a"},
             {"source_key": "d/b.md", "project_id": "pa", "kind": "gotcha", "text": "File b"}]})).await;
         post(&pool, "/api/memories/import", json!({"computer_id": "spread", "items": [
-            {"source_key": "d/a.md", "project_id": null, "kind": "gotcha", "text": "Spread's file a"}]})).await;
+            {"source_key": "d/a.md", "project_id": null, "kind": "gotcha", "text": "Sundial's file a"}]})).await;
         let (status, r) = post(&pool, "/api/memories/import", json!({"computer_id": "mac", "items": [], "remove_keys": ["d/a.md"]})).await;
         assert_eq!(status, StatusCode::OK, "{r}");
         assert_eq!(r["removed"], json!(1));
         let rows = texts(&conn, "SELECT text || ':' || archived || ':' || COALESCE(archived_reason, '') FROM memories ORDER BY text");
-        assert_eq!(rows, vec!["File a:1:retired", "File b:0:", "Spread's file a:0:"]);
+        assert_eq!(rows, vec!["File a:1:retired", "File b:0:", "Sundial's file a:0:"]);
     }
 
     #[actix_web::test]

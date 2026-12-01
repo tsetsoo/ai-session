@@ -17,15 +17,15 @@ per project, in the style each audience wants, so the morning update is mostly c
 - **Shown on each project's page** (Mac and iPhone), in an **Updates** section, newest day first.
   Not in Today, not its own mode.
 - **Opt-in per project**: a **Daily updates** switch on the project. Nothing is summarized for a
-  project that's off. The user will switch on Repositories (codbex), Repository (spread),
-  sigma-revenue and ai-session.
+  project that's off. The user will switch on Repositories (contoso), Repository (spread),
+  globex-revenue and ai-session.
 - **Style per project**, as editable text (the **Update style**) on the project:
-  - **codbex** (project "Repositories", Codbex Mac, `~/Repositories`): grouped by Jira task, key
+  - **contoso** (project "Repositories", Contoso Mac, `~/Repositories`): grouped by Jira task, key
     linked, a line or two on what moved and what's next. Jira: `https://jira.digital.ingka.com/browse/<KEY>`
     (keys seen: ACM, CH, PPM, DSMEM, ATK, …).
-  - **spread** (project "Repository", Spread Mac, `~/Spread/Repository`): same shape. Jira:
-    `https://solveit.atlassian.net/browse/<KEY>` (keys seen: EIN, SD, DT, SPB).
-  - **sigma-revenue**: conversational, a few sentences as told to a teammate.
+  - **spread** (project "Repository", Sundial Mac, `~/Sundial/Repository`): same shape. Jira:
+    `https://example.atlassian.net/browse/<KEY>` (keys seen: EIN, SD, DT, SPB).
+  - **globex-revenue**: conversational, a few sentences as told to a teammate.
   - **ai-session**: for the user only: terse, technical, complete.
   - Any other project: a plain bullet list (the default style).
   The Jira sites were found from the conversation history on both Macs.
@@ -78,7 +78,7 @@ per project, in the style each audience wants, so the morning update is mostly c
   (worktrees under `~/.ai-remote/worktrees/<project>/…` count for their project). The hub's activity
   times (`sessions.last_activity`) can't be used for this, because at 08:00 they can be hours
   behind (pushed at most every 30 min by the Stop hook, and nightly at 03:30).
-- **Conversations with no todo count** (plain terminal runs, common on codbex and spread), and
+- **Conversations with no todo count** (plain terminal runs, common on contoso and spread), and
   so do scheduled and watcher runs. Summaries are tied to the tool's session id. The page opens the
   conversation when a todo links it; otherwise it shows the summary with "terminal only".
 - For each conversation it reads **only that window's entries** of the transcript
@@ -119,7 +119,7 @@ per project, in the style each audience wants, so the morning update is mostly c
   **completed** in the window (`completed_at`, including ones closed by hand with no
   conversation), current todo titles (for Jira keys), and the **commits** in the window. To get
   the commits it runs `git log --all` for every git repo in the project folder (the folder itself,
-  or repos one or two levels down for `~/Repositories` and `~/Spread/Repository`).
+  or repos one or two levels down for `~/Repositories` and `~/Sundial/Repository`).
   - *My call:* **only the user's commits count.** That means the author email is the repo's own
     `git config user.email`, or the commit is on a `scheduled/*` branch. Shared repos have
     teammates' commits on fetched `origin/*` branches, and those must not show up as the user's work.
@@ -168,8 +168,8 @@ per project, in the style each audience wants, so the morning update is mostly c
 ## Constraints
 
 - Hub schema is v18 today, so this is v19. Rust server on the Pi. Clippy `-D warnings` runs on deploy.
-- Runner and helpers are Python 3 stdlib only, installed on three Macs (this Mac, Codbex Mac,
-  Spread Mac) with `install.sh`.
+- Runner and helpers are Python 3 stdlib only, installed on three Macs (this Mac, Contoso Mac,
+  Sundial Mac) with `install.sh`.
 - Times are Europe/Sofia, like the scheduler.
 - The apps' refresh-call count test (currently 10 hub calls) must not grow on every refresh.
   Updates load when a project page opens.

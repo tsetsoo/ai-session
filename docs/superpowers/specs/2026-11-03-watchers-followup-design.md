@@ -1,6 +1,6 @@
 # Watchers follow-up: what happened, and watcher plugins
 
-Follow-up to `2026-11-02-watchers-design.md`, from the user's first look at the live Sigma
+Follow-up to `2026-11-02-watchers-design.md`, from the user's first look at the live Globex
 Sentry watcher (2026-11-03).
 
 ## Intent

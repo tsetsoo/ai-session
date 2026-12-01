@@ -54,7 +54,7 @@
 # ai-todo-memory's own `claude -p` run (AI_TODO_MEMORY_RUN set).
 #
 # Config: ~/.ai-remote/todo-hub.conf (shell syntax)
-#   TODO_HUB_URL='http://100.118.255.23:8080'
+#   TODO_HUB_URL='http://192.0.2.10:8080'
 #   TODO_API_TOKEN='...'
 #
 # Test hooks (not for normal use):

@@ -1,11 +1,11 @@
-# Watchers, stage 3: Sigma Sentry
+# Watchers, stage 3: Globex Sentry
 
 Stage 3 of the scheduler (`2026-11-02-scheduler-design.md`, section 5), narrowed by the user's
 decisions on 2026-11-02. This document replaces section 5 where they differ.
 
 ## Intent
 
-Sigma Revenue's errors land in Sentry and nobody looks until a hotel complains. The user wants
+Globex Revenue's errors land in Sentry and nobody looks until a hotel complains. The user wants
 **zero open Sentry issues**: the existing backlog worked off, and every new issue picked up by a
 debugging conversation without them asking. Conversations must not trip over each other: an
 issue one conversation has taken is never worked on by another. Once a fix is out, a button
@@ -13,13 +13,13 @@ resolves the issue in Sentry.
 
 ## User's decisions
 
-- Sigma Revenue Sentry only, for now. The Spread laptop's log watcher is deferred.
+- Globex Revenue Sentry only, for now. The Sundial laptop's log watcher is deferred.
 - The goal is zero open issues, backlog included.
 - Debugging conversations start automatically, **at most 2 at work at once**.
 - A conversation takes only issues **no other conversation has taken**, and may take many.
 - If it gets overwhelmed, the user is notified.
 - A **"Resolve in Sentry"** button in the app.
-- The watcher runs on this Mac (tsvetelins-macbook-pro, `78e7ef89-…`). The Sentry token lives
+- The watcher runs on this Mac (<mac>, `78e7ef89-…`). The Sentry token lives
   only in `~/.ai-remote/watchers/env` (mode 600) on this Mac, never on the hub.
 - Debugging conversations run with Claude in auto mode in their own git worktree, as scheduled
   conversations do. Nothing is pushed, merged or deployed without the user.
@@ -28,11 +28,11 @@ resolves the issue in Sentry.
 
 ## Facts
 
-- Sentry API base: `https://de.sentry.io/api/0/` (EU region). Org `sigma-revenue`. Projects
-  `go-http` (Go backend) and `sigma-revenue-webapp` (React).
-- Hub project `sigma-revenue` (`00aa5759-…`), folder `~/programming/sigma-revenue`, section Si,
+- Sentry API base: `https://de.sentry.io/api/0/` (EU region). Org `globex-revenue`. Projects
+  `go-http` (Go backend) and `globex-revenue-webapp` (React).
+- Hub project `globex-revenue` (`00aa5759-…`), folder `~/programming/globex-revenue`, section Si,
   which is this Mac. That folder is **not** a git repo. The code is in two repos inside it:
-  `sigma-revenue-backend` (go-http) and `sigma-revenue-webapp`.
+  `globex-revenue-backend` (go-http) and `globex-revenue-webapp`.
 - Some open issues come from outside services (SerpApi requests failing, a PMS connection).
   Those count too: the fix is better handling on our side (retry, clearer error, an honest log
   level).
@@ -168,7 +168,7 @@ resolves the issue in Sentry.
   install.sh. The env file is never written by the installer.
 - Settings in the env file: `SENTRY_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECTS` (comma list),
   `SENTRY_API` (default `https://de.sentry.io/api/0`), and `SENTRY_FOLDERS`
-  (`go-http=sigma-revenue-backend,sigma-revenue-webapp=sigma-revenue-webapp`).
+  (`go-http=globex-revenue-backend,globex-revenue-webapp=globex-revenue-webapp`).
 - `check`: all unresolved issues of each project, following Sentry's pagination up to 500 per
   project; past that it reports `"partial": true`. Key `sentry:<issue id>`. Title
   `<short id>: <title>`. Details: culprit, level, event and user counts, first and last seen,

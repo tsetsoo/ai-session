@@ -7,13 +7,13 @@ final class ConversationLinkingTests: XCTestCase {
     /// A conversation as the linking-capable server returns it (`session_id` plus the
     /// `claude_session_id` compatibility copy).
     static let codexConversationJSON = """
-    {"todo_id":"0f3a9c21-aaaa-4bbb-8ccc-123456789abc","computer":{"id":"m1","name":"Spread","hostname":"100.94.164.63","port":22,"username":"me","created_at":"2026-10-16 10:00:00","updated_at":"2026-10-16 10:00:00"},"cwd":"~/Spread/Repository","tool":"codex","tmux_name":"ai/codex/todo-0f3a9c21","session_id":"019f8b4e-ff53-7201-8585-162b40a93fb3","claude_session_id":"019f8b4e-ff53-7201-8585-162b40a93fb3","status":"unknown","status_message":null,"status_updated_at":null,"created_at":"2026-10-16 10:00:00"}
+    {"todo_id":"0f3a9c21-aaaa-4bbb-8ccc-123456789abc","computer":{"id":"m1","name":"Sundial","hostname":"192.0.2.30","port":22,"username":"me","created_at":"2026-10-16 10:00:00","updated_at":"2026-10-16 10:00:00"},"cwd":"~/Sundial/Repository","tool":"codex","tmux_name":"ai/codex/todo-0f3a9c21","session_id":"019f8b4e-ff53-7201-8585-162b40a93fb3","claude_session_id":"019f8b4e-ff53-7201-8585-162b40a93fb3","status":"unknown","status_message":null,"status_updated_at":null,"created_at":"2026-10-16 10:00:00"}
     """
 
     /// `ai-todo-sessions list --json` output, exactly as the contract specifies.
     static let sessionsJSON = """
-    [{"tool":"claude","session_id":"49e9880f-1111-4222-8333-444455556666","cwd":"~/Spread/Repository","title":"review https://github.com/spread-ai/data-management/pull/630","updated_at":"2026-10-16T14:53:02Z","prompts":7,"running":true,"tmux_session":"work"},
-     {"tool":"codex","session_id":"019f8b4e-ff53-7201-8585-162b40a93fb3","cwd":"~/programming/sigma-revenue/sigma-revenue-webapp","title":"fix the rates screen","updated_at":"2026-07-22T19:30:38Z","prompts":3,"running":false,"tmux_session":null}]
+    [{"tool":"claude","session_id":"49e9880f-1111-4222-8333-444455556666","cwd":"~/Sundial/Repository","title":"review https://github.com/sundial-ai/data-management/pull/630","updated_at":"2026-10-16T14:53:02Z","prompts":7,"running":true,"tmux_session":"work"},
+     {"tool":"codex","session_id":"019f8b4e-ff53-7201-8585-162b40a93fb3","cwd":"~/programming/globex-revenue/globex-revenue-webapp","title":"fix the rates screen","updated_at":"2026-07-22T19:30:38Z","prompts":3,"running":false,"tmux_session":null}]
     """
 
     private func client() -> TodoHubClient {
@@ -99,7 +99,7 @@ final class ConversationLinkingTests: XCTestCase {
     func testLinkConversationPostsBodyAndReplaceFlag() async throws {
         StubURLProtocol.handler = { _ in .init(status: 200, body: Self.codexConversationJSON) }
         let request = LinkConversationRequest(
-            computerId: "m1", tool: "codex", sessionId: "019f8b4e-ff53-7201-8585-162b40a93fb3", cwd: "~/Spread/Repository"
+            computerId: "m1", tool: "codex", sessionId: "019f8b4e-ff53-7201-8585-162b40a93fb3", cwd: "~/Sundial/Repository"
         )
         let linked = try await client().linkConversation(todoId: "0f3a9c21-aaaa-4bbb-8ccc-123456789abc", request)
         XCTAssertEqual(linked.tmuxName, "ai/codex/todo-0f3a9c21")
@@ -110,7 +110,7 @@ final class ConversationLinkingTests: XCTestCase {
         XCTAssertNil(sent?.url?.query)
         XCTAssertEqual(try body(sent), [
             "computer_id": "m1", "tool": "codex",
-            "session_id": "019f8b4e-ff53-7201-8585-162b40a93fb3", "cwd": "~/Spread/Repository",
+            "session_id": "019f8b4e-ff53-7201-8585-162b40a93fb3", "cwd": "~/Sundial/Repository",
         ])
 
         _ = try await client().linkConversation(todoId: "t1", request, replace: true)
@@ -141,7 +141,7 @@ final class ConversationLinkingTests: XCTestCase {
         StubURLProtocol.handler = { _ in .init(status: 201, body: response) }
         let created = try await client().createTodoFromConversation(TodoFromConversationRequest(
             title: "PR 630 review", projectId: "p-sp", computerId: "m1", tool: "codex",
-            sessionId: "019f8b4e-ff53-7201-8585-162b40a93fb3", cwd: "~/Spread/Repository"
+            sessionId: "019f8b4e-ff53-7201-8585-162b40a93fb3", cwd: "~/Sundial/Repository"
         ))
         XCTAssertEqual(created.conversation.todoId, created.todo.id)
 
