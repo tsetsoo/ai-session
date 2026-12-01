@@ -122,7 +122,8 @@ usage() {
 # ai-todo-open), WORKTREE, BACKEND (the Codex runtime socket),
 # BACKEND_TARGET (where Codex really puts that socket: BACKEND is a symlink to
 # /private/tmp/codex-daemon-<uid>/<sha256 of BACKEND>), HOME, HUB_CONF (this run's hub config
-# beside its launch marker) and, for fix, GITDIR, all real paths. Rules are
+# beside its launch marker) and, for fix, GITDIR, WTGITDIR (the worktree's own git dir) and
+# BRANCH (its branch), all real paths. Rules are
 # last-match-wins, so the denials come after the allows.
 # read-only: writes only the CLI's transcripts, logs, history, the state Codex needs to
 # start, and RUNTIME. Never anything another, unsandboxed session loads or runs: config,
@@ -325,26 +326,47 @@ PROFILE
 PROFILE
     [ -z "$worker_allow_rules" ] || printf '%s\n' "$worker_allow_rules"
     cat <<'PROFILE'
-; Git: never what other, unsandboxed git commands run or obey. Hooks and config, and per
-; worktree or submodule: hooks, config, and the files that point git at another git dir
-; (matched by name inside worktrees/ and modules/, so GITDIR never goes into a regex).
-; Nor the main checkout's HEAD, index, packed refs or branches: only scheduled/ branches.
+; Git: never what other, unsandboxed git commands run or obey: hooks and config, the main
+; checkout's HEAD, index and packed refs, any branch but this run's own (BRANCH), submodule
+; git dirs, or another worktree's git dir. In this worktree's own git dir (WTGITDIR): its
+; index, HEAD and logs, never the files that point git at another git dir.
 (deny file-write*
   (subpath (string-append (param "GITDIR") "/hooks"))
   (literal (string-append (param "GITDIR") "/config"))
   (literal (string-append (param "GITDIR") "/config.worktree"))
-  (require-all
-    (require-any
-      (subpath (string-append (param "GITDIR") "/worktrees"))
-      (subpath (string-append (param "GITDIR") "/modules")))
-    (regex #"/(hooks(/.*)?|config|config\.worktree|commondir|gitdir)$"))
-  (literal (string-append (param "WORKTREE") "/.git"))
   (literal (string-append (param "GITDIR") "/HEAD"))
   (literal (string-append (param "GITDIR") "/index"))
   (literal (string-append (param "GITDIR") "/packed-refs"))
   (require-all
     (subpath (string-append (param "GITDIR") "/refs/heads"))
-    (require-not (subpath (string-append (param "GITDIR") "/refs/heads/scheduled")))))
+    (require-not (literal (string-append (param "GITDIR") "/refs/heads/" (param "BRANCH"))))
+    (require-not (literal (string-append (param "GITDIR") "/refs/heads/" (param "BRANCH") ".lock"))))
+  (subpath (string-append (param "GITDIR") "/modules"))
+  (require-all
+    (subpath (string-append (param "GITDIR") "/worktrees"))
+    (require-not (subpath (param "WTGITDIR"))))
+  (subpath (string-append (param "WTGITDIR") "/hooks"))
+  (literal (string-append (param "WTGITDIR") "/commondir"))
+  (literal (string-append (param "WTGITDIR") "/gitdir"))
+  (literal (string-append (param "WTGITDIR") "/config"))
+  (literal (string-append (param "WTGITDIR") "/config.worktree"))
+  (literal (string-append (param "WORKTREE") "/.git")))
+; A rename moves everything inside a folder, so a denied path is only safe if no folder above
+; it (up to the writable root) can be renamed, removed or put in place: the roots and those
+; folders are never writable themselves. ai-todo-open makes ~/.cargo, ~/.gradle and ~/.cache
+; before the start, since they can't be made here.
+(deny file-write*
+  (literal (param "WORKTREE"))
+  (literal (param "GITDIR"))
+  (literal (string-append (param "GITDIR") "/refs"))
+  (literal (string-append (param "GITDIR") "/refs/tags"))
+  (literal (string-append (param "GITDIR") "/worktrees"))
+  (literal (param "WTGITDIR"))
+  (literal (string-append (param "HOME") "/.cargo"))
+  (literal (string-append (param "HOME") "/.rustup"))
+  (literal (string-append (param "HOME") "/.gradle"))
+  (literal (string-append (param "HOME") "/.cache"))
+  (literal (string-append (param "HOME") "/.cache/huggingface")))
 ; Caches hold code that later runs outside the sandbox: never the PATH folder, the files
 ; shells source, tool config, toolchain binaries or Gradle init scripts. (Registry sources
 ; stay writable: per-worker CARGO_HOME, GRADLE_USER_HOME and npm cache are a follow-up.)
@@ -1368,17 +1390,31 @@ if [ -n "$worker_mode" ]; then
   (umask 077; mkdir -p "${worker_socket_target%/*}")
   # fix: the repository's git directory (a worktree's common dir sits outside it), where
   # commits go; never its hooks or config. read-only doesn't use it.
-  worker_gitdir=$worker_cwd
+  # WTGITDIR: this worktree's own git dir (GITDIR/worktrees/<name>); BRANCH: its branch, the
+  # only one the worker may move.
+  worker_gitdir=$worker_cwd worker_wtgitdir=$worker_cwd worker_branch=-
   if [ "$worker_mode" = fix ]; then
     worker_gitdir=$(git -C "$worker_cwd" rev-parse --git-common-dir 2>/dev/null) && [ -n "$worker_gitdir" ] ||
       { echo "A guarded worker needs a git worktree: $cwd" >&2; exit 93; }
     case "$worker_gitdir" in /*) ;; *) worker_gitdir="$worker_cwd/$worker_gitdir" ;; esac
     worker_gitdir=$(cd "$worker_gitdir" && pwd -P) || exit 93
+    worker_wtgitdir=$(git -C "$worker_cwd" rev-parse --git-dir 2>/dev/null) || exit 93
+    case "$worker_wtgitdir" in /*) ;; *) worker_wtgitdir="$worker_cwd/$worker_wtgitdir" ;; esac
+    worker_wtgitdir=$(cd "$worker_wtgitdir" && pwd -P) || exit 93
+    case "$worker_wtgitdir" in
+      "$worker_gitdir"/worktrees/*) ;;
+      *) echo "A guarded worker needs a linked git worktree (git worktree add): $cwd" >&2; exit 93 ;;
+    esac
+    worker_branch=$(git -C "$worker_cwd" symbolic-ref --short -q HEAD) && [ -n "$worker_branch" ] ||
+      { echo "A guarded worker's worktree must be on a branch: $cwd" >&2; exit 93; }
+    # Folders above denied cache files can't be made inside the profile.
+    mkdir -p "$HOME/.cargo" "$HOME/.gradle" "$HOME/.cache"
   fi
   set -- /usr/bin/sandbox-exec \
     -D "AGENT=$worker_agent_home" -D "RUNTIME=$worker_runtime_real" \
     -D "RUNTIME_KEY=$worker_key" -D "SESSION=$sid" -D "PROJECT=$worker_project" \
-    -D "WORKTREE=$worker_cwd" -D "GITDIR=$worker_gitdir" -D "BACKEND=$worker_socket" \
+    -D "WORKTREE=$worker_cwd" -D "GITDIR=$worker_gitdir" -D "WTGITDIR=$worker_wtgitdir" \
+    -D "BRANCH=$worker_branch" -D "BACKEND=$worker_socket" \
     -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
     -D "HUB_CONF=$(cd "$worker_policy_dir" && pwd -P)/${worker_hub_conf##*/}" \
     -p "$worker_profile" "$@"

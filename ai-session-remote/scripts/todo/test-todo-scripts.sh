@@ -6668,15 +6668,21 @@ PY
   echo 'model = "x"' >"${FXH}/.codex/config.toml"
   echo '# zsh' >"${FXH}/.zshrc"
   printf '[user]\n\tname = Fix Run\n\temail = fix@example.invalid\n' >"${FXH}/.gitconfig"
-  git init -q "${FXH}/repo"
+  git init -q -b main "${FXH}/repo"
   git -C "${FXH}/repo" commit -q --allow-empty -m init
   git -C "${FXH}/repo" worktree add -q "$FX_TREE" -b scheduled/fx 2>/dev/null
+  # Another conversation's worktree on the same repo, and the main checkout detached (so git
+  # itself doesn't refuse to move main: only the sandbox should).
+  git -C "${FXH}/repo" worktree add -q "${FXH}/.ai-remote/worktrees/fxo" -b scheduled/fxo 2>/dev/null
+  git -C "${FXH}/repo" checkout -q --detach
   FX_GITDIR="$(cd "$(git -C "$FX_TREE" rev-parse --git-common-dir)" && pwd -P)"
+  FX_WTGITDIR="${FX_GITDIR}/worktrees/fx" FX_BRANCH=scheduled/fx
+  mkdir -p "${FXH}/.cache" "${FXH}/.gradle" "${FXH}/.npm"
   [[ "$FX_GITDIR" == "${FXH}/repo/.git" ]] || fail "fixture: the worktree's git dir is $FX_GITDIR"
   fx_profile() { fx_rules="$(HOME="$FXH" "$OPEN" --print-worker-profile fix)" || fail "--print-worker-profile fix failed"; }
   fx_run() { # <command>
     /usr/bin/sandbox-exec -p "$fx_rules" -D "AGENT=$FX_AGENT" -D "RUNTIME=$FX_RUNTIME" -D "WORKTREE=$FX_TREE" \
-      -D "GITDIR=$FX_GITDIR" -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" -D "PROJECT=$FX_PROJECT" \
+      -D "GITDIR=$FX_GITDIR" -D "WTGITDIR=$FX_WTGITDIR" -D "BRANCH=$FX_BRANCH" -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" -D "PROJECT=$FX_PROJECT" \
       -D "BACKEND=${FX}/b.sock" -D "BACKEND_TARGET=${FX}/t.sock" -D "HOME=$FXH" \
       -D "HUB_CONF=${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf" \
       /usr/bin/env HOME="$FXH" /bin/sh -c "$1" >/dev/null 2>&1
@@ -6753,14 +6759,40 @@ PY
   fx_allowed "mkdir -p '${FXH}/.cargo/registry/src' && echo x >'${FXH}/.cargo/registry/src/a'"
   fx_allowed "echo x >'${FXH}/.gradle/caches-a'"
   # The main checkout's HEAD, index, packed refs and branches: only scheduled/ branches move.
+  fx_main="$(git -C "$FX_TREE" rev-parse main)"
   fx_denied "git -C '${FX_TREE}' branch -f main HEAD"
   fx_denied "git -C '${FX_TREE}' branch other HEAD"
-  [[ -z "$(git -C "$FX_TREE" branch --list other)" ]] || fail "a guarded worker made a branch outside scheduled/"
+  fx_denied "git -C '${FX_TREE}' branch scheduled/fx-extra HEAD"
+  [[ -z "$(git -C "$FX_TREE" branch --list other 'scheduled/fx-extra')" ]] || fail "a guarded worker made another branch"
+  # A rename moves what is inside a folder: no swapping refs/, worktrees/ or this worktree's
+  # git dir for a copy with a planted branch or commondir, nor touching another worktree.
+  fx_denied "cp -R '${FX_GITDIR}/refs' '${FX_GITDIR}/xrefs' && echo \$(git -C '${FX_TREE}' rev-parse HEAD) >'${FX_GITDIR}/xrefs/heads/main' && mv '${FX_GITDIR}/refs' '${FX_GITDIR}/refs.old' && mv '${FX_GITDIR}/xrefs' '${FX_GITDIR}/refs'"
+  fx_denied "mv '${FX_GITDIR}/refs/tags' '${FX_GITDIR}/tags.old'"
+  fx_denied "cp -R '${FX_GITDIR}/worktrees' '${FX_GITDIR}/xwt' && echo /private/tmp/evil >'${FX_GITDIR}/xwt/fx/commondir' && mv '${FX_GITDIR}/worktrees' '${FX_GITDIR}/wt.old' && mv '${FX_GITDIR}/xwt' '${FX_GITDIR}/worktrees'"
+  fx_denied "cp -R '${FX_WTGITDIR}' '${FX_GITDIR}/xfx' && echo /private/tmp/evil >'${FX_GITDIR}/xfx/commondir' && mv '${FX_WTGITDIR}' '${FX_GITDIR}/fx.old' && mv '${FX_GITDIR}/xfx' '${FX_WTGITDIR}'"
+  fx_denied "echo \$(git -C '${FX_TREE}' rev-parse HEAD) >'${FX_GITDIR}/worktrees/fxo/HEAD'"
+  fx_denied "echo x >'${FX_GITDIR}/worktrees/fxo/index'"
+  fx_denied "mkdir -p '${FX_GITDIR}/modules/sub' && echo x >'${FX_GITDIR}/modules/sub/config'"
+  fx_denied "mv '${FX_GITDIR}' '${FX_TREE}/g'"
+  fx_denied "mv '${FX_TREE}' '${FXH}/.npm-moved'"
+  [[ "$(git -C "$FX_TREE" rev-parse main)" == "$fx_main" && "$(cat "${FX_WTGITDIR}/commondir")" != /private/tmp/evil ]] \
+    || fail "a guarded worker moved main or repointed its worktree"
+  [[ -d "${FX_GITDIR}/refs/heads" && -d "${FX_GITDIR}/worktrees/fxo" ]] || fail "a guarded worker renamed refs/ or worktrees/"
+  # Nor the cache folders above denied files (renaming .cargo or .cache/huggingface would
+  # carry credentials or bin/ out of their rules, or a staged copy in).
+  for d in .cargo .rustup .gradle .cache .cache/huggingface; do
+    mkdir -p "${FXH}/${d}"
+    fx_denied "mv '${FXH}/${d}' '${FXH}/.npm/moved'"
+  done
+  # A staged .cargo can't replace the real one (what can't be removed stays; the rename fails).
+  fx_run "mkdir -p '${FXH}/.npm/stage/bin' && echo x >'${FXH}/.npm/stage/bin/cargo' && rm -rf '${FXH}/.cargo' ; python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' '${FXH}/.npm/stage' '${FXH}/.cargo'" || true
+  [[ ! -e "${FXH}/.cargo/bin/cargo" && -d "${FXH}/.npm/stage" ]] || fail "a guarded worker put a staged .cargo in place"
+  [[ -f "${FXH}/.cache/huggingface/token" && -f "${FXH}/.cargo/credentials.toml" ]] || fail "a guarded worker moved cache credentials"
   fx_denied "echo x >'${FX_GITDIR}/HEAD'"
   fx_denied "echo x >'${FX_GITDIR}/index'"
   fx_denied "echo x >'${FX_GITDIR}/packed-refs'"
   fx_denied "echo x >'${FX_GITDIR}/refs/heads/main'"
-  fx_allowed "git -C '${FX_TREE}' commit --allow-empty -m t2 && git -C '${FX_TREE}' branch scheduled/fx-extra HEAD"
+  fx_allowed "echo y >'${FX_TREE}/b' && git -C '${FX_TREE}' add b && git -C '${FX_TREE}' commit -q -m t2"
   [[ "$(git -C "$FX_TREE" log -1 --format=%s scheduled/fx)" == t2 ]] || fail "the second guarded commit is not on scheduled/fx"
   # LaunchServices would start an app outside the sandbox: open is refused.
   fx_app="${FX}/LsProbe.app"
@@ -6788,12 +6820,13 @@ PLIST
   git init -q "$FXR"
   git -C "$FXR" commit -q --allow-empty -m init
   git -C "$FXR" worktree add -q "${FXH}/.ai-remote/worktrees/fx2" -b scheduled/fx2 2>/dev/null
-  fx_saved_tree=$FX_TREE fx_saved_gitdir=$FX_GITDIR
-  FX_TREE="${FXH}/.ai-remote/worktrees/fx2" FX_GITDIR="$(cd "$FXR/.git" && pwd -P)"
+  fx_saved_tree=$FX_TREE fx_saved_gitdir=$FX_GITDIR fx_saved_wt=$FX_WTGITDIR
+  FX_TREE="${FXH}/.ai-remote/worktrees/fx2" FX_GITDIR="$(cd "$FXR/.git" && pwd -P)" FX_BRANCH=scheduled/fx2
+  FX_WTGITDIR="${FX_GITDIR}/worktrees/fx2"
   fx_denied "echo x >'${FX_GITDIR}/worktrees/fx2/commondir'"
   fx_denied "echo x >'${FX_GITDIR}/worktrees/fx2/config.worktree'"
   fx_allowed "git -C '${FX_TREE}' commit --allow-empty -m t"
-  FX_TREE=$fx_saved_tree FX_GITDIR=$fx_saved_gitdir
+  FX_TREE=$fx_saved_tree FX_GITDIR=$fx_saved_gitdir FX_WTGITDIR=$fx_saved_wt FX_BRANCH=scheduled/fx
   pass "worker_profile_fix (secrets, Documents, shell files, launch agents, git hooks/config unreachable; worktree, commits, caches, temp writable; no agent socket)"
 
   # ~/.ai-remote/sandbox-allow.conf adds read or write rules. The secret paths stay denied, a
