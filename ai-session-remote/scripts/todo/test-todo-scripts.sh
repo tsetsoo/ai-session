@@ -1709,6 +1709,32 @@ cases = {
 for raw, want in cases.items():
     assert r.redact(raw, []) == want, (raw, r.redact(raw, []))
 PY
+redact_py <<'PY' || fail "redaction key names and token prefixes"
+import sys
+sys.path.insert(0, sys.argv[1])
+import ai_todo_redact as r
+sentry = "sntrys_eyJpYXQiOjE2OTQwMDAwMDAuMDAwMDAwLCJ1cmwiOiJodHRwcyIsInJlZ2lvbl91cmwiOiJ4In0"
+redacted = {
+    "DB_PASS=hunter22x": "DB_PASS=[REDACTED:secret]",
+    "MYSQL_PWD=s3cretpw1": "MYSQL_PWD=[REDACTED:secret]",
+    "SENTRY_DSN=https://abc123@o1.ingest.sentry.io/42": "SENTRY_DSN=[REDACTED:secret]",
+    "API_KEY_PROD=zzzzzzzz1": "API_KEY_PROD=[REDACTED:secret]",
+    "AUTH=secretvalue1": "AUTH=[REDACTED:secret]",
+    "db_credentials=abc123xyz": "db_credentials=[REDACTED:secret]",
+    "export " + "NPM_TOKEN=npm_abcdefghijklmnopqrstuvwxyz0123456789": "export NPM_TOKEN=[REDACTED:npm_token]",
+    "x " + sentry + " y": "x [REDACTED:sentry_token] y",
+    "sntryu_" + "a1b2c3d4e5f6a7b8c9d0e1f2": "[REDACTED:sentry_token]",
+    "use npm_abcdefghijklmnopqrstuvwxyz0123456789 here": "use [REDACTED:npm_token] here",
+    "tskey-auth-kABCDEF123456-abcdefghijklmnop": "[REDACTED:tailscale_key]",
+    "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH": "[REDACTED:huggingface_token]",
+}
+for raw, want in redacted.items():
+    assert r.redact(raw, []) == want, (raw, r.redact(raw, []))
+for raw in ["PASSENGER_COUNT=3", "bypass=true", "compass=north", "AUTHOR=alice", "AUTHORS_FILE=a.txt", "pass=true",
+            "DSNS=3", "password_policy: none", "PWD=/Users/me/code", "pwd: /Users/me/programming"]:
+    assert r.redact(raw, []) == raw, (raw, r.redact(raw, []))
+PY
+pass "redaction key names: _PASS/_PWD/_AUTH/_DSN/_CREDENTIALS and a trailing _PROD suffix, sntrys_/sntryu_/npm_/tskey-/hf_ tokens; PASSENGER_COUNT and bypass stay"
 pass "redaction shapes: URL credentials up to the last @ (empty user, / and @ in the password), quoted key/value values, curl -u, Authorization Basic/Token, --password/--token, mysql -p<v>, sshpass -p"
 
 # --- ai-todo-sessions stats ---------------------------------------------------------

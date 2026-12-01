@@ -51,10 +51,17 @@ _PREFIXED = [
     ("aws_key", re.compile(_TOKEN_START + r"AKIA[0-9A-Z]{16}(?![0-9A-Z])")),
     ("google_key", re.compile(_TOKEN_START + r"AIza[0-9A-Za-z_-]{35}")),
     ("stripe_key", re.compile(_TOKEN_START + r"[rs]k_(?:live|test)_[A-Za-z0-9]{10,}")),
+    ("sentry_token", re.compile(_TOKEN_START + r"sntry[su]_[A-Za-z0-9+/=_-]{20,}")),
+    ("npm_token", re.compile(_TOKEN_START + r"npm_[A-Za-z0-9]{20,}")),
+    ("tailscale_key", re.compile(_TOKEN_START + r"tskey-[A-Za-z0-9-]{16,}")),
+    ("huggingface_token", re.compile(_TOKEN_START + r"hf_[A-Za-z0-9]{20,}")),
 ]
 _KEY_VALUE = re.compile(
     r"(?<![A-Za-z0-9])([A-Za-z0-9_.-]*?(?:password|passwd|secret|token|api[_-]?key|access[_-]?key"
-    r"|private[_-]?key|client[_-]?secret))([\"']?\s*[:=]\s*)" + _QUOTED_OR_WORD,
+    r"|private[_-]?key|client[_-]?secret"
+    # Short names count only as a whole word of the key (DB_PASS, MYSQL_PWD), not inside PASSENGER or bypass.
+    # A bare PWD is the working directory, so pwd needs a prefix.
+    r"|(?<![A-Za-z0-9])(?:pass|auth|dsn|credentials)|(?<=[_.-])pwd)(?:_[A-Z0-9]+)?)([\"']?\s*[:=]\s*)" + _QUOTED_OR_WORD,
     re.I,
 )
 # Unquoted values that are code, not a secret: keywords/literals, calls, attribute and env lookups.
