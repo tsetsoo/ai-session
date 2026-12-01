@@ -5,11 +5,13 @@ public struct ResearchAgentRow: Equatable, Identifiable, Sendable {
     public var id: UUID
     public var tool: String
     public var model: String
+    public var effort: String
 
-    public init(id: UUID = UUID(), tool: String, model: String = "") {
+    public init(id: UUID = UUID(), tool: String, model: String = "", effort: String = "") {
         self.id = id
         self.tool = tool
         self.model = model
+        self.effort = effort
     }
 }
 

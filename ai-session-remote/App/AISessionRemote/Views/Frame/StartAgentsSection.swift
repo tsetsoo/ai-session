@@ -7,6 +7,8 @@ import SwiftUI
 struct StartAgentsSection: View {
     @Binding var rows: [ResearchAgentRow]
     @Binding var toolChoice: String
+    @Binding var model: String
+    @Binding var effort: String
     @Binding var text: String
     @Binding var base: StartBase?
     let offered: [String]
@@ -23,7 +25,7 @@ struct StartAgentsSection: View {
         VStack(spacing: DS.spacing.s) {
             if several {
                 VStack(alignment: .leading, spacing: DS.spacing.xs) {
-                    AgentRowsEditor(rows: $rows, offered: offered)
+                    AgentRowsEditor(rows: $rows, offered: offered, showsEffort: true)
                 }
                 .frame(maxWidth: 400)
                 if let refusal {
@@ -50,7 +52,10 @@ struct StartAgentsSection: View {
                 note("Every agent gets this as its first message.")
             } else {
                 Button("Add Agent", systemImage: "plus") {
-                    rows = StartAgents.initialRows(toolChoice: toolChoice, offered: offered)
+                    rows = StartAgents.initialRows(toolChoice: toolChoice, offered: offered).enumerated().map { index, row in
+                        guard index == 0, row.tool == toolChoice else { return row }
+                        return ResearchAgentRow(id: row.id, tool: row.tool, model: model, effort: effort)
+                    }
                 }
                 .buttonStyle(.borderless)
                 .disabled(offered.isEmpty)
@@ -62,6 +67,8 @@ struct StartAgentsSection: View {
             // The base is looked up again next time: it should be the latest main then.
             if count == 1 {
                 toolChoice = rows[0].tool
+                model = rows[0].model
+                effort = rows[0].effort
                 rows = []
                 base = nil
                 baseError = nil

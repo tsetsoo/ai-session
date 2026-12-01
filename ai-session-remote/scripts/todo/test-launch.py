@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import ai_todo_launch as launch
+import ai_todo_restart as restart
 
 SID = "0f3a9c21-1d4a-4e7b-8c55-2f0e8a1b7d90"
 
@@ -49,6 +50,29 @@ class LaunchTests(unittest.TestCase):
     @staticmethod
     def user(mode):
         return {"type": "user", "permissionMode": mode, "message": {"role": "user", "content": "x"}}
+
+    def test_effort_can_be_set_without_a_custom_model(self):
+        launch.save("codex", SID, effort="high")
+        self.assertEqual(launch.resume_args("codex", SID), ["-c", 'model_reasoning_effort="high"'])
+        self.assertEqual(launch.settings("codex", SID)["effort"], "high")
+
+    def test_restart_settings_override_previous_turn_and_can_be_reset(self):
+        self.codex(("old-model", "low", {}))
+        launch.save("codex", SID, model="old-model")
+        args = ["ai/codex/todo-launch", SID, "codex"]
+        with patch.object(restart, "session_exists", return_value=False), \
+                patch.object(restart, "wait_for_writer", return_value=None):
+            code, _ = restart.main(args + ["--model", "new-model", "--effort", "xhigh"])
+            self.assertEqual(code, 0)
+            self.assertEqual(launch.resume_args("codex", SID),
+                             ["-m", "new-model", "-c", 'model_reasoning_effort="xhigh"'])
+            code, _ = restart.main(args + ["--model", "", "--effort", ""])
+            self.assertEqual(code, 0)
+            self.assertEqual(launch.resume_args("codex", SID), [])
+
+    def test_claude_restart_before_first_message_keeps_model_and_effort(self):
+        launch.save("claude", SID, model="sonnet", effort="high")
+        self.assertEqual(launch.create_args("claude", SID), ["--model", "sonnet", "--effort", "high"])
 
     # Claude
 
@@ -106,9 +130,9 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(launch.resume_args("codex", SID),
                          ["-c", "sandbox_workspace_write.network_access=true", "-m", "gpt-6.1-mini"])
 
-    def test_cursor_gets_nothing(self):
-        launch.save("cursor", SID, model="x", auto_approve=True)
-        self.assertEqual(launch.resume_args("cursor", SID), [])
+    def test_cursor_resumes_with_its_model_variant(self):
+        launch.save("cursor", SID, model="model-high", auto_approve=True)
+        self.assertEqual(launch.resume_args("cursor", SID), ["--model", "model-high"])
 
     def test_chrome_is_kept_and_shown(self):
         launch.update("claude", SID, chrome=True)
@@ -117,7 +141,7 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(launch.resume_args("claude", SID), ["--permission-mode", "auto", "--chrome"])
         launch.update("claude", SID, chrome=False)
         self.assertEqual(launch.settings("claude", SID),
-                         {"chrome": False, "model": None, "permission_mode": "auto", "network": False,
+                         {"chrome": False, "model": None, "effort": None, "permission_mode": "auto", "network": False,
                           "search": None, "args": ["--permission-mode", "auto", "--no-chrome"]})
         launch.update("claude", SID, chrome=None)
         self.assertEqual(launch.resume_args("claude", SID), ["--permission-mode", "auto"])

@@ -309,6 +309,7 @@ struct LinkConversationSheet: View {
 /// section and title for the new todo.
 struct NewTodoFromConversationSheet: View {
     let store: TodoHubStore
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var path: [Step] = []
     @State private var showingComputers = false
@@ -341,9 +342,10 @@ struct NewTodoFromConversationSheet: View {
                             remote: remote,
                             store: store,
                             onCreate: { title, projectId in
-                                try await store.createTodo(from: remote, on: computer, title: title,
-                                                           projectId: projectId)
+                                guard let todo = try await store.createTodo(from: remote, on: computer, title: title,
+                                                           projectId: projectId) else { return }
                                 dismiss()
+                                model.pendingOpenTodoID = todo.id
                             }
                         )
                     }

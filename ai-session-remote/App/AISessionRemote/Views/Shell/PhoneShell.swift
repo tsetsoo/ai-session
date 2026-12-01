@@ -47,6 +47,7 @@ struct PhoneShell: View {
     @State private var todayNavigationID = UUID()
     /// Unused (Automation pushes views, not routes); keeps `currentPath` total.
     @State private var automationPath: [Route] = []
+    @AppStorage("showScheduledTodos") private var showScheduled = true
     @State private var filter = ConversationListView.Filter.review
     /// Once the filter is picked by hand it stays; until then it follows the default rule.
     @State private var filterChosen = false
@@ -104,7 +105,7 @@ struct PhoneShell: View {
                     .navigationDestination(for: Route.self) { destination($0, path: $conversationsPath, in: .conversations) }
             }
             .tabItem { Label("Conversations", systemImage: "bubble.left.and.bubble.right") }
-            .badge(model.board.needsYou.count)
+            .badge(filterCounts.first ?? 0)
             .tag(Tab.conversations)
 
             NavigationStack(path: $todosPath) {
@@ -202,7 +203,7 @@ struct PhoneShell: View {
             #endif
         }
         .onChange(of: tab) { _, _ in applyDefaultFilter() }
-        .onChange(of: model.board.needsYou.count) { _, _ in applyDefaultFilter() }
+        .onChange(of: filterCounts) { _, _ in applyDefaultFilter() }
         .onChange(of: openTodoID) { _, id in model.selectedTodoID = id }
         // A tapped "needs you" notification (routed by AppModel).
         .onChange(of: model.pendingOpenTodoID, initial: true) { _, todoID in
@@ -400,10 +401,15 @@ struct PhoneShell: View {
         settings = SettingsRequest(initial: destination)
     }
 
-    /// Needs you when something needs you, else Ready for review, until the filter is picked by hand.
+    private var filterCounts: [Int] {
+        let hidden: Set<String> = showScheduled ? [] : Set(store.todos.filter { $0.scheduledJobId != nil }.map(\.id))
+        return ConversationListView.Filter.allCases.map { $0.todoCount(model.board, hiddenTodoIDs: hidden) }
+    }
+
+    /// Follow the first populated segment until the user picks a filter.
     private func applyDefaultFilter() {
         guard tab == .conversations, !filterChosen else { return }
-        filter = .initial(needsYouCount: model.board.needsYou.count)
+        filter = .initial(counts: filterCounts)
     }
 
     private var isConfigured: Bool { model.isConfigured }

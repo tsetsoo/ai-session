@@ -82,9 +82,10 @@ struct InlineTodoAdd: View {
 
     private func submit() {
         Task {
-            if await draft.submit(store: store, computerID: project.computer.id,
+            if let todo = await draft.submit(store: store, computerID: project.computer.id,
                                   lockedProjectID: project.id) {
                 collapse()
+                model.pendingOpenTodoID = todo.id
             }
         }
     }

@@ -57,11 +57,13 @@ public struct LaunchSettings: Decodable, Equatable, Sendable {
     /// The scripts report web search at all (older ones leave the key out).
     public var hasSearch: Bool
     public var model: String?
+    public var effort: String?
+    public var hasEffort: Bool
     public var permissionMode: String?
     public var network: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case chrome, search, model, permissionMode, network
+        case chrome, search, model, effort, permissionMode, network
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,6 +71,8 @@ public struct LaunchSettings: Decodable, Equatable, Sendable {
         chrome = try container.decodeIfPresent(Bool.self, forKey: .chrome)
         search = try container.decodeIfPresent(Bool.self, forKey: .search)
         hasSearch = container.contains(.search)
+        effort = try container.decodeIfPresent(String.self, forKey: .effort)
+        hasEffort = container.contains(.effort)
         model = try container.decodeIfPresent(String.self, forKey: .model)
         permissionMode = try container.decodeIfPresent(String.self, forKey: .permissionMode)
         network = try container.decodeIfPresent(Bool.self, forKey: .network)

@@ -50,9 +50,10 @@ struct OnThisComputerView: View {
                     remote: remote,
                     store: store,
                     onCreate: { title, projectId in
-                        try await store.createTodo(from: remote, on: computer, title: title,
-                                                   projectId: projectId)
+                        guard let todo = try await store.createTodo(from: remote, on: computer, title: title,
+                                                   projectId: projectId) else { return }
                         self.step = nil
+                        model.pendingOpenTodoID = todo.id
                     }
                 )
             case let .link(remote):

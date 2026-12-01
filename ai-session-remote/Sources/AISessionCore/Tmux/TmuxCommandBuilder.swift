@@ -78,11 +78,11 @@ public enum TmuxCommandBuilder {
     public static func openTodoConversation(
         tmuxName: String, cwd: String, sessionId: String, tool: String = "claude", mcpServers: [String]? = nil,
         worktree: (folder: String, branch: String)? = nil, promptFile: String? = nil, detached: Bool = false,
-        model: String? = nil, worktreeBase: String? = nil
+        model: String? = nil, worktreeBase: String? = nil, effort: String? = nil
     ) -> String {
         var command = (detached ? "AI_TODO_OPEN_DETACH=1 " : "") + "exec \"$HOME/.ai-remote/bin/ai-todo-open\""
         if let mcpServers, ConversationStart.managesMCP(tool) { command += " --mcp \(shellQuote(mcpServers.joined(separator: ",")))" }
-        command += worktreeArguments(worktree) + startArguments(worktreeBase: worktreeBase, model: model)
+        command += worktreeArguments(worktree) + startArguments(worktreeBase: worktreeBase, model: model, effort: effort)
             + promptFileArgument(promptFile)
         command += " \(shellQuote(tmuxName)) \(shellQuote(cwd)) \(shellQuote(sessionId))"
         if tool != "claude" { command += " \(shellQuote(tool))" }
@@ -220,13 +220,13 @@ public enum TmuxCommandBuilder {
     public static func freshTodoConversation(
         tmuxName: String, cwd: String, tool: String, mcpServers: [String]? = nil,
         worktree: (folder: String, branch: String)? = nil, promptFile: String? = nil,
-        model: String? = nil, worktreeBase: String? = nil, showsWorkspaceTrust: Bool = false
+        model: String? = nil, worktreeBase: String? = nil, showsWorkspaceTrust: Bool = false, effort: String? = nil
     ) -> String {
         var command = "AI_TODO_OPEN_DETACH=1 "
         if tool == "antigravity" && showsWorkspaceTrust { command += "AI_TODO_SHOW_WORKSPACE_TRUST=1 " }
         command += "exec \"$HOME/.ai-remote/bin/ai-todo-open\""
         if let mcpServers, ConversationStart.managesMCP(tool) { command += " --mcp \(shellQuote(mcpServers.joined(separator: ",")))" }
-        command += worktreeArguments(worktree) + startArguments(worktreeBase: worktreeBase, model: model)
+        command += worktreeArguments(worktree) + startArguments(worktreeBase: worktreeBase, model: model, effort: effort)
             + promptFileArgument(promptFile) + " "
         command += "\(shellQuote(tmuxName)) \(shellQuote(cwd)) - \(shellQuote(tool))"
         return wrap(command)
@@ -234,10 +234,11 @@ public enum TmuxCommandBuilder {
 
     /// ` --worktree-base <sha>` (a new worktree's starting commit) and ` --model <id>` (a new
     /// conversation's model), each only when given.
-    private static func startArguments(worktreeBase: String?, model: String?) -> String {
+    private static func startArguments(worktreeBase: String?, model: String?, effort: String?) -> String {
         var out = ""
         if let worktreeBase, !worktreeBase.isEmpty { out += " --worktree-base \(shellQuote(worktreeBase))" }
         if let model, !model.isEmpty { out += " --model \(shellQuote(model))" }
+        if let effort { out += " --effort \(shellQuote(effort))" }
         return out
     }
 
@@ -345,12 +346,15 @@ public enum TmuxCommandBuilder {
     public static func restartConversation(
         tmuxName: String, sessionId: String, tool: String, force: Bool = false,
         chrome: ChromeChoice = .keep, reopenCwd: String? = nil, mcpServers: [String]? = nil,
-        worktree: (folder: String, branch: String)? = nil, search: Bool? = nil
+        worktree: (folder: String, branch: String)? = nil, search: Bool? = nil,
+        model: String? = nil, effort: String? = nil
     ) -> String {
         var command = "\"$HOME/.ai-remote/bin/ai-todo-status\" restart \(shellQuote(tmuxName)) \(shellQuote(sessionId)) \(shellQuote(tool))"
         if force { command += " --force" }
         if chrome != .keep, tool == "claude" { command += " --chrome \(chrome.rawValue)" }
         if let search, tool == "codex" { command += " --search \(search ? "on" : "off")" }
+        if let model { command += " --model \(shellQuote(model))" }
+        if let effort { command += " --effort \(shellQuote(effort))" }
         if let reopenCwd {
             command += " --reopen \(shellQuote(reopenCwd))"
             if let mcpServers, ConversationStart.managesMCP(tool) { command += " --mcp \(shellQuote(mcpServers.joined(separator: ",")))" }

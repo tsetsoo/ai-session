@@ -467,6 +467,7 @@ private struct NewTodoFromSessionSheet: View {
     let session: HubSession
     let project: Project
     let store: TodoHubStore
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -479,9 +480,10 @@ private struct NewTodoFromSessionSheet: View {
                         store: store,
                         lockedProject: project,
                         onCreate: { title, projectId in
-                            try await store.createTodo(from: remote, on: computer, title: title,
-                                                       projectId: projectId)
+                            guard let todo = try await store.createTodo(from: remote, on: computer, title: title,
+                                                       projectId: projectId) else { return }
                             dismiss()
+                            model.pendingOpenTodoID = todo.id
                         }
                     )
                 } else {

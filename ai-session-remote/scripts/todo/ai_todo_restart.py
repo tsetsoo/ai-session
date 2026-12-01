@@ -3,7 +3,7 @@ installed version, with new MCP servers or tooling (Claude in Chrome), the same 
 in the same folder. Only ever run for one conversation the user picked.
 
     restart <tmux name> <session id> <tool> [--force] [--chrome on|off|default]
-            [--search on|off] [--reopen <cwd> [--mcp <names>] [--worktree <folder> <branch>]]
+            [--search on|off] [--model ID] [--effort LEVEL] [--reopen <cwd> [--mcp <names>] [--worktree <folder> <branch>]]
 
 1. It refuses (exit 75) while the conversation is working, waiting for an answer or an
    approval, has Claude background tasks, or its state can't be read. --force restarts
@@ -302,11 +302,15 @@ def reopen(name, cwd, sid, tool, mcp, worktree=None):
     return (result.stdout or "").strip()
 
 
-def restart(name, sid, tool, force=False, chrome="keep", cwd=None, mcp=None, worktree=None, search="keep"):
+def restart(name, sid, tool, force=False, chrome="keep", cwd=None, mcp=None, worktree=None, search="keep", model=None, effort=None):
     """The steps in the module's docstring; returns (exit code, result)."""
     if tool not in ("claude", "codex", "cursor", "antigravity") or not name.startswith("ai/%s/todo-" % tool):
         raise ValueError("invalid tmux name or tool")
     launch.record_path(tool, sid)  # validates the id
+    if model and not launch.MODEL.fullmatch(model):
+        raise ValueError("invalid model")
+    if effort and (tool == "cursor" or not launch.EFFORT.fullmatch(effort)):
+        raise ValueError("invalid effort")
     result = {"tmux": name, "session_id": sid, "tool": tool}
     running = session_exists(name)
     entry = running_entry(name) if running else None
@@ -335,6 +339,13 @@ def restart(name, sid, tool, force=False, chrome="keep", cwd=None, mcp=None, wor
         launch.update(tool, sid, chrome={"on": True, "off": False, "default": None}[chrome])
     if search != "keep" and tool == "codex":
         launch.update(tool, sid, search=search == "on")
+    changes = {}
+    if model is not None:
+        changes["model_override"] = model or None
+    if effort is not None:
+        changes["effort_override"] = effort or None
+    if changes:
+        launch.update(tool, sid, **changes)
     if running:
         stop(name, entry)
     result["stopped"] = running
@@ -518,6 +529,8 @@ def main(args):
             options["chrome"], rest = rest[1], rest[2:]
         elif rest[0] == "--search" and len(rest) >= 2 and rest[1] in ("on", "off"):
             options["search"], rest = rest[1], rest[2:]
+        elif rest[0] in ("--model", "--effort") and len(rest) >= 2:
+            options[rest[0][2:]], rest = rest[1], rest[2:]
         elif rest[0] == "--reopen" and len(rest) >= 2:
             options["cwd"], rest = rest[1], rest[2:]
         elif rest[0] == "--mcp" and len(rest) >= 2:

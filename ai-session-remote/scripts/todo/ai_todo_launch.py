@@ -14,6 +14,8 @@ it (Claude's /model or Shift+Tab mode, Codex's /model) wins over how it was star
   turn. Otherwise the CLI's default applies, so a newer default model is picked up.
 - Codex: network access in the workspace sandbox when the last turn had it, and the model
   and reasoning effort under the same rule as Claude's model.
+
+Explicit settings from an app restart take precedence over the transcript.
 - Cursor: nothing.
 
 Without a transcript entry, the saved settings are used. Nothing here is secret: model
@@ -48,14 +50,16 @@ def record_path(tool, sid):
     return directory() / ("%s.%s.json" % (tool, sid))
 
 
-def save(tool, sid, model=None, auto_approve=False, now=None):
+def save(tool, sid, model=None, auto_approve=False, now=None, effort=None):
     """Record how `ai-todo-open` started the conversation; drop records unused for 90 days."""
     if model is not None and not MODEL.fullmatch(model):
         raise ValueError("invalid model")
+    if effort is not None and not EFFORT.fullmatch(effort):
+        raise ValueError("invalid effort")
     path = record_path(tool, sid)
     now = now or time.time()
     kept = load(tool, sid)  # a restart's choices stay
-    status.atomic_json(path, {"tool": tool, "session_id": sid, "model": model,
+    status.atomic_json(path, {**kept, "tool": tool, "session_id": sid, "model": model, "effort": effort,
                               "auto_approve": bool(auto_approve), "saved_at": int(now),
                               "chrome": kept.get("chrome"), "search": kept.get("search")})
     for old in path.parent.glob("*.json"):
@@ -154,6 +158,10 @@ def resume_args(tool, sid):
     """Extra arguments for resuming `sid`, after the tool's own resume arguments."""
     saved = load(tool, sid)
     saved_model = saved.get("model") if isinstance(saved.get("model"), str) and MODEL.fullmatch(saved["model"]) else None
+    effort = saved.get("effort_override", saved.get("effort"))
+    model_override = "model_override" in saved
+    if model_override:
+        saved_model = saved["model_override"]
     args = []
     if tool == "claude":
         state = claude_state(sid)
@@ -164,8 +172,12 @@ def resume_args(tool, sid):
             args += ["--permission-mode", "auto"]
         chosen = saved_model or (state["first_model"] and state["first_model"] != state["last_model"])
         model = state["last_model"] or saved_model
+        if model_override:
+            chosen = model = saved_model
         if chosen and model and MODEL.fullmatch(model):
             args += ["--model", model]
+        if effort and EFFORT.fullmatch(effort):
+            args += ["--effort", effort]
         # Claude in Chrome, when it was chosen for this conversation (a restart's choice).
         if saved.get("chrome") is True:
             args += ["--chrome"]
@@ -176,19 +188,26 @@ def resume_args(tool, sid):
         if state["network"] or (state["network"] is None and saved.get("auto_approve")):
             args += ["-c", "sandbox_workspace_write.network_access=true"]
         chosen = saved_model or (state["first"] and state["first"] != state["last"])
-        model, effort = state["last"] or (saved_model, None)
+        model, transcript_effort = state["last"] or (saved_model, None)
+        if model_override:
+            chosen = model = saved_model
         if chosen and model and MODEL.fullmatch(model):
             args += ["-m", model]
-            if effort and EFFORT.fullmatch(effort):
-                args += ["-c", 'model_reasoning_effort="%s"' % effort]
+        if "effort_override" not in saved and chosen:
+            effort = transcript_effort or effort
+        if effort and EFFORT.fullmatch(effort):
+            args += ["-c", 'model_reasoning_effort="%s"' % effort]
         # Live web search, when it was chosen for this conversation (a restart's choice).
         if saved.get("search") is True:
             args += ["--search"]
-    elif tool == "antigravity":
+    elif tool in ("cursor", "antigravity"):
         if saved_model:
             args += ["--model", saved_model]
-        if saved.get("auto_approve"):
-            args += ["--mode", "accept-edits", "--sandbox"]
+        if tool == "antigravity":
+            if effort and EFFORT.fullmatch(effort):
+                args += ["--effort", effort]
+            if saved.get("auto_approve"):
+                args += ["--mode", "accept-edits", "--sandbox"]
     return args
 
 
@@ -202,32 +221,35 @@ def settings(tool, sid):
     saved = load(tool, sid)
     return {"chrome": saved.get("chrome"), "search": saved.get("search"),
             "model": after("--model") or after("-m"),
+            "effort": after("--effort") or next(
+                (arg.split('"')[1] for arg in args if arg.startswith('model_reasoning_effort="')), None),
             "permission_mode": after("--permission-mode"),
             "network": "sandbox_workspace_write.network_access=true" in args, "args": args}
 
 
 def create_args(tool, sid):
-    """Saved settings a start without a transcript still needs: Claude in Chrome. (A restart
-    of a conversation with nothing sent yet starts it again with the same id.)"""
+    """Keep the model, effort and Chrome choices on a Claude start before the first message."""
     if tool != "claude":
         return []
-    chrome = load(tool, sid).get("chrome")
-    return ["--chrome"] if chrome is True else ["--no-chrome"] if chrome is False else []
+    args = resume_args(tool, sid)
+    return args[2:] if args[:1] == ["--permission-mode"] else args
 
 
 def main(args):
     """`save <tool> <sid> [--model M] [--auto-approve]` | `resume-args|create-args <tool> <sid>` | `show <tool> <sid>`.
     resume-args prints the header line, then one argument per line."""
     if args[:1] == ["save"] and len(args) >= 3:
-        model, auto_approve, rest = None, False, args[3:]
+        model, effort, auto_approve, rest = None, None, False, args[3:]
         while rest:
             if rest[0] == "--model" and len(rest) >= 2:
                 model, rest = rest[1], rest[2:]
+            elif rest[0] == "--effort" and len(rest) >= 2:
+                effort, rest = rest[1], rest[2:]
             elif rest[0] == "--auto-approve":
                 auto_approve, rest = True, rest[1:]
             else:
                 return 64
-        save(args[1], args[2], model, auto_approve)
+        save(args[1], args[2], model, auto_approve, effort=effort)
         return 0
     if args[:1] == ["show"] and len(args) == 3:
         print(json.dumps(settings(args[1], args[2])))

@@ -264,13 +264,13 @@ pass "open_options_any_order_with_mcp"
 U3_NAME=ai/claude/todo-model1
 U3_SID=$(python3 -c 'import uuid; print(uuid.uuid4())')
 lines_before=$(wc -l <"$CLAUDE_LOG")
-out="$("$OPEN" --detached --model haiku "$U3_NAME" '~/programming' "$U3_SID" claude)" || fail "open --model failed"
+out="$("$OPEN" --detached --model haiku --effort high "$U3_NAME" '~/programming' "$U3_SID" claude)" || fail "open --model failed"
 wait_for_log_lines $((lines_before + 1))
-[[ "$(tail -n 1 "$CLAUDE_LOG")" == "${HOME}/programming --session-id ${U3_SID} --model haiku" ]] || fail "claude --model argv: $(tail -n 1 "$CLAUDE_LOG")"
+[[ "$(tail -n 1 "$CLAUDE_LOG")" == "${HOME}/programming --session-id ${U3_SID} --model haiku --effort high" ]] || fail "claude --model argv: $(tail -n 1 "$CLAUDE_LOG")"
 tmux -L "$SOCK" kill-session -t "=$U3_NAME"
 status=0; "$OPEN" --detached --model 'x;rm' "$U3_NAME" '~/programming' "$U3_SID" claude >/dev/null 2>&1 || status=$?
 [[ $status -eq 64 ]] || fail "a bad model id exit $status"
-pass "open_passes_model_to_claude (and refuses a bad id)"
+pass "open_passes_model_and_effort_to_claude (and refuses a bad id)"
 
 # --- ai-todo-sessions + Codex in ai-todo-open ----------------------------------
 

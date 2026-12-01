@@ -6,9 +6,12 @@ import XCTest
 final class PhoneShellTests: XCTestCase {
     // MARK: Conversations filter
 
-    func testConversationsDefaultToNeedsYouOnlyWhenSomethingNeedsYou() {
-        XCTAssertEqual(ConversationListView.Filter.initial(needsYouCount: 2), .needsYou)
-        XCTAssertEqual(ConversationListView.Filter.initial(needsYouCount: 0), .review)
+    func testConversationsDefaultToFirstPopulatedStatus() {
+        XCTAssertEqual(ConversationListView.Filter.initial(counts: [2, 1, 3, 6]), .needsYou)
+        XCTAssertEqual(ConversationListView.Filter.initial(counts: [0, 1, 3, 4]), .review)
+        XCTAssertEqual(ConversationListView.Filter.initial(counts: [0, 0, 3, 3]), .working)
+        XCTAssertEqual(ConversationListView.Filter.initial(counts: [0, 0, 0, 1]), .all)
+        XCTAssertEqual(ConversationListView.Filter.initial(counts: [0, 0, 0, 0]), .review)
     }
 
     // MARK: Quick-add
