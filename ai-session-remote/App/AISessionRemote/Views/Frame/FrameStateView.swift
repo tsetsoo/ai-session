@@ -173,7 +173,7 @@ struct FrameStateView: View {
                 systemImage: "exclamationmark.triangle",
                 iconTint: DS.accent,
                 title: "\(name) needs the AI Session helpers",
-                message: "With TODO_API_TOKEN exported, run this on \(name), from a checkout of ai-session-remote, then try again:",
+                message: "With AI_TODO_INSTALL_TOKEN exported, run this on \(name), from a checkout of ai-session-remote, then try again:",
                 code: command,
                 primary: FrameStateButton(title: "Copy Command") { actions.copy(command) },
                 secondary: FrameStateButton(title: "Try Again", action: actions.retry)

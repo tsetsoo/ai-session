@@ -28,9 +28,11 @@
 #                                    (+ ai_todo_workspace.py, also used by ai-todo-runner)
 #
 # Usage:
-#   [TODO_API_TOKEN=TOKEN] install.sh [--hub-url URL] [--computer-id ID] [--chain-codex-notify]
+#   [AI_TODO_INSTALL_TOKEN=TOKEN] install.sh [--hub-url URL] [--computer-id ID] [--chain-codex-notify]
 #              [--no-nightly] [--mcp-link DIR] [--dry-run]
-#   (--token TOKEN still works but is deprecated: an argument is visible to every process.)
+#   (--token TOKEN still works but is deprecated: an argument is visible to every process.
+#   TODO_API_TOKEN in the environment is ignored: shells and MCP sessions export it, and a
+#   re-run would write the full token back into a conf that should only hold the helper's.)
 #   install.sh --status-only [--dry-run]  # keep Claude, nightly jobs and hub config as-is
 #   install.sh --claude-status-only [--dry-run]  # keep Codex, nightly jobs and hub config as-is
 #   install.sh --uninstall [--remove-digests] [--dry-run]
@@ -115,8 +117,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 # The token is better passed in the environment than as --token: an argument shows in `ps`.
-if [[ -z "$token" && -n "${TODO_API_TOKEN:-}" ]]; then
-  token="$TODO_API_TOKEN"
+# Its own name, never TODO_API_TOKEN, which shells and MCP sessions (~/.ai-remote/mcp/env)
+# export: a re-run there would quietly write the full token back into the conf.
+if [[ -z "$token" && -n "${AI_TODO_INSTALL_TOKEN:-}" ]]; then
+  token="$AI_TODO_INSTALL_TOKEN"
 fi
 
 if [[ $claude_status_only -eq 1 && ( $status_only -eq 1 || $uninstall -eq 1 ) ]]; then
@@ -937,7 +941,7 @@ do_install() {
       say "tmux is running: apply settings now with: tmux source-file ~/.tmux.conf"
     fi
     if [[ -z "$(TODO_HUB_URL=; . "$HUB_CONF" >/dev/null 2>&1; printf '%s' "${TODO_HUB_URL:-}")" ]]; then
-      say "next: set TODO_HUB_URL (and TODO_API_TOKEN) in ${HUB_CONF}, or re-run with --hub-url/--token"
+      say "next: set TODO_HUB_URL (and TODO_API_TOKEN) in ${HUB_CONF}, or re-run with --hub-url (token in AI_TODO_INSTALL_TOKEN)"
     fi
   fi
 }
