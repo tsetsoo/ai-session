@@ -1,15 +1,16 @@
 import AISessionCore
 import SwiftUI
 
-/// Agent rows (tool + model + remove) and Add Agent: Research Now and the Start step of a todo.
+/// Shared agent editor for Research Now and the Start step of a todo.
 struct AgentRowsEditor: View {
     @Binding var rows: [ResearchAgentRow]
     let offered: [String]
+    let computerId: String?
     var showsEffort = false
 
     var body: some View {
         ForEach($rows) { $row in
-            VStack(alignment: .leading) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Picker("Agent", selection: $row.tool) {
                         ForEach(offered, id: \.self) { Text(ResearchAgents.toolName($0)).tag($0) }
@@ -19,7 +20,7 @@ struct AgentRowsEditor: View {
                     }
                     .labelsHidden()
                     .fixedSize()
-                    ConversationModelField(tool: row.tool, model: $row.model)
+                    Spacer(minLength: 8)
                     Button {
                         rows.removeAll { $0.id == row.id }
                     } label: {
@@ -33,6 +34,8 @@ struct AgentRowsEditor: View {
                     row.model = ""
                     row.effort = ""
                 }
+                ConversationModelField(tool: row.tool, computerId: computerId, model: $row.model)
+                    .id(row.tool)
                 if showsEffort {
                     ConversationEffortPicker(tool: row.tool, effort: $row.effort)
                 }
@@ -49,41 +52,94 @@ struct AgentRowsEditor: View {
 /// and allow any valid ID from the host's CLI.
 struct ConversationModelField: View {
     let tool: String
+    let computerId: String?
     @Binding var model: String
     @Environment(AppModel.self) private var appModel
 
-    private var suggestions: [String] {
-        let aliases = tool == "claude" ? ["haiku", "sonnet", "opus"] : []
-        let previous = appModel.store.conversations.values.compactMap { conversation in
-            conversation.tool == tool ? conversation.model : nil
+    private var aliases: [String] {
+        tool == "claude" ? ["haiku", "sonnet", "opus"] : []
+    }
+
+    private var previouslyUsedModels: [String] {
+        let previous = appModel.store.conversations.values.compactMap { conversation -> String? in
+            guard conversation.tool == tool, conversation.computer.id == computerId,
+                  let model = conversation.model, !model.isEmpty, !aliases.contains(model),
+                  ResearchAgents.isValidModel(model) else { return nil }
+            return model
         }
-        return Set(aliases + previous).sorted()
+        return Set(previous).sorted()
+    }
+
+    private var toolName: String { ResearchAgents.toolName(tool) }
+
+    @State private var editingCustomModel = false
+    @FocusState private var customModelFocused: Bool
+
+    private enum Selection: Hashable {
+        case hostDefault
+        case suggested(String)
+        case custom
     }
 
     var body: some View {
-        HStack {
-            TextField("Model", text: $model,
-                      prompt: Text(tool == "cursor" ? "Default model or variant" : "Default model"))
+        let previous = previouslyUsedModels
+        let models = aliases + previous
+        let selection = Binding<Selection>(
+            get: {
+                if editingCustomModel { return .custom }
+                if model.isEmpty { return .hostDefault }
+                return models.contains(model) ? .suggested(model) : .custom
+            },
+            set: { choice in
+                editingCustomModel = choice == .custom
+                switch choice {
+                case .hostDefault: model = ""
+                case .suggested(let candidate): model = candidate
+                case .custom: break
+                }
+            }
+        )
+
+        Picker(tool == "cursor" ? "Cursor Model or Variant" : "\(toolName) Model", selection: selection) {
+            Text("Host default").tag(Selection.hostDefault)
+            if !aliases.isEmpty {
+                Section("Claude Models") {
+                    ForEach(aliases, id: \.self) { alias in
+                        Text(alias.capitalized).tag(Selection.suggested(alias))
+                    }
+                }
+            }
+            if !previous.isEmpty {
+                Section("Used on This Computer") {
+                    ForEach(previous, id: \.self) { candidate in
+                        Text(candidate).tag(Selection.suggested(candidate))
+                    }
+                }
+            }
+            Text("Custom…").tag(Selection.custom)
+        }
+        .pickerStyle(.menu)
+
+        if selection.wrappedValue == .custom {
+            TextField(
+                tool == "cursor" ? "Custom model or variant ID" : "Custom \(toolName) model ID",
+                text: $model,
+                prompt: Text(tool == "cursor" ? "Enter a model or variant ID" : "Enter a model ID")
+            )
+                .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 #endif
-                .foregroundStyle(ResearchAgents.isValidModel(model) ? Color.primary : DS.warning)
-            let models = suggestions
-            if !models.isEmpty || !model.isEmpty {
-                Menu {
-                    Button("Default") { model = "" }
-                    ForEach(models, id: \.self) { candidate in
-                        Button(candidate) { model = candidate }
-                    }
-                } label: {
-                    Image(systemName: "chevron.up.chevron.down")
+                .focused($customModelFocused)
+                .onAppear {
+                    if editingCustomModel { customModelFocused = true }
                 }
-                #if os(macOS)
-                .menuStyle(.borderlessButton)
-                #endif
-                .fixedSize()
-                .accessibilityLabel("Choose Model")
+
+            if !ResearchAgents.isValidModel(model) {
+                Text(tool == "cursor" ? "Enter a valid model or variant ID." : "Enter a valid model ID.")
+                    .font(.caption)
+                    .foregroundStyle(DS.warning)
             }
         }
     }
@@ -104,11 +160,14 @@ struct ConversationEffortPicker: View {
 
     var body: some View {
         if !choices.isEmpty {
-            Picker("Effort", selection: $effort) {
-                Text("Default").tag("")
-                ForEach(choices, id: \.self) { Text($0).tag($0) }
+            Picker(tool == "codex" ? "Reasoning Effort" : "Effort", selection: $effort) {
+                Text("Host default").tag("")
+                ForEach(choices, id: \.self) { choice in
+                    Text(choice == "xhigh" ? "Extra High" : choice.capitalized).tag(choice)
+                }
                 if !effort.isEmpty, !choices.contains(effort) { Text(effort).tag(effort) }
             }
+            .pickerStyle(.menu)
         }
     }
 }

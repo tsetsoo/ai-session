@@ -613,12 +613,12 @@ struct ConversationFrame: View {
 
     private var toolStep: some View {
         let folder = store.project(id: todo.projectId)?.folder
-        let computer = store.usualComputer(for: todo)?.name
+        let computer = newConversationComputer
         return VStack(spacing: DS.spacing.m) {
             Text("Start a conversation")
                 .font(.title3.weight(.semibold))
             if let computer {
-                Text(computer)
+                Text(computer.name)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
@@ -651,16 +651,16 @@ struct ConversationFrame: View {
                 .pickerStyle(.menu)
                 .frame(maxWidth: 360)
                 .labelsHidden()
-                if computer != nil {
-                    ConversationModelField(tool: toolChoice, model: $startModel)
-                        .textFieldStyle(.roundedBorder)
+                if let computer {
+                    ConversationModelField(tool: toolChoice, computerId: computer.id, model: $startModel)
+                        .id(toolChoice)
                     ConversationEffortPicker(tool: toolChoice, effort: $startEffort)
                 }
             }
-            if computer != nil {
+            if let computer {
                 StartAgentsSection(
                     rows: $agentRows, toolChoice: $toolChoice, model: $startModel, effort: $startEffort, text: $firstMessageText, base: $startBase,
-                    offered: offeredTools, refusal: StartAgents.refusal(project: store.project(id: todo.projectId)),
+                    offered: offeredTools, computerId: computer.id, refusal: StartAgents.refusal(project: store.project(id: todo.projectId)),
                     loadBase: loadStartBase
                 )
                 .disabled(isStarting)

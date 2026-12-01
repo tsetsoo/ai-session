@@ -12,6 +12,7 @@ struct StartAgentsSection: View {
     @Binding var text: String
     @Binding var base: StartBase?
     let offered: [String]
+    let computerId: String
     let refusal: String?
     let loadBase: () async throws -> StartBase
 
@@ -25,7 +26,7 @@ struct StartAgentsSection: View {
         VStack(spacing: DS.spacing.s) {
             if several {
                 VStack(alignment: .leading, spacing: DS.spacing.xs) {
-                    AgentRowsEditor(rows: $rows, offered: offered, showsEffort: true)
+                    AgentRowsEditor(rows: $rows, offered: offered, computerId: computerId, showsEffort: true)
                 }
                 .frame(maxWidth: 400)
                 if let refusal {
