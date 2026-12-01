@@ -170,7 +170,8 @@ def cmd_add(args):
         die('usage: ai-todo-idea add "<title>" [--notes "<text>"] [--pending] [--cwd PATH]', 64)
     # A scheduled, unattended conversation can't add ideas that the next research run would
     # read as its prompt without the user seeing them first.
-    pending = pending or in_worktree(cwd)
+    # Where the process runs counts too: --cwd must not move a worktree conversation out.
+    pending = pending or in_worktree(cwd) or in_worktree(os.getcwd())
     conf = config()
     project = project_for(conf, cwd)
     if not project:

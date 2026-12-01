@@ -3783,6 +3783,10 @@ idea add "From a worktree" --cwd "${HOME}/.ai-remote/worktrees/proj-app/run1/sub
 last_idea_post | python3 -c 'import json, sys; b = json.load(sys.stdin); assert b["project_id"] == "proj-app" and b.get("pending") is True, b' || fail "a worktree idea must map to its project and wait for approval: $(last_idea_post)"
 pass "idea_add_from_worktree_maps_project (and is always pending: a scheduled run can't feed the next one unreviewed)"
 
+(cd "${HOME}/.ai-remote/worktrees/proj-app/run1/sub" && idea add "Aimed at the project" --cwd "${M_APP}/src") >/dev/null || fail "idea add from a worktree aimed at the project failed"
+last_idea_post | python3 -c 'import json, sys; b = json.load(sys.stdin); assert b["project_id"] == "proj-app" and b.get("pending") is True, b' || fail "a worktree process must not clear pending by pointing --cwd at the project: $(last_idea_post)"
+pass "idea_add_from_worktree_with_project_cwd_is_pending"
+
 idea add "Maybe later" --pending --cwd "$M_APP" >"${SANDBOX}/idea.out" || fail "idea add --pending failed"
 grep -qx "Idea saved for approval in the app." "${SANDBOX}/idea.out" && last_idea_post | grep -q '"pending": true' || fail "pending idea wrong: $(last_idea_post)"
 pass "idea_add_pending"

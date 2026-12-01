@@ -98,7 +98,7 @@ impl ScopedTokens {
         }
     }
 
-    fn parse(json: &[u8], admin: &ApiToken) -> io::Result<Self> {
+    pub(crate) fn parse(json: &[u8], admin: &ApiToken) -> io::Result<Self> {
         let tokens: HashMap<String, ResourceScope> = serde_json::from_slice(json)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid scoped token file JSON"))?;
         if tokens.is_empty() || tokens.keys().any(|token| {
@@ -187,7 +187,8 @@ fn helper_route(method: &actix_web::http::Method, path: &str) -> bool {
     use actix_web::http::Method;
     match (method, path.split('/').collect::<Vec<_>>().as_slice()) {
         (&Method::GET, ["", "api", "conversations" | "projects" | "computers" | "memories" | "todos"])
-        | (&Method::GET | &Method::POST, ["", "api", "reminders" | "people"])
+        | (&Method::GET | &Method::POST, ["", "api", "reminders" | "people" | "ideas"])
+        | (&Method::POST, ["", "api", "memories"])
         | (&Method::GET, ["", "api", "runner", "due"])
         | (&Method::GET, ["", "api", "updates", "runner"])
         | (&Method::POST, ["", "api", "updates", "match" | "summaries" | "reports"])
@@ -196,6 +197,7 @@ fn helper_route(method: &actix_web::http::Method, path: &str) -> bool {
         | (&Method::POST, ["", "api", "memories", "bulk" | "import" | "uses"])
         | (&Method::POST, ["", "api", "conversations", "status" | "mcp" | "resume" | "approve"]) => true,
         (&Method::PUT, ["", "api", "projects", id, "updates" | "weekly", day]) => !id.is_empty() && !day.is_empty(),
+        (&Method::PATCH, ["", "api", "ideas" | "memories", id]) => !id.is_empty(),
         (&Method::PUT, ["", "api", "conversations", id, "session"])
         | (&Method::POST, ["", "api", "runs", id, "claim" | "wait" | "start" | "finish" | "report"])
         | (&Method::POST, ["", "api", "watch", "runs", id, "handoff-nudge" | "context" | "resolve" | "outcome" | "checkpoint" | "release" | "overwhelmed"])
