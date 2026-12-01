@@ -29,8 +29,8 @@ public enum TodoHubEvents {
             let task = Task {
                 var delay: UInt64 = 1
                 while !Task.isCancelled {
-                    guard let url = webSocketURL(baseURL: baseURL, token: token) else { return }
-                    let socket = session.webSocketTask(with: url)
+                    guard let request = webSocketRequest(baseURL: baseURL, token: token) else { return }
+                    let socket = session.webSocketTask(with: request)
                     socket.resume()
                     await withTaskCancellationHandler {
                         do {
@@ -67,16 +67,18 @@ public enum TodoHubEvents {
         }
     }
 
-    /// `http(s)://host:port` → `ws(s)://host:port/api/ws?token=…`. The token goes in the
-    /// query because `URLSessionWebSocketTask` handshakes are simplest without custom headers;
-    /// the server accepts both and never logs query strings.
-    public static func webSocketURL(baseURL: URL, token: String?) -> URL? {
+    /// `http(s)://host:port` → `ws(s)://host:port/api/ws`. The token goes in an
+    /// `Authorization: Bearer` header, never the URL: URLs end up in proxy logs, crash
+    /// reports and `lsof`. The server accepts the header on `/api/ws`.
+    public static func webSocketRequest(baseURL: URL, token: String?) -> URLRequest? {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { return nil }
         components.scheme = components.scheme == "https" ? "wss" : "ws"
         components.path = components.path + "/api/ws"
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url)
         if let token, !token.isEmpty {
-            components.queryItems = [URLQueryItem(name: "token", value: token)]
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        return components.url
+        return request
     }
 }
