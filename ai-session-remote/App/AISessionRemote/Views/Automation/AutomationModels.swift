@@ -66,7 +66,7 @@ enum JobsPaneTarget: Hashable {
     case job(String)
     case new
     case edit(String)
-    /// A new job from a job plugin (its name).
+    /// A new job from a job plugin (`JobTemplate.id`).
     case template(String)
 
     /// The list row this target highlights.

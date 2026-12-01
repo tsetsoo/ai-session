@@ -126,9 +126,9 @@ public struct JobDraft: Equatable, Sendable {
 }
 
 public extension JobDraft {
-    /// A job form filled from a job plugin. `projects`: (id, name), for the manifest's default
+    /// A job form filled from a job plugin. `projects`: (id, name, computer), for the manifest's default
     /// project; `choose` leaves it for the user.
-    init(template: JobTemplate, projects: [(id: String, name: String)]) {
+    init(template: JobTemplate, projects: [(id: String, name: String, computerId: String?)]) {
         self.init()
         let title = template.title.isEmpty ? template.name : template.title
         templateTitle = title
@@ -146,7 +146,7 @@ public extension JobDraft {
             computerId = ""
         } else {
             computerId = template.computerId ?? ""
-            if let project = projects.first(where: { $0.name == template.project }) {
+            if let project = projects.first(where: { $0.name == template.project && $0.computerId.map(template.isOffered(forProjectOn:)) != false }) {
                 projectId = project.id
                 name = "\(title) · \(project.name)"
             }

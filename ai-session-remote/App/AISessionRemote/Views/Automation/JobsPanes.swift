@@ -39,10 +39,11 @@ struct JobsList: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("New Job") { go(.new) }
-                    if !store.jobTemplates.isEmpty {
+                    let templates = JobTemplate.offered(store.jobTemplates, projectComputerIds: Set(store.projects.map(\.computer.id)))
+                    if !templates.isEmpty {
                         Section("From a template") {
-                            ForEach(store.jobTemplates) { t in
-                                Button(t.title.isEmpty ? t.name : t.title) { go(.template(t.name)) }
+                            ForEach(templates) { t in
+                                Button(t.title.isEmpty ? t.name : t.title) { go(.template(t.id)) }
                             }
                         }
                     }

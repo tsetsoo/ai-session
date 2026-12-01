@@ -295,6 +295,19 @@ public struct JobTemplate: Codable, Equatable, Hashable, Identifiable, Sendable 
     /// `choose`, or a project name to preselect.
     public var project: String
     public var prompt: String
+    /// The computer that reported it. The hub lists every computer's copy, so the name alone
+    /// is not unique; nil from a hub that predates the field.
     public var computerId: String?
-    public var id: String { name }
+    public var id: String { "\(computerId ?? "")/\(name)" }
+
+    /// A template runs on the computer that has its plugin, so it fits a project on that computer
+    /// only. A hub that doesn't say which computer reported it keeps offering it everywhere.
+    public func isOffered(forProjectOn projectComputerId: String) -> Bool {
+        computerId == nil || computerId == projectComputerId
+    }
+
+    /// The templates worth showing: those with at least one project on their computer.
+    public static func offered(_ templates: [JobTemplate], projectComputerIds: Set<String>) -> [JobTemplate] {
+        templates.filter { t in projectComputerIds.contains { t.isOffered(forProjectOn: $0) } }
+    }
 }
