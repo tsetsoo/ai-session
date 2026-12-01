@@ -83,8 +83,9 @@ def request(conf, method, path, query=None, body=None):
     req = urllib.request.Request(url, data=data, method=method)
     if data is not None:
         req.add_header("Content-Type", "application/json")
-    if conf.get("TODO_API_TOKEN"):
-        req.add_header("Authorization", "Bearer " + conf["TODO_API_TOKEN"])
+    token = conf.get("TODO_HELPER_API_TOKEN") or conf.get("TODO_API_TOKEN")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(req, timeout=20) as response:
             raw = response.read()
@@ -103,8 +104,9 @@ def redactor(conf):
     except ImportError:
         die("ai_todo_redact.py not found in %s; refusing to send anything" % LIB_DIR, 90)
     secrets = ai_todo_redact.secret_values_from_env(os.environ)
-    if conf.get("TODO_API_TOKEN"):
-        secrets.append(conf["TODO_API_TOKEN"])
+    for key in ("TODO_HELPER_API_TOKEN", "TODO_API_TOKEN"):
+        if conf.get(key):
+            secrets.append(conf[key])
     return lambda text: ai_todo_redact.redact(text, secrets)
 
 
