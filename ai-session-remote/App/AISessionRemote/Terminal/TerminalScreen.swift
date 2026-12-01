@@ -86,6 +86,9 @@ final class TerminalCoordinator: TerminalViewDelegate {
     /// (DA/DSR/cursor, focus and mouse reports, colour and version replies) don't count, and
     /// neither do bytes sent with `send(_:)`.
     var onUserInput: (() -> Void)?
+    /// `systemUptime` of the last key, click, scroll, touch or paste on this terminal. Gates
+    /// OSC 52 clipboard writes (see `TerminalClipboard.accepts`). Monotonic, main thread.
+    private var lastUserInputUptime: TimeInterval?
     /// The visible rows, at most every `screenCheckDelay` after output arrives. Set it to watch
     /// for a Claude or Codex question (see `TerminalPrompt`).
     var onScreenChange: (([String]) -> Void)?
@@ -398,6 +401,7 @@ final class TerminalCoordinator: TerminalViewDelegate {
         if pastePhotoFromClipboard() { return }
         #endif
         guard let text = PlatformSupport.pasteboardString, !text.isEmpty else { return }
+        noteUserInputEvent()
         send(TerminalPaste.bytes(for: text, bracketed: isBracketedPasteMode))
     }
 
@@ -568,8 +572,26 @@ final class TerminalCoordinator: TerminalViewDelegate {
         sizeChanged(source: terminalView, newCols: terminal.cols, newRows: terminal.rows)
     }
 
+    /// Called for every key, pointer, scroll or touch event the view receives, and for a paste.
+    func noteUserInputEvent() {
+        lastUserInputUptime = ProcessInfo.processInfo.systemUptime
+    }
+
+    /// The user can see this terminal: it is the one shown, the app is active and, on the Mac,
+    /// its window is the key window. A hidden or background terminal has no business writing
+    /// to the clipboard.
+    private var isFrontmost: Bool {
+        guard isShown else { return false }
+        #if os(macOS)
+        return NSApp.isActive && terminalView?.window?.isKeyWindow == true
+        #else
+        return UIApplication.shared.applicationState == .active
+        #endif
+    }
+
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
         if !TerminalInputClassifier.isTerminalReport(Array(data)) {
+            noteUserInputEvent()
             onUserInput?()
         }
         session?.send(data)
@@ -589,12 +611,17 @@ final class TerminalCoordinator: TerminalViewDelegate {
         }
     }
 
-    /// OSC 52 from the session: tmux (`set-clipboard on`) or the program itself. SwiftTerm's
+    /// OSC 52 from the session: tmux (`set-clipboard external`) or the program itself. SwiftTerm's
     /// default delegate drops this, so a copy inside the session never reached this computer.
+    /// Applied only for a visible terminal within `TerminalClipboard.inputWindow` of the user's
+    /// last input, and never to clear the clipboard.
     func clipboardCopy(source: TerminalView, content: Data) {
-        guard let text = TerminalClipboard.pasteboardText(from: content) else { return }
-        let apply = {
-            PlatformSupport.pasteboardString = text.isEmpty ? nil : text
+        guard let decoded = TerminalClipboard.pasteboardText(from: content) else { return }
+        let apply = { [weak self] in
+            guard let self else { return }
+            let since = self.lastUserInputUptime.map { ProcessInfo.processInfo.systemUptime - $0 }
+            guard TerminalClipboard.accepts(text: decoded, isFrontmost: self.isFrontmost, secondsSinceUserInput: since) else { return }
+            PlatformSupport.pasteboardString = TerminalClipboard.sanitized(decoded)
         }
         if Thread.isMainThread {
             apply()

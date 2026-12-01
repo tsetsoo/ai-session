@@ -115,6 +115,8 @@ struct TerminalWheelAnchor: Equatable {
 final class TouchScrollTerminalView: TerminalView {
     /// The edit menu's Paste with a photo on the clipboard: true when it took the photo.
     var onPastePhoto: (() -> Bool)?
+    /// Any touch or pointer press on the grid (see `TerminalClipboard`).
+    var onTouch: (() -> Void)?
 
     /// Keep the live buffer and its layout while Chat covers the grid.
     func setGridVisible(_ visible: Bool) {
@@ -171,9 +173,15 @@ final class TouchScrollTerminalView: TerminalView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        onTouch?()
         touchStoppedGlide = momentum != nil
         stopScrolling()
         super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        onTouch?()
+        super.touchesEnded(touches, with: event)
     }
 
     /// Leaving the window or the front (another conversation is shown) ends a glide, so it can't
