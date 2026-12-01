@@ -16,9 +16,10 @@ import SwiftUI
 ///     xcrun devicectl device process launch --device <id> com.aisessionremote.app \
 ///       --hub-url http://192.0.2.10:8080 --add-host "contoso" <user>@192.0.2.20 tmp/key
 ///
-/// - `--hub-url URL` saves the todo server address; the API token comes from the `TODO_API_TOKEN`
-///   environment variable (it stays out of the process list), or `--hub-token TOKEN` (deprecated:
-///   an argument is visible to every process on the machine).
+/// - `--hub-url URL` saves the todo server address; the API token comes from the
+///   `AI_TODO_INSTALL_TOKEN` environment variable (it stays out of the process list), or
+///   `--hub-token TOKEN` (deprecated: an argument is visible to every process on the machine).
+///   `TODO_API_TOKEN` is ignored, as in install.sh: shells export it for other tools.
 /// - Each host goes through `HostRepository`, so the key lands in the app's own Keychain item
 ///   exactly as if it had been chosen in the editor. A host that already exists (same user,
 ///   hostname and port) gets its key replaced instead of being duplicated.
@@ -52,10 +53,11 @@ enum HostProvisioning {
         return arguments[index + 1]
     }
 
-    /// `--hub-token` wins when given; otherwise the `TODO_API_TOKEN` environment variable.
+    /// `--hub-token` wins when given; otherwise the `AI_TODO_INSTALL_TOKEN` environment variable
+    /// (never `TODO_API_TOKEN`, which shells and MCP sessions export).
     static func hubToken(in arguments: [String], environment: [String: String]) -> String? {
         if let token = value(after: "--hub-token", in: arguments) { return token }
-        guard let token = environment["TODO_API_TOKEN"], !token.isEmpty else { return nil }
+        guard let token = environment["AI_TODO_INSTALL_TOKEN"], !token.isEmpty else { return nil }
         return token
     }
 

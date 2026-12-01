@@ -5502,15 +5502,18 @@ rm -f "${GUARD_BIN}/mv" "${GUARD_BIN}/chmod"
 pass "conf rewrite creates its temp file with mode 600 even under a 022 umask"
 
 # The token can come from the environment, so it need not be an argument visible in `ps`; --token wins.
-TODO_API_TOKEN=envtok "$INSTALL" >/dev/null
-grep -qx "TODO_API_TOKEN='envtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "TODO_API_TOKEN from the environment was not written: $(cat "${HOME}/.ai-remote/todo-hub.conf")"
+AI_TODO_INSTALL_TOKEN=envtok "$INSTALL" >/dev/null
+grep -qx "TODO_API_TOKEN='envtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "AI_TODO_INSTALL_TOKEN from the environment was not written: $(cat "${HOME}/.ai-remote/todo-hub.conf")"
 grep -qx "TODO_HUB_URL='http://hub:8080'" "${HOME}/.ai-remote/todo-hub.conf" || fail "hub URL lost when the token came from the environment"
-TODO_API_TOKEN=envtok "$INSTALL" --token argtok >/dev/null
-grep -qx "TODO_API_TOKEN='argtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "--token did not win over TODO_API_TOKEN"
-TODO_API_TOKEN=envtok "$INSTALL" --dry-run --hub-url http://dry:1 >/dev/null
+AI_TODO_INSTALL_TOKEN=envtok "$INSTALL" --token argtok >/dev/null
+grep -qx "TODO_API_TOKEN='argtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "--token did not win over AI_TODO_INSTALL_TOKEN"
+AI_TODO_INSTALL_TOKEN=envtok "$INSTALL" --dry-run --hub-url http://dry:1 >/dev/null
 grep -qx "TODO_API_TOKEN='argtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "a dry run wrote the environment token"
+# An exported TODO_API_TOKEN (shells, MCP sessions' ~/.ai-remote/mcp/env) is never written back.
+TODO_API_TOKEN=exported "$INSTALL" >/dev/null
+grep -qx "TODO_API_TOKEN='argtok'" "${HOME}/.ai-remote/todo-hub.conf" || fail "an exported TODO_API_TOKEN was written into the conf: $(cat "${HOME}/.ai-remote/todo-hub.conf")"
 "$INSTALL" --token newtok >/dev/null
-pass "install.sh reads TODO_API_TOKEN when --token is not given; --token wins"
+pass "install.sh reads AI_TODO_INSTALL_TOKEN when --token is not given; --token wins; an exported TODO_API_TOKEN is ignored"
 
 OUR_NOTIFY="notify = [\"${HOME}/.ai-remote/bin/ai-todo-codex-notify\"]"
 [[ -x "${HOME}/.ai-remote/bin/ai-todo-codex-notify" ]] || fail "ai-todo-codex-notify not installed"
