@@ -7,7 +7,7 @@ TODO_HEALTH_URL="${TODO_HEALTH_URL:-http://127.0.0.1:8080/api/health}"
 TODO_SYSTEMCTL="${TODO_SYSTEMCTL:-systemctl}"
 KEEP_RELEASES="${KEEP_RELEASES:-3}"
 TODO_HEALTH_ATTEMPTS="${TODO_HEALTH_ATTEMPTS:-60}"
-TODO_ALLOWED_SIGNERS="${TODO_ALLOWED_SIGNERS:-/opt/todo/allowed_signers}"
+TODO_RELEASE_PUBKEY="${TODO_RELEASE_PUBKEY:-/opt/todo/release-signing.pem}"
 
 mkdir -p "$TODO_ROOT/releases" "$TODO_ROOT/data"
 
@@ -56,16 +56,19 @@ curl -fsSL "$TODO_RELEASE_BASE/todo-pi.tar.gz" -o "$workdir/todo-pi.tar.gz"
 # Install only a tarball signed by the release key. Anyone who can write to the release page can
 # swap the tarball; only the holder of the signing key can make a matching signature. Verify
 # before extracting anything.
-if [[ ! -f "$TODO_ALLOWED_SIGNERS" ]]; then
-  echo "no allowed_signers file at $TODO_ALLOWED_SIGNERS; refusing to install an unverified release" >&2
+if [[ ! -f "$TODO_RELEASE_PUBKEY" ]]; then
+  echo "no release signing key at $TODO_RELEASE_PUBKEY, cannot check the signature; refusing to install an unverified release" >&2
   exit 1
 fi
 if ! curl -fsSL "$TODO_RELEASE_BASE/todo-pi.tar.gz.sig" -o "$workdir/todo-pi.tar.gz.sig"; then
   echo "release has no signature (todo-pi.tar.gz.sig); refusing to install" >&2
   exit 1
 fi
-if ! ssh-keygen -Y verify -f "$TODO_ALLOWED_SIGNERS" -I todo-release -n todo-pi \
-  -s "$workdir/todo-pi.tar.gz.sig" < "$workdir/todo-pi.tar.gz" >/dev/null 2>&1; then
+# openssl 1.1.1 (Raspbian Buster) has no Ed25519 one-shot verify and ssh-keygen 7.9 has no -Y,
+# so the key is EC P-256 and the check is dgst -sha256. stdout ("Verified OK") is dropped;
+# stderr stays so the journal says why a check failed.
+if ! openssl dgst -sha256 -verify "$TODO_RELEASE_PUBKEY" -signature "$workdir/todo-pi.tar.gz.sig" \
+  "$workdir/todo-pi.tar.gz" >/dev/null; then
   echo "release signature check failed; refusing to install" >&2
   exit 1
 fi
