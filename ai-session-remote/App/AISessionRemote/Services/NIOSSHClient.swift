@@ -4,33 +4,76 @@ import Foundation
 import NIOCore
 import NIOSSH
 
-/// Trust-on-first-use host key store backed by `UserDefaults`.
+/// Where the trusted host-key fingerprints (host id -> fingerprint) live.
 ///
-/// v1 stopgap per the plan: a `UserDefaults` restore-from-backup (or a compromised device)
-/// could silently carry over or replace a trusted fingerprint, and there's no UI yet to let a
-/// user review or reset a host's stored fingerprint. A hardened version should move this into
-/// the Keychain (like `KeychainPrivateKeyStore`) so it can't be edited outside the app sandbox
-/// as easily, and should expose "forget this host" in the UI.
+/// Both calls throw so a Keychain failure is never mistaken for "no pins": `load` returns an
+/// empty map only when nothing is stored yet.
+protocol HostKeyPinStorage {
+    func load() throws -> [String: String]
+    func save(_ map: [String: String]) throws
+}
+
+/// Keeps the whole pin map as one JSON-encoded generic-password Keychain item, using the same
+/// attributes as `KeychainPrivateKeyStore` (via `KeychainStringStore`): after-first-unlock,
+/// this device only, no iCloud sync, so the signed app's access never prompts. Unlike
+/// `UserDefaults`, other processes running as the user can't rewrite it.
+struct KeychainHostKeyPinStorage: HostKeyPinStorage {
+    static let service = "com.aisessionremote.sshHostKeyFingerprints"
+    /// Fixed account: there is one map for the whole app.
+    static let account = "pins"
+
+    private let store = KeychainStringStore(service: KeychainHostKeyPinStorage.service)
+
+    func load() throws -> [String: String] {
+        guard let json = try store.load(account: Self.account) else { return [:] }
+        guard let map = try? JSONDecoder().decode([String: String].self, from: Data(json.utf8)) else {
+            throw KeychainPrivateKeyStoreError.invalidData
+        }
+        return map
+    }
+
+    func save(_ map: [String: String]) throws {
+        let data = try JSONEncoder().encode(map)
+        try store.save(account: Self.account, value: String(decoding: data, as: UTF8.self))
+    }
+}
+
+/// Trust-on-first-use host key store. Pins live in the Keychain (`HostKeyPinStorage`); pins an
+/// older build kept in `UserDefaults` are moved over the first time the store is used.
+///
+/// There's still no UI to review a host's fingerprint; `forget(hostID:)` backs "Forget host key".
 public struct TOFUHostKeyStore: @unchecked Sendable {
     private static let defaultsKey = "com.aisessionremote.sshHostKeyFingerprints"
+    /// Serializes the read-modify-write of the pin map across store instances.
+    private static let lock = NSLock()
 
-    private let defaults: UserDefaults
+    private let storage: HostKeyPinStorage
+    private let legacyDefaults: UserDefaults
 
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    init(storage: HostKeyPinStorage = KeychainHostKeyPinStorage(), legacyDefaults: UserDefaults = .standard) {
+        self.storage = storage
+        self.legacyDefaults = legacyDefaults
     }
 
     /// Returns `true` if `publicKey` matches the fingerprint already stored for `hostID`, or
-    /// records it as trusted if this is the first time `hostID` has been seen.
+    /// records it as trusted if this is the first time `hostID` has been seen. Fails closed
+    /// (`false`) when the pins can't be read or a first-seen pin can't be saved.
     public func evaluate(hostID: String, publicKey: NIOSSHPublicKey) -> Bool {
         let fingerprint = fingerprint(of: publicKey)
-        var map = storedFingerprints()
-        if let existing = map[hostID] {
-            return existing == fingerprint
+        return Self.lock.withLock {
+            do {
+                var map = try storedFingerprints()
+                if let existing = map[hostID] {
+                    return existing == fingerprint
+                }
+                map[hostID] = fingerprint
+                try storage.save(map)
+                return true
+            } catch {
+                NSLog("TOFUHostKeyStore: host key pins unavailable, refusing %@: %@", hostID, "\(error)")
+                return false
+            }
         }
-        map[hostID] = fingerprint
-        defaults.set(map, forKey: Self.defaultsKey)
-        return true
     }
 
     public func fingerprint(of publicKey: NIOSSHPublicKey) -> String {
@@ -45,13 +88,35 @@ public struct TOFUHostKeyStore: @unchecked Sendable {
     /// legitimately changed.
     public func forget(hostID: String) {
         SSHSignInRecord.clear(hostID: hostID)
-        var map = storedFingerprints()
-        guard map.removeValue(forKey: hostID) != nil else { return }
-        defaults.set(map, forKey: Self.defaultsKey)
+        Self.lock.withLock {
+            do {
+                var map = try storedFingerprints()
+                guard map.removeValue(forKey: hostID) != nil else { return }
+                try storage.save(map)
+            } catch {
+                NSLog("TOFUHostKeyStore: could not forget %@: %@", hostID, "\(error)")
+            }
+        }
     }
 
-    private func storedFingerprints() -> [String: String] {
-        (defaults.dictionary(forKey: Self.defaultsKey) as? [String: String]) ?? [:]
+    /// Loads the pins, first moving any legacy `UserDefaults` pins into storage. Storage wins:
+    /// legacy pins are copied only when storage is empty, and the legacy key is removed only
+    /// once storage holds the data.
+    private func storedFingerprints() throws -> [String: String] {
+        let stored = try storage.load()
+        guard let legacy = legacyDefaults.object(forKey: Self.defaultsKey) else { return stored }
+        if stored.isEmpty, let pins = legacy as? [String: String], !pins.isEmpty {
+            do {
+                try storage.save(pins)
+            } catch {
+                NSLog("TOFUHostKeyStore: could not migrate legacy pins: %@", "\(error)")
+                return pins
+            }
+            legacyDefaults.removeObject(forKey: Self.defaultsKey)
+            return pins
+        }
+        legacyDefaults.removeObject(forKey: Self.defaultsKey)
+        return stored
     }
 }
 

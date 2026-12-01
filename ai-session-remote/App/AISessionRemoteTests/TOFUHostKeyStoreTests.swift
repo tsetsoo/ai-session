@@ -4,6 +4,23 @@ import XCTest
 
 @testable import AISessionRemote
 
+final class InMemoryHostKeyPinStorage: HostKeyPinStorage {
+    struct Failure: Error {}
+    private var map: [String: String] = [:]
+    var failLoads = false
+    var failSaves = false
+
+    func load() throws -> [String: String] {
+        if failLoads { throw Failure() }
+        return map
+    }
+
+    func save(_ map: [String: String]) throws {
+        if failSaves { throw Failure() }
+        self.map = map
+    }
+}
+
 final class TOFUHostKeyStoreTests: XCTestCase {
     private var suiteName: String!
     private var defaults: UserDefaults!
@@ -24,12 +41,12 @@ final class TOFUHostKeyStoreTests: XCTestCase {
     }
 
     func testFirstUseIsTrusted() {
-        let store = TOFUHostKeyStore(defaults: defaults)
+        let store = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: defaults)
         XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
     }
 
     func testSameKeyOnRepeatConnectionIsTrusted() {
-        let store = TOFUHostKeyStore(defaults: defaults)
+        let store = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: defaults)
         let key = randomPublicKey()
         XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: key))
         XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: key))
@@ -37,7 +54,7 @@ final class TOFUHostKeyStoreTests: XCTestCase {
     }
 
     func testMismatchedKeyIsRejected() {
-        let store = TOFUHostKeyStore(defaults: defaults)
+        let store = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: defaults)
         let first = randomPublicKey()
         let second = randomPublicKey()
         XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: first))
@@ -47,11 +64,62 @@ final class TOFUHostKeyStoreTests: XCTestCase {
     }
 
     func testDifferentHostIDsAreIndependent() {
-        let store = TOFUHostKeyStore(defaults: defaults)
+        let store = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: defaults)
         let a = randomPublicKey()
         let b = randomPublicKey()
         XCTAssertTrue(store.evaluate(hostID: "a.example:22", publicKey: a))
         XCTAssertTrue(store.evaluate(hostID: "b.example:22", publicKey: b))
         XCTAssertFalse(store.evaluate(hostID: "a.example:22", publicKey: b))
+    }
+
+    private let legacyKey = "com.aisessionremote.sshHostKeyFingerprints"
+
+    func testMigratesLegacyDefaultsIntoStorageAndRemovesTheDefaultsKey() throws {
+        let key = randomPublicKey()
+        let fingerprint = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: defaults)
+            .fingerprint(of: key)
+        defaults.set(["host:22": fingerprint], forKey: legacyKey)
+        let storage = InMemoryHostKeyPinStorage()
+        let store = TOFUHostKeyStore(storage: storage, legacyDefaults: defaults)
+
+        XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: key))
+        XCTAssertEqual(try storage.load(), ["host:22": fingerprint])
+        XCTAssertNil(defaults.object(forKey: legacyKey))
+        XCTAssertFalse(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
+    }
+
+    func testMigrationDoesNotOverwriteStoredPins() throws {
+        let storage = InMemoryHostKeyPinStorage()
+        try storage.save(["a:22": "stored"])
+        defaults.set(["a:22": "legacy", "b:22": "legacy-b"], forKey: legacyKey)
+        let store = TOFUHostKeyStore(storage: storage, legacyDefaults: defaults)
+
+        _ = store.evaluate(hostID: "a:22", publicKey: randomPublicKey())
+        XCTAssertEqual(try storage.load(), ["a:22": "stored"])
+        XCTAssertNil(defaults.object(forKey: legacyKey))
+    }
+
+    func testLegacyDefaultsKeptWhenSaveFails() {
+        defaults.set(["a:22": "legacy"], forKey: legacyKey)
+        let storage = InMemoryHostKeyPinStorage()
+        storage.failSaves = true
+        let store = TOFUHostKeyStore(storage: storage, legacyDefaults: defaults)
+
+        _ = store.evaluate(hostID: "a:22", publicKey: randomPublicKey())
+        XCTAssertNotNil(defaults.object(forKey: legacyKey))
+    }
+
+    func testFailsClosedWhenStorageCannotBeRead() {
+        let storage = InMemoryHostKeyPinStorage()
+        storage.failLoads = true
+        let store = TOFUHostKeyStore(storage: storage, legacyDefaults: defaults)
+        XCTAssertFalse(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
+    }
+
+    func testForgetRemovesThePin() {
+        let store = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: defaults)
+        XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
+        store.forget(hostID: "host:22")
+        XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
     }
 }
