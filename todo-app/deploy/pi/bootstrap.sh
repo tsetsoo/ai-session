@@ -7,7 +7,14 @@ REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 # /opt/todo, /opt/todo/releases, and the updater script are root-owned;
 # only /opt/todo/data (the sqlite db, owned by the todo.service user) is pi:pi.
 install -d -o root -g root -m 0755 /opt/todo /opt/todo/releases
-install -d -o pi -g pi -m 0755 /opt/todo/data
+install -d -o pi -g pi -m 0700 /opt/todo/data
+# The server refuses to start without TODO_API_TOKEN. Create the env file once; never overwrite it.
+install -d -o root -g pi -m 0750 /etc/todo
+if [ ! -e /etc/todo/todo.env ]; then
+  ( umask 027; printf 'TODO_API_TOKEN=%s\n' "$(openssl rand -hex 32)" > /etc/todo/todo.env )
+  chown root:pi /etc/todo/todo.env
+  chmod 0640 /etc/todo/todo.env
+fi
 install -o root -g root -m 0755 "$REPO_DIR/todo-update.sh" /opt/todo/todo-update.sh
 install -m 0644 "$REPO_DIR/todo.service" /etc/systemd/system/todo.service
 install -m 0644 "$REPO_DIR/todo-update.service" /etc/systemd/system/todo-update.service

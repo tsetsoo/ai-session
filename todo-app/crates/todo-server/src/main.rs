@@ -45,6 +45,21 @@ struct Args {
     /// Listen address
     #[arg(long, default_value = "0.0.0.0:8080")]
     addr: String,
+
+    /// Serve every route without authentication (local development only)
+    #[arg(long)]
+    insecure_no_auth: bool,
+}
+
+/// The server holds every todo, conversation and memory, so it won't start open by accident.
+fn check_auth_configured(has_token: bool, insecure: bool) -> Result<(), String> {
+    if has_token || insecure {
+        Ok(())
+    } else {
+        Err("TODO_API_TOKEN is not set, so the API would be open to anyone who can reach it. \
+             Set TODO_API_TOKEN, or pass --insecure-no-auth to run without authentication."
+            .to_string())
+    }
 }
 
 /// Every `/api` route. Order matters where a literal segment shares a position with a
@@ -225,13 +240,18 @@ async fn main() -> std::io::Result<()> {
 
     let api_token = auth::ApiToken::from_env();
     let scoped_tokens = auth::ScopedTokens::from_env(&api_token)?;
+    let has_token = api_token.0.is_some() || scoped_tokens.is_configured();
+    if let Err(message) = check_auth_configured(has_token, args.insecure_no_auth) {
+        eprintln!("{message}");
+        std::process::exit(2);
+    }
 
     println!("Initializing database at: {}", args.db);
     let pool = db::init_pool(&args.db);
     let broadcaster = broadcast::Broadcaster::new();
     println!(
         "API token auth: {}",
-        if api_token.0.is_some() || scoped_tokens.is_configured() { "enabled" } else { "disabled (set TODO_API_TOKEN to enable)" }
+        if has_token { "enabled" } else { "disabled (--insecure-no-auth)" }
     );
 
     // Push notifications. The only outbound calls this server makes: HTTPS to Apple's APNs.
@@ -298,4 +318,21 @@ async fn main() -> std::io::Result<()> {
     .bind(&args.addr)?
     .run()
     .await
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::check_auth_configured;
+
+    #[test]
+    fn refuses_to_start_without_a_token() {
+        let err = check_auth_configured(false, false).unwrap_err();
+        assert!(err.contains("TODO_API_TOKEN"), "{err}");
+    }
+
+    #[test]
+    fn starts_with_a_token_or_the_explicit_opt_out() {
+        assert!(check_auth_configured(false, true).is_ok());
+        assert!(check_auth_configured(true, false).is_ok());
+    }
 }
