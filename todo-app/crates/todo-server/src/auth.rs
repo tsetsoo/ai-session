@@ -198,7 +198,7 @@ fn helper_route(method: &actix_web::http::Method, path: &str) -> bool {
         (&Method::PUT, ["", "api", "projects", id, "updates" | "weekly", day]) => !id.is_empty() && !day.is_empty(),
         (&Method::PUT, ["", "api", "conversations", id, "session"])
         | (&Method::POST, ["", "api", "runs", id, "claim" | "wait" | "start" | "finish" | "report"])
-        | (&Method::POST, ["", "api", "watch", "runs", id, "handoff-nudge" | "context" | "resolve" | "outcome" | "checkpoint"])
+        | (&Method::POST, ["", "api", "watch", "runs", id, "handoff-nudge" | "context" | "resolve" | "outcome" | "checkpoint" | "release" | "overwhelmed"])
         | (&Method::POST, ["", "api", "watch", "issues", id, "resolve-result"])
         | (&Method::PUT, ["", "api", "computers", id, "watchers" | "job-templates" | "tools" | "health"]) => !id.is_empty(),
         _ => false,
@@ -663,8 +663,15 @@ mod tests {
             (SPREAD, "/api/watch/runs/r1/resolve", key.clone(), 404),
             (SPREAD, "/api/watch/runs/r1/checkpoint", serde_json::json!({"key": "mine", "note": "x"}), 404),
             (MAC, "/api/watch/runs/missing/outcome", outcome.clone(), 404),
+            (SPREAD, "/api/watch/runs/r1/release", serde_json::json!({"keys": ["mine"]}), 404),
+            (SPREAD, "/api/watch/runs/r1/overwhelmed", serde_json::json!({"why": "x"}), 404),
+            (MAC, "/api/watch/runs/missing/release", serde_json::json!({"keys": ["mine"]}), 404),
             (MAC, "/api/watch/runs/r1/context", key.clone(), 200),
+            (MAC, "/api/watch/runs/r1/checkpoint", serde_json::json!({"key": "mine", "note": "x"}), 404),
+            (MAC, "/api/watch/runs/r1/overwhelmed", serde_json::json!({"why": "too many"}), 200),
             (MAC, "/api/watch/runs/r1/outcome", outcome, 200),
+            (MAC, "/api/watch/runs/r1/resolve", key.clone(), 200),
+            (MAC, "/api/watch/runs/r1/release", serde_json::json!({"keys": ["mine"]}), 200),
         ] {
             assert_eq!(test::call_service(&app, call(token, Method::POST, path, body)).await.status(), status, "{path}");
         }
