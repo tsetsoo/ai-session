@@ -164,6 +164,9 @@ final class LocalClipboardTerminalView: TerminalView {
 final class TerminalClickGate: NSView {
     let terminalView: TerminalView
     var beforeGridResize: (() -> Void)?
+    /// A key, click, drag or scroll for this terminal's window (see `TerminalClipboard`).
+    var onUserInput: (() -> Void)?
+    private var inputMonitor: Any?
     private var coverView: NSView?
     private var passesThrough = false
 
@@ -178,6 +181,30 @@ final class TerminalClickGate: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    deinit {
+        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+        inputMonitor = nil
+        guard window != nil else { return }
+        let mask: NSEvent.EventTypeMask = [
+            .keyDown, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+            .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .scrollWheel,
+        ]
+        inputMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            if event.type == .keyDown {
+                if self.window?.firstResponder === self.terminalView { self.onUserInput?() }
+            } else if self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
+                self.onUserInput?()
+            }
+            return event
+        }
+    }
 
     func apply(_ target: TerminalHitTarget, cover: NSView? = nil) {
         switch target {
@@ -274,6 +301,7 @@ private struct TerminalContainerView: NSViewRepresentable {
         coordinator.attach(to: view)
         let gate = TerminalClickGate(terminalView: view)
         gate.beforeGridResize = { [weak coordinator] in coordinator?.flushHeldOutput() }
+        gate.onUserInput = { [weak coordinator] in coordinator?.noteUserInputEvent() }
         updateCover(gate, context: context)
         return gate
     }
@@ -312,6 +340,7 @@ private struct TerminalContainerView: UIViewRepresentable {
         // The surface docks `KeyBar` instead of SwiftTerm's `TerminalAccessory`.
         view.inputAccessoryView = UIView(frame: .zero)
         view.onPastePhoto = { [weak coordinator] in coordinator?.pastePhotoFromClipboard() ?? false }
+        view.onTouch = { [weak coordinator] in coordinator?.noteUserInputEvent() }
         TerminalAppearance.apply(to: view, palette: palette, fontSize: fontSize)
         coordinator.setPalette(palette)
         view.setGridVisible(showsGrid)
