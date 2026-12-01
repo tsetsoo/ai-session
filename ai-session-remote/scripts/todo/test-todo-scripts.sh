@@ -4532,6 +4532,7 @@ AI_TODO_REVIEW_CLAUDE_BIN="$RR_CLAUDE" "$REVIEW" run "$RR_REPO" --from "$rr_from
 [[ ! -e "${AI_TODO_REVIEW_RUNS_DIR}/run-3/tree" ]] || fail "run-3 left its export"
 grep -qx "${SANDBOX}/rr-notes" "${AI_TODO_REVIEW_RUNS_DIR}/claude.args" || fail "context folder not added: $(cat "${AI_TODO_REVIEW_RUNS_DIR}/claude.args")"
 [[ "$(rr_git status --porcelain)" == " M sub/f.txt" && -z "$(rr_git worktree list | sed 1d)" ]] || fail "run touched the repository"
+[[ "$(stat -f %Lp "${AI_TODO_REVIEW_RUNS_DIR}/run-3" 2>/dev/null || stat -c %a "${AI_TODO_REVIEW_RUNS_DIR}/run-3")" == "700" ]] || fail "run-3 folder is not mode 700 (the exported tree and request are private)"
 # Cancel stops the reviewer and keeps the state cancelled.
 RR_SLEEP=30 AI_TODO_REVIEW_CLAUDE_BIN="$RR_CLAUDE" "$REVIEW" run "$RR_REPO" --from "$rr_from" --to "$rr_to" --tool claude --id run-4 >/dev/null
 for _ in $(seq 1 50); do [[ -s "${AI_TODO_REVIEW_RUNS_DIR}/claude.prompt" ]] && grep -q run-4 "${AI_TODO_REVIEW_RUNS_DIR}/claude.prompt" && break; sleep 0.1; done
