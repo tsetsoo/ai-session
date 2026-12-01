@@ -13,11 +13,11 @@ use todo_shared::{
 };
 use uuid::Uuid;
 
-use crate::auth::{forbidden, RequestHelper};
+use crate::auth::{helper_body_allows, RequestHelper};
 use crate::broadcast::Broadcaster;
 use crate::conversations::{bad_request, not_found, server_error};
 use crate::db::DbPool;
-use crate::projects::project_exists;
+use crate::projects::{project_exists, project_on_computer};
 
 const MAX_TITLE: usize = 200;
 const MAX_NOTES: usize = 4000;
@@ -118,16 +118,23 @@ fn checked(text: &str, max: usize, what: &str, required: bool) -> Result<String,
     Ok(text.to_string())
 }
 
-pub(crate) fn list_ideas_db(conn: &Connection, project_id: Option<&str>, status: Option<&str>, pending: bool) -> rusqlite::Result<Vec<Idea>> {
+pub(crate) fn list_ideas_db(
+    conn: &Connection,
+    project_id: Option<&str>,
+    status: Option<&str>,
+    pending: bool,
+    computer: Option<&str>,
+) -> rusqlite::Result<Vec<Idea>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {IDEA_COLS} FROM ideas
          WHERE (?1 IS NULL OR project_id = ?1) AND (?2 IS NULL OR status = ?2) AND pending = ?3
+           AND (?4 IS NULL OR project_id IN (SELECT id FROM projects WHERE computer_id = ?4))
          ORDER BY starred DESC,
                   CASE status WHEN 'new' THEN 0 WHEN 'researching' THEN 1 WHEN 'researched' THEN 2 ELSE 3 END,
                   created_at DESC, rowid DESC
          LIMIT {MAX_LIST}"
     ))?;
-    let rows = stmt.query_map(params![project_id, status, pending], row_to_idea)?;
+    let rows = stmt.query_map(params![project_id, status, pending, computer], row_to_idea)?;
     let mut ideas: Vec<Idea> = rows.collect::<rusqlite::Result<_>>()?;
     let mut attempts = attempts_by_idea(conn, None)?;
     for idea in &mut ideas {
@@ -405,11 +412,6 @@ macro_rules! conn {
     };
 }
 
-/// Whether the project exists and is on this computer (a helper token's own).
-fn project_on_computer(conn: &Connection, project_id: &str, computer_id: &str) -> rusqlite::Result<bool> {
-    conn.prepare("SELECT 1 FROM projects WHERE id = ?1 AND computer_id = ?2")?.exists(params![project_id, computer_id])
-}
-
 pub async fn list_ideas(
     pool: web::Data<DbPool>,
     query: web::Query<std::collections::HashMap<String, String>>,
@@ -425,19 +427,8 @@ pub async fn list_ideas(
             Err(e) => return server_error(e),
         }
     }
-    match list_ideas_db(&conn, project, query.get("status").map(String::as_str), pending) {
-        Ok(mut ideas) => {
-            if let (Some(helper), None) = (&helper, project) {
-                let own = conn
-                    .prepare("SELECT id FROM projects WHERE computer_id = ?1")
-                    .and_then(|mut stmt| stmt.query_map(params![helper.0], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>());
-                match own {
-                    Ok(own) => ideas.retain(|idea| own.contains(&idea.project_id)),
-                    Err(e) => return server_error(e),
-                }
-            }
-            HttpResponse::Ok().json(ideas)
-        }
+    match list_ideas_db(&conn, project, query.get("status").map(String::as_str), pending, helper.as_ref().map(|h| h.0.as_str())) {
+        Ok(ideas) => HttpResponse::Ok().json(ideas),
         Err(e) => server_error(e),
     }
 }
@@ -472,14 +463,16 @@ pub async fn create_idea(
 pub async fn update_idea(
     pool: web::Data<DbPool>,
     path: web::Path<String>,
-    body: web::Json<UpdateIdeaRequest>,
+    body: web::Json<serde_json::Value>,
     broadcaster: web::Data<Broadcaster>,
     helper: RequestHelper,
 ) -> HttpResponse {
     let conn = conn!(pool);
+    let body = body.into_inner();
     if let Some(helper) = &helper {
-        if body.pending.is_some() {
-            return forbidden("Helper token cannot approve ideas");
+        // An agent saves findings; the idea's own words and status are the user's.
+        if let Err(response) = helper_body_allows(&body, &["findings", "attempt"]) {
+            return response;
         }
         let own: rusqlite::Result<bool> = conn
             .prepare("SELECT 1 FROM ideas i JOIN projects p ON p.id = i.project_id WHERE i.id = ?1 AND p.computer_id = ?2")
@@ -490,7 +483,11 @@ pub async fn update_idea(
             Err(e) => return server_error(e),
         }
     }
-    match update_idea_db(&conn, &path, &body) {
+    let req: UpdateIdeaRequest = match serde_json::from_value(body) {
+        Ok(req) => req,
+        Err(e) => return bad_request(&format!("bad idea update: {e}")),
+    };
+    match update_idea_db(&conn, &path, &req) {
         Ok(idea) => {
             broadcaster.send();
             HttpResponse::Ok().json(idea)
@@ -938,13 +935,27 @@ mod tests {
         seed(&pool.get().unwrap());
         let (_, v) = post(&pool, "/api/ideas", json!({"project_id": "pa", "title": "Proposed", "pending": true, "source": "agent"})).await;
         let uri = format!("/api/ideas/{}", v["id"].as_str().unwrap());
-        for body in [json!({"pending": false}), json!({"pending": true, "findings": "x"})] {
+        for body in [json!({"pending": false}), json!({"pending": true, "findings": "x"}), json!({"pending": null})] {
             let (status, _) = call_as(&pool, Some("mac"), Method::PATCH, &uri, Some(body)).await;
             assert_eq!(status, StatusCode::FORBIDDEN);
         }
         assert_eq!(pending_of(&pool.get().unwrap(), v["id"].as_str().unwrap()).0, true);
-        let (status, v) = call_as(&pool, Some("mac"), Method::PATCH, &uri, Some(json!({"findings": "Found it"}))).await;
+        let (status, v) = call_as(&pool, Some("mac"), Method::PATCH, &uri, Some(json!({"findings": "Found it", "attempt": "r1"}))).await;
         assert_eq!((status, &v["findings"]), (StatusCode::OK, &json!("Found it")));
+    }
+
+    #[actix_web::test]
+    async fn helper_cannot_edit_an_approved_idea() {
+        let (_db, pool) = pool("ideas-helper");
+        seed(&pool.get().unwrap());
+        let v = idea(&pool, "Approved").await;
+        let uri = format!("/api/ideas/{}", v["id"].as_str().unwrap());
+        for body in [json!({"title": "New prompt"}), json!({"title": null}), json!({"notes": "x"}), json!({"status": "new"}), json!({"starred": true})] {
+            let (status, _) = call_as(&pool, Some("mac"), Method::PATCH, &uri, Some(body.clone())).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        }
+        let (_, now) = get(&pool, "/api/ideas?project_id=pa").await;
+        assert_eq!((&now[0]["title"], &now[0]["status"], &now[0]["starred"]), (&json!("Approved"), &json!("new"), &json!(false)));
     }
 
     #[actix_web::test]

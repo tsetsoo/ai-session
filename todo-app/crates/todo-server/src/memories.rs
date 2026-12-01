@@ -7,7 +7,7 @@
 use unicode_normalization::UnicodeNormalization;
 use std::collections::HashSet;
 
-use crate::auth::{authorize_helper_computer, forbidden, RequestHelper};
+use crate::auth::{authorize_helper_computer, forbidden, helper_body_allows, RequestHelper};
 use actix_web::{web, HttpResponse};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -756,15 +756,24 @@ pub async fn create_memory(
     let mut req = body.into_inner();
     if let Some(helper) = &helper {
         let foreign = req.computer_id.as_deref().map(str::trim).is_some_and(|id| !id.is_empty() && id != helper.0);
-        let project_ok = match req.project_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
-            Some(project) => conn
-                .prepare("SELECT 1 FROM projects WHERE id = ?1 AND computer_id = ?2")
-                .and_then(|mut stmt| stmt.exists(params![project, helper.0])),
-            None => Ok(true),
-        };
-        match project_ok {
+        let project = req.project_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+        let todo = req.todo_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+        let allowed = (|| -> rusqlite::Result<bool> {
+            let project_ok = match project {
+                Some(project) => crate::projects::project_on_computer(&conn, project, &helper.0)?,
+                None => true,
+            };
+            let todo_ok = match todo {
+                Some(todo) => conn
+                    .prepare("SELECT 1 FROM todos t JOIN projects p ON p.id = t.project_id WHERE t.id = ?1 AND p.computer_id = ?2")?
+                    .exists(params![todo, helper.0])?,
+                None => true,
+            };
+            Ok(project_ok && todo_ok)
+        })();
+        match allowed {
             Ok(true) if !foreign => {}
-            Ok(_) => return not_found("Project or computer not found"),
+            Ok(_) => return not_found("Project, todo or computer not found"),
             Err(e) => return server_error(e),
         }
         // An agent's memory waits for the user's OK, unpinned, whatever the body says.
@@ -828,7 +837,7 @@ pub async fn import_memories(
 pub async fn update_memory(
     pool: web::Data<DbPool>,
     path: web::Path<String>,
-    body: web::Json<UpdateMemoryRequest>,
+    body: web::Json<serde_json::Value>,
     broadcaster: web::Data<Broadcaster>,
     helper: RequestHelper,
 ) -> HttpResponse {
@@ -837,10 +846,16 @@ pub async fn update_memory(
         Err(e) => return server_error(e),
     };
     let id = path.into_inner();
-    let mut req = body.into_inner();
+    let body = body.into_inner();
     if let Some(helper) = &helper {
-        if req.pending.is_some() || req.pinned.is_some() {
-            return forbidden("Helper token cannot approve or pin memories");
+        // The memory gardener's two changes only: archive, or reword (which needs approval again).
+        if let Err(response) = helper_body_allows(&body, &["text", "archived", "archived_reason", "by_gardener"]) {
+            return response;
+        }
+        if body.get("by_gardener") != Some(&serde_json::Value::Bool(true))
+            || body.get("archived").is_some_and(|v| *v != serde_json::Value::Bool(true))
+        {
+            return forbidden("Helper token may only make the gardener's changes");
         }
         let own: rusqlite::Result<bool> = conn
             .prepare(
@@ -853,10 +868,14 @@ pub async fn update_memory(
             Ok(false) => return not_found("Memory not found"),
             Err(e) => return server_error(e),
         }
-        // A reworded memory is the agent's again: the user approves it afresh.
-        if req.text.is_some() {
-            req.pending = Some(true);
-        }
+    }
+    let mut req: UpdateMemoryRequest = match serde_json::from_value(body) {
+        Ok(req) => req,
+        Err(e) => return bad_request(&format!("bad memory update: {e}")),
+    };
+    // A reworded memory is the agent's again: the user approves it afresh.
+    if helper.is_some() && req.text.is_some() {
+        req.pending = Some(true);
     }
     match update_memory_db(&conn, &id, &req) {
         Ok(m) => {
@@ -1643,7 +1662,7 @@ mod tests {
             Some(json!({"archived": true, "archived_reason": "retired", "by_gardener": true}))).await;
         assert_eq!((status, &m["archived"], &m["pending"]), (StatusCode::OK, &json!(true), &json!(false)));
         // Another computer's memory is 404.
-        let (status, _) = call_as(&pool, Some("spread"), Method::PATCH, &format!("/api/memories/{id}"), Some(json!({"text": "Nope"}))).await;
+        let (status, _) = call_as(&pool, Some("spread"), Method::PATCH, &format!("/api/memories/{id}"), Some(json!({"text": "Nope", "by_gardener": true}))).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
@@ -1652,7 +1671,7 @@ mod tests {
         let (_db, pool) = pool("mem-helper");
         seed(&pool.get().unwrap());
         let id = own_memory(&pool).await;
-        for body in [json!({"pending": false}), json!({"pending": true}), json!({"pinned": true}), json!({"pinned": false, "text": "x y z"})] {
+        for body in [json!({"pending": false}), json!({"pending": true}), json!({"pending": null}), json!({"pinned": true}), json!({"pinned": false, "text": "x y z"})] {
             let (status, _) = call_as(&pool, Some("mac"), Method::PATCH, &format!("/api/memories/{id}"), Some(body)).await;
             assert_eq!(status, StatusCode::FORBIDDEN);
         }
@@ -1672,5 +1691,46 @@ mod tests {
         let (status, m) = call_as(&pool, None, Method::PATCH, &format!("/api/memories/{id}"),
             Some(json!({"text": "Reworded by hand", "pinned": false}))).await;
         assert_eq!((status, &m["pending"], &m["pinned"]), (StatusCode::OK, &json!(false), &json!(false)));
+    }
+
+    #[actix_web::test]
+    async fn helper_memory_patch_is_deny_by_default() {
+        let (_db, pool) = pool("mem-helper");
+        seed(&pool.get().unwrap());
+        let id = own_memory(&pool).await;
+        pool.get().unwrap().execute("UPDATE memories SET source = 'agent' WHERE id = ?1", [&id]).unwrap();
+        let uri = format!("/api/memories/{id}");
+        for body in [
+            json!({"project_id": "ps", "by_gardener": true}),
+            json!({"project_id": null, "by_gardener": true}),
+            json!({"kind": "decision", "by_gardener": true}),
+            json!({"files": ["a"], "by_gardener": true}),
+            json!({"archived": false, "by_gardener": true}),
+            json!({"archived": true, "archived_reason": "retired"}),
+            json!({"archived": true, "archived_reason": "retired", "by_gardener": false}),
+            json!({"text": "No gardener flag"}),
+        ] {
+            let (status, _) = call_as(&pool, Some("mac"), Method::PATCH, &uri, Some(body.clone())).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        }
+        let conn = pool.get().unwrap();
+        let row: (Option<String>, String, bool, String) =
+            conn.query_row("SELECT project_id, kind, archived, text FROM memories WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!(row, (Some("pa".to_string()), "gotcha".to_string(), false, "Approved fact".to_string()));
+        let (status, _) = call_as(&pool, Some("mac"), Method::PATCH, &uri, Some(json!({"archived": true, "archived_reason": "retired", "by_gardener": true}))).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[actix_web::test]
+    async fn helper_memory_for_other_computers_todo_is_404() {
+        let (_db, pool) = pool("mem-helper");
+        {
+            let conn = pool.get().unwrap();
+            seed(&conn);
+            conn.execute_batch("INSERT INTO todos (id, title, project_id) VALUES ('tm', 'mac todo', 'pa'), ('ts', 'spread todo', 'ps');").unwrap();
+        }
+        let create = |todo: &'static str| call_as(&pool, Some("mac"), Method::POST, "/api/memories", Some(json!({"kind": "gotcha", "text": "About a todo", "todo_id": todo})));
+        assert_eq!(create("ts").await.0, StatusCode::NOT_FOUND);
+        assert_eq!(create("tm").await.0, StatusCode::CREATED);
     }
 }
