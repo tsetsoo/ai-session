@@ -384,7 +384,10 @@ PROFILE
   cat <<'PROFILE'
 ; The project folder itself can't be made, removed or renamed, and its memory (loaded into
 ; later sessions) can't be made, written, or replaced by renaming something into place.
+; Nor the worker's own temp folder (the launcher makes it): renamed away and replaced by a
+; symlink, it would point the launcher's unsandboxed cache cleanup at another folder.
 (deny file-write*
+  (literal (string-append (param "RUNTIME") "/scrape-worker-tmp/" (param "RUNTIME_KEY")))
   (literal (param "PROJECT"))
   (subpath (string-append (param "PROJECT") "/memory")))
 (deny network-outbound (remote unix-socket))
@@ -557,6 +560,26 @@ print(name)
 ' "$1"
 }
 
+# The worker temp folder for <key> (RUNTIME/scrape-worker-tmp/<key>), printed only when it is
+# a real folder (not a symlink) whose real path is exactly that, under the real HOME. Workers
+# write inside it, so every unsandboxed rm, mkdir or copy there checks this first; anything
+# else is logged and left alone.
+worker_temp_checked() { # <key>
+  wt_base="$HOME/.ai-remote/status-state/scrape-worker-tmp"
+  wt_dir="$wt_base/$1"
+  if [ -L "$wt_dir" ] || [ ! -d "$wt_dir" ]; then
+    [ ! -L "$wt_dir" ] || echo "ai-todo-open: worker temp folder is a symlink, left alone: $wt_dir" >&2
+    return 1
+  fi
+  wt_real_base=$(cd "$wt_base" 2>/dev/null && pwd -P) || return 1
+  wt_real=$(cd "$wt_dir" 2>/dev/null && pwd -P) || return 1
+  if [ "$wt_real" != "$wt_real_base/$1" ]; then
+    echo "ai-todo-open: worker temp folder resolves elsewhere, left alone: $wt_dir" >&2
+    return 1
+  fi
+  printf '%s\n' "$wt_real"
+}
+
 sweep_worker_confs() {
   for conf in "$HOME/.ai-remote/read-only-workers/"*.hub.conf "$HOME/.ai-remote/guarded-workers/"*.hub.conf; do
     [ -f "$conf" ] || continue
@@ -568,9 +591,14 @@ sweep_worker_confs() {
     printf '%s\n' "$conf_slug" | LC_ALL=C grep -Eqx 'todo-[a-z0-9-]+' || continue
     tmux_cmd has-session -t "=ai/$conf_tool/$conf_slug" 2>/dev/null && continue
     rm -f "$conf"
-    # And its per-run tool caches (see worker_caches).
+    # And its per-run tool caches (see worker_caches), only inside a checked temp folder.
     conf_key=$(printf '%s' "ai/$conf_tool/$conf_slug" | shasum -a 256 | cut -c1-12)
-    rm -rf "$HOME/.ai-remote/status-state/scrape-worker-tmp/$conf_key/caches"
+    conf_temp=$(worker_temp_checked "$conf_key") || continue
+    if [ -L "$conf_temp/caches" ]; then
+      echo "ai-todo-open: worker caches folder is a symlink, left alone: $conf_temp/caches" >&2
+      continue
+    fi
+    rm -rf "$conf_temp/caches"
   done
 }
 if [ "${sweep_worker_confs:-0}" = 1 ]; then
@@ -1321,7 +1349,12 @@ if [ -n "$worker_mode" ]; then
   # This session's key: its Codex socket and records under RUNTIME/r, and its own temp folder.
   worker_key=$(printf '%s' "$name" | shasum -a 256 | cut -c1-12)
   worker_temp="$worker_runtime/scrape-worker-tmp/$worker_key"
+  # A symlink left in its place is never followed (mkdir -p would, and so would the cache
+  # reset below): refuse the start.
+  [ ! -L "$worker_temp" ] || { echo "The $worker_label's temp folder is a symlink: $worker_temp" >&2; exit 90; }
   (umask 077; mkdir -p "$worker_temp")
+  worker_temp_checked "$worker_key" >/dev/null ||
+    { echo "The $worker_label's temp folder is not where it should be: $worker_temp" >&2; exit 90; }
   worker_profile=$(worker_profile "$worker_mode") || exit $?
   # The profile hides ~/.ai-remote/todo-hub.conf. The worker's helpers (ai-todo-watch,
   # ai-todo-hook, which sources it) read a copy for this session: the URL, the computer id
@@ -1420,16 +1453,19 @@ if [ -n "$worker_mode" ]; then
   # sweep_worker_confs): the shared ones under HOME are read-only to workers, because
   # unsandboxed tools later load what is in them. Costs a fix run some speed: cargo
   # downloads its registry, Gradle its wrapper and dependencies, npx and uvx their packages.
-  # CARGO_HOME starts with a copy of the user's cargo config; ~/.cargo/bin (cargo
-  # subcommands, read-only) goes last on PATH. GRADLE_USER_HOME starts empty (never the
-  # user's gradle.properties, which holds credentials, or init scripts). Updates stay off:
-  # Claude's updater writes outside the sandbox.
+  # CARGO_HOME and GRADLE_USER_HOME start empty: never the user's cargo config (registry
+  # tokens, proxy credentials), gradle.properties (credentials) or init scripts; a project
+  # that needs them is Step 6 tuning. ~/.cargo/bin (cargo subcommands, read-only) goes last
+  # on PATH. Updates stay off: Claude's updater writes outside the sandbox.
+  # Only inside the checked temp folder, never through a symlink (rm -rf removes a symlink
+  # itself, not what it points at).
+  worker_temp_checked "$worker_key" >/dev/null ||
+    { echo "The $worker_label's temp folder is not where it should be: $worker_temp" >&2; exit 90; }
   worker_caches="$worker_temp/caches"
   rm -rf "$worker_caches"
-  (umask 077; mkdir -p "$worker_caches/cargo" "$worker_caches/gradle" "$worker_caches/xdg")
-  for f in config config.toml; do
-    [ ! -f "$HOME/.cargo/$f" ] || cp "$HOME/.cargo/$f" "$worker_caches/cargo/$f" 2>/dev/null || true
-  done
+  (umask 077; mkdir "$worker_caches") ||
+    { echo "Could not make the $worker_label's caches folder: $worker_caches" >&2; exit 90; }
+  (umask 077; mkdir "$worker_caches/cargo" "$worker_caches/gradle" "$worker_caches/xdg")
   worker_path=$PATH
   case ":$worker_path:" in
     *":$HOME/.cargo/bin:"*) ;;

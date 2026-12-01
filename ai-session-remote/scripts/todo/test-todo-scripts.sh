@@ -6520,6 +6520,8 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
     wp_denied "${WP_HOME}/.claude" "ls '${WP_HOME}/${d}'"
   done
   wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_HOME}/.ssh/id_test'"
+  mkdir -p "${WP_RUNTIME}/scrape-worker-tmp/${WP_KEY}"
+  wp_denied "${WP_HOME}/.claude" "mv '${WP_RUNTIME}/scrape-worker-tmp/${WP_KEY}' '${WP_SOCKS}/moved-temp'"
   # No .pyc planted where unsandboxed python3 imports from (Xcode's sys.pycache_prefix).
   wp_denied "${WP_HOME}/.claude" "echo x >'${WP_HOME}/Library/Caches/com.apple.python/plant.cpython-39.pyc'"
   wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_HOME}/.codex/config.toml'"
@@ -6722,6 +6724,16 @@ PY
   fx_denied "echo x >'${fx_tmux_probe}'"
   [[ ! -e "$fx_tmux_probe" ]] || { rm -f "$fx_tmux_probe"; fail "a guarded worker wrote into tmux's socket directory"; }
   fx_denied "ls '${FXH}'"
+  # The worker's own temp folder: its contents are writable, the folder itself is not (moved
+  # away and replaced by a symlink, it would aim the launcher's unsandboxed cache cleanup
+  # at another folder).
+  fx_temp="${FX_RUNTIME}/scrape-worker-tmp/${WP_KEY}"
+  mkdir -p "$fx_temp" "${FX}/victim/caches"
+  echo keep >"${FX}/victim/caches/keep"
+  fx_allowed "mkdir -p '${fx_temp}/caches/npm' && echo x >'${fx_temp}/caches/npm/a'"
+  fx_denied "mv '${fx_temp}' '${FX}/moved-temp' && ln -s '${FX}/victim' '${fx_temp}'"
+  fx_denied "rm -rf '${fx_temp}'"
+  [[ -d "$fx_temp" && ! -L "$fx_temp" && ! -e "${FX}/moved-temp" ]] || fail "a guarded worker replaced its temp folder"
   fx_allowed "echo x >'${FX_TREE}/a'"
   fx_allowed "git -C '${FX_TREE}' commit --allow-empty -m t"
   [[ "$(git -C "$FX_TREE" log -1 --format=%s)" == t ]] || fail "the guarded commit is not on the worktree's branch"
@@ -7107,7 +7119,7 @@ SH
       || fail "a guarded worker's ${kv%%=*} is '$gw_v', not its own cache under ${GW_CACHES}"
   done
   grep -qx 'env DISABLE_AUTOUPDATER=1' "$GW_OUT" && grep -qx 'own caches writable' "$GW_OUT" \
-    && grep -qx '# user cargo config' "$GW_OUT" && grep -qx 'cargo bin on PATH' "$GW_OUT" \
+    && ! grep -q '# user cargo config' "$GW_OUT" && grep -qx 'cargo bin on PATH' "$GW_OUT" \
     || fail "a guarded worker's caches: $(cat "$GW_OUT")"
   [[ ! -e "${GW_CACHES}/npm/left-over" ]] || fail "a guarded start kept the last run's caches"
   [[ -f "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude" ]] || fail "no guarded launch marker"
@@ -7118,6 +7130,39 @@ SH
   [[ ! -e "$GW_HUB" ]] || fail "the guarded session's hub.conf outlived the session"
   for _ in $(seq 1 50); do [[ -e "$GW_CACHES" ]] || break; sleep 0.1; done
   [[ ! -e "$GW_CACHES" ]] || fail "the guarded session's caches outlived the session"
+  # The unsandboxed sweep and start never follow a symlinked temp or caches folder (as an
+  # older profile let a worker leave): the victim's caches stay.
+  GW_VICTIM="${HOME}/gw-victim"
+  mkdir -p "${GW_VICTIM}/caches"
+  echo keep >"${GW_VICTIM}/caches/keep"
+  gw_sym_key="$(printf '%s' "ai/claude/todo-gwsym" | shasum -a 256 | cut -c1-12)"
+  gw_sym_temp="${HOME}/.ai-remote/status-state/scrape-worker-tmp/${gw_sym_key}"
+  ln -s "$GW_VICTIM" "$gw_sym_temp"
+  : >"${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf"
+  "$OPEN" --sweep-worker-confs 2>"${WP}/sweep.err" || fail "the sweep failed: $(cat "${WP}/sweep.err")"
+  [[ -f "${GW_VICTIM}/caches/keep" ]] || fail "the sweep followed a symlinked worker temp folder"
+  [[ ! -e "${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf" ]] || fail "the sweep kept the conf of a closed session"
+  grep -q 'symlink, left alone' "${WP}/sweep.err" || fail "the sweep didn't log the symlinked temp folder: $(cat "${WP}/sweep.err")"
+  rm -f "$gw_sym_temp"
+  # A real temp folder whose caches is a symlink: left alone too.
+  mkdir -p "$gw_sym_temp"
+  ln -s "${GW_VICTIM}/caches" "${gw_sym_temp}/caches"
+  : >"${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf"
+  "$OPEN" --sweep-worker-confs 2>/dev/null || fail "the sweep failed on a symlinked caches folder"
+  [[ -f "${GW_VICTIM}/caches/keep" && -L "${gw_sym_temp}/caches" ]] || fail "the sweep followed a symlinked caches folder"
+  rm -rf "$gw_sym_temp"
+  # The start path: a symlinked temp folder refuses the start (exit 90) before touching it.
+  GW_TEMP="${GW_OUT%/*}"
+  rm -rf "$GW_TEMP"
+  ln -s "$GW_VICTIM" "$GW_TEMP"
+  status=0
+  AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    "$OPEN" --guarded-worker "$GW_NAME" "$GW_TREE" "$GW_SID" >/dev/null 2>"${WP}/gw.err" || status=$?
+  [[ $status -eq 90 ]] && grep -q 'temp folder is a symlink' "${WP}/gw.err" \
+    || fail "a guarded start through a symlinked temp folder: $status $(cat "${WP}/gw.err")"
+  [[ -f "${GW_VICTIM}/caches/keep" && ! -e "${GW_VICTIM}/caches/cargo" ]] || fail "a guarded start followed a symlinked temp folder"
+  ! tmux -L "$SOCK" has-session -t "=$GW_NAME" 2>/dev/null || fail "a guarded start through a symlinked temp folder started a session"
+  rm -f "$GW_TEMP"
   # Reopened without the flag (the app's attach path): the marker keeps it guarded.
   rm -f "$GW_OUT"
   status=0
@@ -7137,7 +7182,7 @@ SH
     || fail "a bad sandbox-allow.conf: $status $(cat "${WP}/gw.err")"
   ! tmux -L "$SOCK" has-session -t "=$GW_NAME" 2>/dev/null || fail "a bad sandbox-allow.conf still started the worker"
   rm -f "${HOME}/.ai-remote/sandbox-allow.conf" "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude"
-  pass "guarded_worker_starts_in_the_fix_profile (Claude sandbox off, auto mode, no SSH agent, per-run hub.conf and caches, marker persists, bad allow file exit 64)"
+  pass "guarded_worker_starts_in_the_fix_profile (Claude sandbox off, auto mode, no SSH agent, per-run hub.conf and caches, no symlink followed by sweep or start, marker persists, bad allow file exit 64)"
 
   # Codex guarded workers are refused like read-only ones: Codex writes shared state at startup.
   GWC_NAME="ai/codex/todo-gwcodex"
