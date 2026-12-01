@@ -90,8 +90,7 @@ for h in "${HOSTS[@]}"; do
 done
 
 echo
-pbcopy < "$KEY"
-echo "Private key copied to clipboard — paste into each new host in the app."
+echo "Private key: $KEY — import that file into each new host in the app."
 
 if [[ "$failed" -ne 0 ]]; then
   echo
