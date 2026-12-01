@@ -15,6 +15,15 @@ if [ ! -e /etc/todo/todo.env ]; then
   chown root:pi /etc/todo/todo.env
   chmod 0640 /etc/todo/todo.env
 fi
+# The updater installs only releases signed by this key. The public key is committed beside this script.
+if [ ! -f "$REPO_DIR/release-signing.pub" ]; then
+  echo "missing $REPO_DIR/release-signing.pub; copy the release signing public key next to bootstrap.sh" >&2
+  exit 1
+fi
+printf 'todo-release %s\n' "$(cat "$REPO_DIR/release-signing.pub")" > /opt/todo/allowed_signers.new
+chown root:root /opt/todo/allowed_signers.new
+chmod 0644 /opt/todo/allowed_signers.new
+mv -f /opt/todo/allowed_signers.new /opt/todo/allowed_signers
 install -o root -g root -m 0755 "$REPO_DIR/todo-update.sh" /opt/todo/todo-update.sh
 install -m 0644 "$REPO_DIR/todo.service" /etc/systemd/system/todo.service
 install -m 0644 "$REPO_DIR/todo-update.service" /etc/systemd/system/todo-update.service
