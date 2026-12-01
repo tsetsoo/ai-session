@@ -118,14 +118,30 @@ jobs:
           printf '%s\n' "${GITHUB_SHA}" > SHA
           ls -lh todo-pi.tar.gz SHA
 
+      - name: Sign release
+        env:
+          PI_RELEASE_SIGNING_KEY: ${{ secrets.PI_RELEASE_SIGNING_KEY }}
+        run: |
+          # Fail closed: never publish an unsigned release. The Pi refuses one anyway.
+          if [ -z "$PI_RELEASE_SIGNING_KEY" ]; then
+            echo "::error::PI_RELEASE_SIGNING_KEY is not set; refusing to publish an unsigned Pi release"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/pi-release-signing-key"
+          trap 'rm -f "$key"' EXIT
+          ( umask 077; printf '%s\n' "$PI_RELEASE_SIGNING_KEY" > "$key" )
+          chmod 0600 "$key"
+          ssh-keygen -Y sign -n todo-pi -f "$key" todo-pi.tar.gz
+          ls -l todo-pi.tar.gz.sig
+
       - name: Publish pi-latest release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view pi-latest >/dev/null 2>&1; then
-            gh release upload pi-latest todo-pi.tar.gz SHA --clobber
+            gh release upload pi-latest todo-pi.tar.gz todo-pi.tar.gz.sig SHA --clobber
           else
-            gh release create pi-latest todo-pi.tar.gz SHA \
+            gh release create pi-latest todo-pi.tar.gz todo-pi.tar.gz.sig SHA \
               --title "Pi deploy (rolling)" \
               --notes "Rolling artifact for raspberrypi. Updated when the server changes on main." \
               --latest=false

@@ -65,10 +65,24 @@ pass() {
 
 publish_release() {
   local sha="$1"
-  "$MAKE_RELEASE" "$RELEASE_FIXTURE" "$sha"
+  SIGN_KEY="${SIGN_KEY:-$KEY_GOOD}" "$MAKE_RELEASE" "$RELEASE_FIXTURE" "$sha"
+}
+
+# Sign a tarball the test built by hand, with the given private key.
+sign_tarball() {
+  rm -f "$RELEASE_FIXTURE/todo-pi.tar.gz.sig"
+  ssh-keygen -q -Y sign -n todo-pi -f "$1" "$RELEASE_FIXTURE/todo-pi.tar.gz"
 }
 
 [[ -x "$MAKE_RELEASE" ]] || fail "missing $MAKE_RELEASE"
+
+# Throwaway signing keys: the updater trusts KEY_GOOD only.
+KEY_GOOD="$tmpdir/key-good"
+KEY_OTHER="$tmpdir/key-other"
+ssh-keygen -q -t ed25519 -N '' -C test -f "$KEY_GOOD"
+ssh-keygen -q -t ed25519 -N '' -C other -f "$KEY_OTHER"
+export TODO_ALLOWED_SIGNERS="$tmpdir/allowed_signers"
+printf 'todo-release %s\n' "$(cat "$KEY_GOOD.pub")" > "$TODO_ALLOWED_SIGNERS"
 
 SYSTEMCTL_STUB="$tmpdir/systemctl-stub.sh"
 SYSTEMCTL_LOG="$tmpdir/systemctl.log"
@@ -176,6 +190,7 @@ pass "second run is no-op"
 mkdir -p "$tmpdir/bad-payload"
 printf '%s\n' "$BAD_SHA" > "$tmpdir/bad-payload/SHA"
 tar -C "$tmpdir/bad-payload" -czf "$RELEASE_FIXTURE/todo-pi.tar.gz" SHA
+sign_tarball "$KEY_GOOD"
 printf '%s\n' "$BAD_SHA" > "$RELEASE_FIXTURE/SHA"
 
 set +e
@@ -200,6 +215,7 @@ EOF
 chmod +x "$tmpdir/mismatch-payload/todo-server"
 printf '%s\n' "$GOOD_SHA" > "$tmpdir/mismatch-payload/SHA"
 tar -C "$tmpdir/mismatch-payload" -czf "$RELEASE_FIXTURE/todo-pi.tar.gz" todo-server SHA
+sign_tarball "$KEY_GOOD"
 printf '%s\n' "$MISMATCH_SHA" > "$RELEASE_FIXTURE/SHA"
 
 set +e
@@ -265,6 +281,44 @@ restart_fail_delta=$((restart_after_restart_fail - restart_before_restart_fail))
   fail "expected initial + rollback systemctl restart attempts (got delta $restart_fail_delta)"
 
 pass "systemctl restart failure rolled back current without aborting under set -e"
+
+# Signature checks. Each rejected release must exit non-zero, leave current alone, and leave no
+# staged directory behind.
+expect_rejected() {
+  local name="$1" sha="$2" out="$tmpdir/$1.out" err="$tmpdir/$1.err" rc before
+  before="$(readlink -f "$TODO_ROOT/current")"
+  set +e
+  "$UPDATE" >"$out" 2>"$err"
+  rc=$?
+  set -e
+  [[ "$rc" -ne 0 ]] || fail "$name: update should fail"
+  grep -q "signature" "$err" || fail "$name: expected a signature message on stderr"
+  [[ "$(readlink -f "$TODO_ROOT/current")" == "$before" ]] || fail "$name: current moved"
+  [[ ! -e "$TODO_ROOT/releases/$sha" ]] || fail "$name: staged directory should be removed"
+  pass "$name rejected"
+}
+
+SIG_ROOT="$tmpdir/sig-root"
+export TODO_ROOT="$SIG_ROOT"
+SIG_OK_SHA="7777777777777777777777777777777777777777"
+SIG_NONE_SHA="8888888888888888888888888888888888888888"
+SIG_TAMPER_SHA="9999999999999999999999999999999999999999"
+SIG_OTHER_SHA="abababababababababababababababababababab"
+
+publish_release "$SIG_OK_SHA"
+"$UPDATE" >"$tmpdir/sig-ok.out" 2>"$tmpdir/sig-ok.err" || { cat "$tmpdir/sig-ok.err" >&2; fail "validly signed release should deploy"; }
+grep -q "deployed $SIG_OK_SHA" "$tmpdir/sig-ok.out" || fail "validly signed release not reported"
+pass "validly signed release deploys"
+
+SIGN_KEY=none publish_release "$SIG_NONE_SHA"
+expect_rejected unsigned "$SIG_NONE_SHA"
+
+publish_release "$SIG_TAMPER_SHA"
+printf 'tampered' >> "$RELEASE_FIXTURE/todo-pi.tar.gz"
+expect_rejected tampered "$SIG_TAMPER_SHA"
+
+SIGN_KEY="$KEY_OTHER" publish_release "$SIG_OTHER_SHA"
+expect_rejected wrong-key "$SIG_OTHER_SHA"
 
 # KEEP_RELEASES pruning: four successful deploys leave only three dirs
 export TODO_ROOT="$tmpdir/prune-root"
