@@ -372,7 +372,7 @@ public struct PullRequestLink: Codable, Equatable, Sendable {
         self.state = state
     }
 
-    public var link: URL? { URL(string: url) }
+    public var link: URL? { SafeLink.webURL(url) }
 
     /// GitLab calls them merge requests.
     public var isMergeRequest: Bool { url.contains("/-/merge_requests/") }

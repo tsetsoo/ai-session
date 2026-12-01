@@ -1570,7 +1570,7 @@ private struct PullRequestSection: View {
         } else if let info = session.pullRequest, let pr = info.pr {
             VStack(alignment: .leading, spacing: DS.spacing.xs) {
                 HStack(alignment: .firstTextBaseline) {
-                    if let url = pr.url.flatMap(URL.init(string:)) {
+                    if let url = pr.url.flatMap(SafeLink.webURL) {
                         Link(pr.name(provider: info.provider), destination: url)
                             .font(.headline)
                     } else {
@@ -1671,8 +1671,7 @@ private struct PullRequestSection: View {
 
     /// Markdown as far as Text shows it; the raw text when it doesn't parse.
     static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+        SafeLink.markdown(text)
     }
 }
 /// Publish Review…: the review that will be posted, as whom, with which comments.
