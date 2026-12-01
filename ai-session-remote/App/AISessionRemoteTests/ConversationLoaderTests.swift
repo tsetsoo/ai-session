@@ -341,7 +341,7 @@ final class ConversationLoaderTests: XCTestCase {
         SSHSignInRecord.hostKeyChecked(hostID: host, matched: false)
         XCTAssertEqual(SSHSignInRecord.problem(hostID: host), .hostKeyChanged)
         // Forgetting the host's key (Settings) clears it.
-        TOFUHostKeyStore(defaults: UserDefaults(suiteName: host)!).forget(hostID: host)
+        TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: UserDefaults(suiteName: host)!).forget(hostID: host)
         XCTAssertNil(SSHSignInRecord.problem(hostID: host))
         SSHSignInRecord.hostKeyChecked(hostID: host, matched: true)
         SSHSignInRecord.keyRejected(hostID: host)

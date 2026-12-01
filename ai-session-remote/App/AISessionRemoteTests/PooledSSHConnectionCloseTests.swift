@@ -102,7 +102,7 @@ final class PooledSSHConnectionCloseTests: XCTestCase {
             XCTFail("expected a usable UserDefaults suite")
             return
         }
-        let hostKeyStore = TOFUHostKeyStore(defaults: defaults)
+        let hostKeyStore = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: defaults)
 
         let returned = expectation(description: "close() fails the in-flight exec instead of hanging or succeeding")
         let outcome = OutcomeBox()
@@ -222,7 +222,7 @@ final class PooledSSHConnectionCloseTests: XCTestCase {
             XCTFail("expected a usable UserDefaults suite")
             return
         }
-        let hostKeyStore = TOFUHostKeyStore(defaults: defaults)
+        let hostKeyStore = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: defaults)
 
         let returned = expectation(description: "peer drop fails the in-flight exec instead of synthesising exit -1")
         let outcome = OutcomeBox()
