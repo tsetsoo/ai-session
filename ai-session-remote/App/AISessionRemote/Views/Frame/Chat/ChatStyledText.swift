@@ -32,9 +32,10 @@ enum ChatStyledText {
     }
 
     private static func inline(_ line: String) -> AttributedString {
-        guard var attributed = try? AttributedString(
+        guard let parsed = try? AttributedString(
             markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) else { return AttributedString(line) }
+        var attributed = SafeLink.strippingUnsafeLinks(parsed)
         for run in attributed.runs where run.inlinePresentationIntent?.contains(.code) == true {
             attributed[run.range].font = codeFont
         }
