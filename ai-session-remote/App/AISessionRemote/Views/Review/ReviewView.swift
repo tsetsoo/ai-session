@@ -650,7 +650,7 @@ struct ReviewView: View {
         ReviewSession.matches(worktree.path, session.otherConversationFolders)
     }
 
-    /// `/private/tmp/ein13514… · active 2 h ago`
+    /// `/private/tmp/prj13514… · active 2 h ago`
     private func worktreeDetail(_ worktree: ReviewWorktrees.Worktree) -> String {
         // The computer's home, at the start only (its paths, not this Mac's).
         let user = conversation.computer.username

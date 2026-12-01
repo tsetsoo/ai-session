@@ -28,11 +28,11 @@ Their test case: the todo **"Query simplification"** on **<mac2>**.
 - It has run since 2026-10-22 and opened dozens of PRs, each from a worktree it made itself
   under `/private/tmp/ein…` or `~/.codex/worktrees/…`.
 - Latest verified ownership on the evening of 2026-11-10: branch
-  `codex/ein-13516-restore-edge-followup`, worktree `/private/tmp/ein13516-restore-edge-followup`,
+  `codex/prj-13516-restore-edge-followup`, worktree `/private/tmp/prj13516-restore-edge-followup`,
   PR **#1883** (merged during validation). The previous **#1859** expectation is historical; it must not pin the
   conversation to an older PR as the conversation moves on.
-- Other proven worktrees include `codex/ein-14093-single-delete-cleanup` (PR #1878) and
-  `codex/ein-13515-bulk-delete` (PR #1876). The helper returned 48 extant owned branches.
+- Other proven worktrees include `codex/prj-14093-single-delete-cleanup` (PR #1878) and
+  `codex/prj-13515-bulk-delete` (PR #1876). The helper returned 48 extant owned branches.
 - #1859 still has 9 files, +336 −217 as verified earlier that day; it is available explicitly
   in the target switcher, alongside the conversation's other branches and PRs.
 
@@ -168,5 +168,5 @@ History of their complaints, in order:
   other sessions rebuild from old checkouts. Other sessions pushed to main again on 2026-11-10.
 - **iPhone:** deploy only when the phone UI changes.
 - **Real data:** reproduce on the Sundial Mac. Example:
-  `cd /private/tmp/ein13910-cross-dataset-deadlocks && ai-todo-review prs . --since 2026-10-22T20:38:40Z --session codex:01a15ed1-3d29-7fd1-b72e-efb9f1287608`
+  `cd /private/tmp/prj13910-cross-dataset-deadlocks && ai-todo-review prs . --since 2026-10-22T20:38:40Z --session codex:01a15ed1-3d29-7fd1-b72e-efb9f1287608`
   (a full rescan is only needed when transcript parsing changes; ownership/PR enrichment is live).

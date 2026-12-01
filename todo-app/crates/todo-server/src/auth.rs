@@ -286,7 +286,7 @@ mod tests {
     #[actix_web::test]
     async fn scoped_token_filters_real_routes_and_blocks_other_access() {
         const TOKEN: &str = "test-scoped-token-0000000000000000";
-        const CODBEX_TOKEN: &str = "test-scoped-token-1111111111111111";
+        const SCOPED_TOKEN: &str = "test-scoped-token-1111111111111111";
         let (_db, pool) = crate::test_support::pool("scoped-token");
         {
             let conn = pool.get().unwrap();
@@ -308,7 +308,7 @@ mod tests {
         let admin = ApiToken(Some("admin".into()));
         let config = serde_json::json!({
             (TOKEN): {"include_computer_projects": true, "computer_ids": ["spread", "mac"], "todo_ids": ["explicit"]},
-            (CODBEX_TOKEN): {"include_computer_projects": true, "computer_ids": ["contoso", "mac"]}
+            (SCOPED_TOKEN): {"include_computer_projects": true, "computer_ids": ["contoso", "mac"]}
         });
         let scoped = ScopedTokens::parse(config.to_string().as_bytes(), &admin).unwrap();
         let app = test::init_service(App::new()
@@ -348,7 +348,7 @@ mod tests {
             }
         }
         let contoso_get = |path: &str| test::TestRequest::get().uri(path)
-            .insert_header(("Authorization", format!("Bearer {CODBEX_TOKEN}"))).to_request();
+            .insert_header(("Authorization", format!("Bearer {SCOPED_TOKEN}"))).to_request();
         assert_eq!(test::call_service(&app, contoso_get("/api/todos/in-project")).await.status(), 404);
         assert_eq!(test::call_service(&app, contoso_get("/api/todos/hidden")).await.status(), 200);
         let explicit: serde_json::Value = test::call_and_read_body_json(&app, get("/api/todos/explicit")).await;
@@ -640,7 +640,7 @@ mod tests {
     async fn helper_reports_for_own_runs_and_uses_reminders_and_people() {
         use actix_web::http::Method;
         const MAC: &str = "helper-token-mac-0000000000000000";
-        const SPREAD: &str = "helper-token-spread-0000000000000";
+        const OTHER: &str = "helper-token-spread-0000000000000";
         let (_db, pool) = crate::test_support::pool("helper-watch");
         {
             let conn = pool.get().unwrap();
@@ -652,7 +652,7 @@ mod tests {
             ).unwrap();
         }
         let admin = ApiToken(Some("admin".into()));
-        let tokens = serde_json::json!({(MAC): {"helper_computer_id": "mac"}, (SPREAD): {"helper_computer_id": "spread"}});
+        let tokens = serde_json::json!({(MAC): {"helper_computer_id": "mac"}, (OTHER): {"helper_computer_id": "spread"}});
         let scoped = ScopedTokens::parse(tokens.to_string().as_bytes(), &admin).unwrap();
         let app = test::init_service(App::new()
             .wrap(from_fn(require_token))
@@ -669,13 +669,13 @@ mod tests {
         let outcome = serde_json::json!({"key": "mine", "outcome": "needs_you", "note": "look"});
         let key = serde_json::json!({"key": "mine"});
         for (token, path, body, status) in [
-            (SPREAD, "/api/watch/runs/r1/outcome", outcome.clone(), 404),
-            (SPREAD, "/api/watch/runs/r1/context", key.clone(), 404),
-            (SPREAD, "/api/watch/runs/r1/resolve", key.clone(), 404),
-            (SPREAD, "/api/watch/runs/r1/checkpoint", serde_json::json!({"key": "mine", "note": "x"}), 404),
+            (OTHER, "/api/watch/runs/r1/outcome", outcome.clone(), 404),
+            (OTHER, "/api/watch/runs/r1/context", key.clone(), 404),
+            (OTHER, "/api/watch/runs/r1/resolve", key.clone(), 404),
+            (OTHER, "/api/watch/runs/r1/checkpoint", serde_json::json!({"key": "mine", "note": "x"}), 404),
             (MAC, "/api/watch/runs/missing/outcome", outcome.clone(), 404),
-            (SPREAD, "/api/watch/runs/r1/release", serde_json::json!({"keys": ["mine"]}), 404),
-            (SPREAD, "/api/watch/runs/r1/overwhelmed", serde_json::json!({"why": "x"}), 404),
+            (OTHER, "/api/watch/runs/r1/release", serde_json::json!({"keys": ["mine"]}), 404),
+            (OTHER, "/api/watch/runs/r1/overwhelmed", serde_json::json!({"why": "x"}), 404),
             (MAC, "/api/watch/runs/missing/release", serde_json::json!({"keys": ["mine"]}), 404),
             (MAC, "/api/watch/runs/r1/context", key.clone(), 200),
             (MAC, "/api/watch/runs/r1/checkpoint", serde_json::json!({"key": "mine", "note": "x"}), 404),

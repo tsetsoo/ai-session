@@ -2509,14 +2509,14 @@ mod tests {
             )
             .unwrap();
         assert_eq!(loose, ("Si".into(), "~/programming".into(), "programming".into()));
-        let sigma_on_si: i64 = conn
+        let proj_on_si: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM projects WHERE section = 'Si' AND folder = '~/programming/globex-revenue'",
                 [],
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(sigma_on_si, 1, "the nested project still exists under the section folder");
+        assert_eq!(proj_on_si, 1, "the nested project still exists under the section folder");
         let session: String = conn
             .query_row("SELECT session_id FROM conversations WHERE todo_id = 't1'", [], |r| r.get(0))
             .unwrap();

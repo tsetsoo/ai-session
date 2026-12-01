@@ -315,7 +315,7 @@ public struct ReviewWorktrees: Codable, Equatable, Sendable {
             self.changedSince = changedSince
         }
 
-        /// `codex/ein-13514-local-create-fk`, or the folder's name when detached.
+        /// `codex/prj-13514-local-create-fk`, or the folder's name when detached.
         public var name: String { branch ?? (path as NSString).lastPathComponent }
     }
 
