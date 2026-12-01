@@ -800,7 +800,10 @@ def start_run(hub, computer_id, due, folders):
         launch_tool = started.get("tool") or body.get("tool") or action.get("tool") or "claude"
         # Auto-approve only inside a scheduled git worktree, never in a folder used in place.
         model = started.get("model") if isinstance(started.get("model"), str) else None
-        permissions = ["--read-only-worker"] if started.get("read_only_worker") else []
+        # A Sentry fix run ("guarded") runs inside the allow-list sandbox; a scrape-health
+        # investigation inside the read-only one, which wins if a hub ever says both.
+        permissions = ["--read-only-worker"] if started.get("read_only_worker") else (
+            ["--guarded-worker"] if started.get("guarded") else [])
         argv = [OPEN_BIN, "--detached"] + permissions + (["--auto-approve"] if is_git else []) + (
             ["--model", model] if model and re.fullmatch(r"[A-Za-z0-9._\[\]-]+", model) else []) + [
             "--prompt-file", prompt_file, started["tmux_name"], tilde(path), sid,

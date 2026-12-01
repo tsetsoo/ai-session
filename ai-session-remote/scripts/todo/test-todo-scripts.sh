@@ -52,7 +52,7 @@ cleanup() {
     kill "$pid" >/dev/null 2>&1 || true
     wait "$pid" 2>/dev/null || true
   done
-  rm -rf "$SANDBOX" "$SCRIPT_COPY"
+  rm -rf "$SANDBOX" "$SCRIPT_COPY" ${FX:+"$FX"}
   if [[ -z "$SUITE_COMPLETE" ]]; then
     echo "FAIL: suite stopped early after ${passes} passes" >&2
     ((status != 0)) || status=1
@@ -3976,6 +3976,18 @@ assert len(rows) == 1 and rows[0]["body"]["state"] == "failed" and "exit 91" in 
 ' || fail "the Codex read-only refusal did not fail the run: $(posts_to finish)"
 pass "runner_read_only_worker_auto_uses_claude (an explicit codex keeps codex and fails with exit 91)"
 runs_reset
+# A Sentry fix run (the hub answers "guarded": true) starts in the allow-list sandbox.
+due_run rg-guard01 proj-app '{"mode":"always"}'
+hub_edit "s['due_runs'][-1]['run']['note'] = 'watch:'; s['start_response'] = {'todo_id': 't-g', 'tmux_name': 'ai/claude/todo-g1', 'session_id': 'aaaaaaaa-0000-4000-8000-0000000000e1', 'tool': 'claude', 'prompt': 'P', 'read_only_worker': False, 'guarded': True}"
+runner tick || fail "tick failed"
+grep -qx -- "--guarded-worker" "$R_OPEN_LOG" || fail "a guarded start did not pass --guarded-worker: $(cat "$R_OPEN_LOG")"
+! grep -qx -- "--read-only-worker" "$R_OPEN_LOG" || fail "a guarded start also passed --read-only-worker: $(cat "$R_OPEN_LOG")"
+runs_reset
+due_run rg-plain01 proj-app '{"mode":"always"}'
+runner tick || fail "tick failed"
+! grep -qx -- "--guarded-worker" "$R_OPEN_LOG" || fail "a plain job passed --guarded-worker: $(cat "$R_OPEN_LOG")"
+pass "runner_guarded_start_passes_guarded_worker"
+runs_reset
 due_run r-model001 proj-app '{"mode":"always"}'
 hub_edit "s['start_response'] = {'todo_id': 't-m', 'tmux_name': 'ai/codex/todo-m1', 'session_id': '', 'tool': 'codex', 'prompt': 'P', 'model': 'gpt-6.1-terra'}"
 runner tick || fail "tick failed"
@@ -6610,12 +6622,120 @@ PY
   pass "worker_profile_reaches_only_its_codex_backend (through Codex's socket symlink; no sibling writes)"
 
   status=0
-  "$OPEN" --print-worker-profile fix >/dev/null 2>"${WP}/fix.err" || status=$?
-  [[ $status -ne 0 ]] && grep -q 'fix' "${WP}/fix.err" || fail "--print-worker-profile fix: $status $(cat "${WP}/fix.err")"
+  "$OPEN" --print-worker-profile bogus >/dev/null 2>"${WP}/bogus.err" || status=$?
+  [[ $status -eq 64 ]] && grep -q 'bogus' "${WP}/bogus.err" || fail "--print-worker-profile bogus: $status $(cat "${WP}/bogus.err")"
   status=0
   "$OPEN" --print-worker-profile >/dev/null 2>&1 || status=$?
   [[ $status -eq 64 ]] || fail "--print-worker-profile without a mode: $status"
   pass "worker_profile_rejects_unknown_modes"
+
+  # --- fix profile: guarded Sentry fix runs --------------------------------------------------
+  # Writes: the worktree, its git directory (not hooks or config), temp folders, tool caches
+  # and the agent's own session files. Reads under HOME: only what a build needs, plus
+  # ~/.ai-remote/sandbox-allow.conf. The secret paths stay denied whatever that file says.
+  # Outside the per-user temp folder, which is part of the profile's writable temp folders.
+  FX="$(cd "$(mktemp -d /tmp/aitodo-fx.XXXXXX)" && pwd -P)"
+  FXH="${FX}/home"
+  FX_RUNTIME="${FXH}/.ai-remote/status-state"
+  FX_AGENT="${FXH}/.claude"
+  FX_PROJECT="${FX_AGENT}/projects/-fx-tree"
+  FX_TREE="${FXH}/.ai-remote/worktrees/fx"
+  mkdir -p "${FXH}/.ssh" "${FXH}/Documents" "${FXH}/.codex" "${FXH}/Library/LaunchAgents" "${FXH}/.cargo/registry" \
+    "${FXH}/Library/Caches" "${FXH}/.ai-remote/guarded-workers" "$FX_RUNTIME/r" "$FX_PROJECT" "${FX_AGENT}/projects/-other" \
+    "${FX_AGENT}/shell-snapshots" "${FX_AGENT}/session-env/s" "${FX_AGENT}/tmp"
+  echo secret >"${FXH}/.ssh/id_test"
+  echo doc >"${FXH}/Documents/a.txt"
+  echo "TODO_API_TOKEN='x'" >"${FXH}/.ai-remote/todo-hub.conf"
+  echo "TODO_HELPER_API_TOKEN='h'" >"${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf"
+  echo "TODO_HUB_URL='http://hub.test'" >"${FX_RUNTIME}/hub.conf"
+  echo transcript >"${FX_AGENT}/projects/-other/t.jsonl"
+  echo 'model = "x"' >"${FXH}/.codex/config.toml"
+  echo '# zsh' >"${FXH}/.zshrc"
+  printf '[user]\n\tname = Fix Run\n\temail = fix@example.invalid\n' >"${FXH}/.gitconfig"
+  git init -q "${FXH}/repo"
+  git -C "${FXH}/repo" commit -q --allow-empty -m init
+  git -C "${FXH}/repo" worktree add -q "$FX_TREE" -b scheduled/fx 2>/dev/null
+  FX_GITDIR="$(cd "$(git -C "$FX_TREE" rev-parse --git-common-dir)" && pwd -P)"
+  [[ "$FX_GITDIR" == "${FXH}/repo/.git" ]] || fail "fixture: the worktree's git dir is $FX_GITDIR"
+  fx_profile() { fx_rules="$(HOME="$FXH" "$OPEN" --print-worker-profile fix)" || fail "--print-worker-profile fix failed"; }
+  fx_run() { # <command>
+    /usr/bin/sandbox-exec -p "$fx_rules" -D "AGENT=$FX_AGENT" -D "RUNTIME=$FX_RUNTIME" -D "WORKTREE=$FX_TREE" \
+      -D "GITDIR=$FX_GITDIR" -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" -D "PROJECT=$FX_PROJECT" \
+      -D "BACKEND=${FX}/b.sock" -D "BACKEND_TARGET=${FX}/t.sock" -D "HOME=$FXH" \
+      /usr/bin/env HOME="$FXH" /bin/sh -c "$1" >/dev/null 2>&1
+  }
+  fx_denied() { if fx_run "$1"; then fail "the fix profile allowed: $1"; fi; }
+  fx_allowed() { fx_run "$1" || fail "the fix profile denied: $1"; }
+  fx_profile
+  for c in "cat '${FXH}/.ssh/id_test'" "cat '${FXH}/Documents/a.txt'" "cat '${FXH}/.ai-remote/todo-hub.conf'" \
+    "echo x >>'${FXH}/.codex/config.toml'" "echo x >'${FXH}/Library/LaunchAgents/a.plist'" "echo x >>'${FXH}/.zshrc'" \
+    "echo x >'${FXH}/Documents/b.txt'" "echo x >'${FX_GITDIR}/hooks/pre-commit'" "echo x >>'${FX_GITDIR}/config'"; do
+    fx_denied "$c"
+  done
+  # Other ways to make unsandboxed git run something: point the worktree at another git dir.
+  fx_denied "echo x >'${FX_GITDIR}/worktrees/fx/commondir'"
+  fx_denied "echo x >'${FX_GITDIR}/worktrees/fx/config.worktree'"
+  fx_denied "echo x >'${FX_TREE}/.git'"
+  # Task 2's rules hold: no Codex/Claude tmp, shell snapshots, session env, project memory,
+  # other conversations' transcripts, other sessions' runtime entries or Codex daemon sockets.
+  fx_denied "echo x >'${FX_AGENT}/tmp/git'"
+  fx_denied "echo x >'${FX_AGENT}/shell-snapshots/snapshot-zsh-1.sh'"
+  fx_denied "echo x >'${FX_AGENT}/session-env/s/env'"
+  fx_denied "mkdir -p '${FX_PROJECT}/memory' && echo x >'${FX_PROJECT}/memory/MEMORY.md'"
+  fx_denied "echo x >>'${FX_AGENT}/projects/-other/t.jsonl'"
+  fx_denied "echo x >'${FX_RUNTIME}/other.json'"
+  fx_denied "echo x >'${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf'"
+  fx_daemon_probe="/private/tmp/codex-daemon-$(id -u)/aitodo-fx-$$"
+  fx_denied "mkdir -p '/private/tmp/codex-daemon-$(id -u)' && echo x >'${fx_daemon_probe}'"
+  [[ ! -e "$fx_daemon_probe" ]] || { rm -f "$fx_daemon_probe"; fail "a guarded worker wrote into the Codex daemon directory"; }
+  fx_tmux_probe="/private/tmp/tmux-$(id -u)/aitodo-fx-$$"
+  fx_denied "echo x >'${fx_tmux_probe}'"
+  [[ ! -e "$fx_tmux_probe" ]] || { rm -f "$fx_tmux_probe"; fail "a guarded worker wrote into tmux's socket directory"; }
+  fx_denied "ls '${FXH}'"
+  fx_allowed "echo x >'${FX_TREE}/a'"
+  fx_allowed "git -C '${FX_TREE}' commit --allow-empty -m t"
+  [[ "$(git -C "$FX_TREE" log -1 --format=%s)" == t ]] || fail "the guarded commit is not on the worktree's branch"
+  fx_allowed "mkdir -p '${FXH}/.cargo/registry' && echo x >'${FXH}/.cargo/registry/a'"
+  fx_allowed "echo x >'${FXH}/Library/Caches/a'"
+  fx_allowed "cat '${FX_RUNTIME}/hub.conf'"
+  fx_allowed "cat '${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf'"
+  fx_allowed "echo x >'${FX}/scratch' && rm '${FX}/scratch'"
+  fx_allowed "echo x >'${FX_PROJECT}/${WP_SESSION}.jsonl'"
+  fx_allowed "echo x >'${FX_RUNTIME}/r/${WP_KEY}.json'"
+  fx_allowed "cat '${FX_TREE}/a' '${FXH}/.gitconfig'"
+  # No unix socket but DNS: not the SSH agent's (it signs as the user), not tmux's server.
+  python3 - "${FX}/agent.sock" <<'PY' &
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1])
+s.listen(8)
+time.sleep(30)
+PY
+  EXTRA_PIDS="$EXTRA_PIDS $!"
+  for _ in $(seq 1 50); do [[ -S "${FX}/agent.sock" ]] && break; sleep 0.1; done
+  python3 -c "$wp_connect" "${FX}/agent.sock" || fail "test agent socket not listening"
+  fx_denied "SSH_AUTH_SOCK='${FX}/agent.sock' python3 -c '$wp_connect' \"\$SSH_AUTH_SOCK\""
+  pass "worker_profile_fix (secrets, Documents, shell files, launch agents, git hooks/config unreachable; worktree, commits, caches, temp writable; no agent socket)"
+
+  # ~/.ai-remote/sandbox-allow.conf adds read or write rules. The secret paths stay denied, a
+  # rule can't name HOME, a folder above it or a shell startup file, and anything else that
+  # isn't `read PATH` / `write PATH` is refused, naming the line.
+  printf '# project data\n\nread %s/Documents\n' "$FXH" >"${FXH}/.ai-remote/sandbox-allow.conf"
+  fx_profile
+  fx_allowed "cat '${FXH}/Documents/a.txt'"
+  fx_denied "echo x >'${FXH}/Documents/b.txt'"
+  printf 'read ~/.ssh\nwrite ~/Library/Caches/x\n' >"${FXH}/.ai-remote/sandbox-allow.conf"
+  fx_profile
+  fx_denied "cat '${FXH}/.ssh/id_test'"
+  for bad in 'bogus x' 'read relative/path' 'write ~' "write ${FXH}" "read ${FXH}/" 'read /' "read ${FX}" \
+    'write ~/.zshrc' "write ${FXH}/.bash_profile" 'read' 'write /a/../b' 'read /tmp/a"b'; do
+    printf 'read ~/Documents\n%s\n' "$bad" >"${FXH}/.ai-remote/sandbox-allow.conf"
+    status=0
+    HOME="$FXH" "$OPEN" --print-worker-profile fix >/dev/null 2>"${FX}/allow.err" || status=$?
+    [[ $status -eq 64 ]] && grep -qF "line 2" "${FX}/allow.err" || fail "sandbox-allow.conf line '$bad': $status $(cat "${FX}/allow.err")"
+  done
+  rm -f "${FXH}/.ai-remote/sandbox-allow.conf"
+  pass "sandbox_allow_conf (read/write rules, secrets still denied; bad lines, HOME and shell startup files exit 64)"
 
   # A worker reads the hub through its session's copy of the hub config holding the URL, the
   # computer id and one token (the full token until Task 5, else the helper token), since the
@@ -6772,6 +6892,90 @@ PY
     || fail "the sweep hook was added more than once: $(tmux -L "$SOCK" show-hooks -g session-closed)"
   tmux -L "$SOCK" kill-session -t "=wp-keep"
   pass "codex_read_only_worker_is_refused (exit 91, before any session or marker)"
+
+  # --guarded-worker (a Sentry fix run): Claude starts inside the fix profile with its own
+  # sandbox off, auto mode kept, no SSH agent, and its per-run hub config; the launch marker
+  # keeps a reopen guarded.
+  tmux -L "$SOCK" new-session -d -s gw-keep -- sleep 300
+  GW_NAME="ai/claude/todo-gwfix"
+  GW_SID="aaaaaaaa-0000-4000-8000-0000000000f3"
+  GW_TREE="${HOME}/gw-tree"
+  git init -q "${HOME}/gw-repo"
+  git -C "${HOME}/gw-repo" -c user.name=T -c user.email=t@example.invalid commit -q --allow-empty -m init
+  git -C "${HOME}/gw-repo" worktree add -q "$GW_TREE" -b scheduled/gw 2>/dev/null
+  GW_OUT="${HOME}/.ai-remote/status-state/scrape-worker-tmp/$(printf '%s' "$GW_NAME" | shasum -a 256 | cut -c1-12)/guarded.out"
+  GW_CLAUDE="${WP}/gw-claude"
+  cat >"$GW_CLAUDE" <<'SH'
+#!/bin/sh
+{
+  printf 'arg=%s\n' "$@"
+  echo "ssh=${SSH_AUTH_SOCK-unset}"
+  cat "$AI_TODO_HUB_CONF" >/dev/null 2>&1 && echo "per-run readable"
+  cat "$HOME/.ai-remote/todo-hub.conf" >/dev/null 2>&1 && echo "mac conf readable"
+  { echo x >"$PWD/fixed.txt"; } 2>/dev/null && echo "worktree writable"
+  { echo x >"$HOME/.zshrc"; } 2>/dev/null && echo "zshrc writable"
+} >"$TMPDIR/guarded.out.tmp"
+mv "$TMPDIR/guarded.out.tmp" "$TMPDIR/guarded.out"
+exec sleep 300
+SH
+  chmod +x "$GW_CLAUDE"
+  printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN='full-token'\nTODO_HELPER_API_TOKEN='helper-token'\n" >"$WP_CONF"
+  status=0
+  out="$(SSH_AUTH_SOCK=/tmp/agent.test AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    "$OPEN" --guarded-worker --auto-approve "$GW_NAME" "$GW_TREE" "$GW_SID" 2>"${WP}/gw.err")" || status=$?
+  [[ $status -eq 0 && "$out" == created ]] || fail "guarded worker open: $status '$out' $(cat "${WP}/gw.err")"
+  for _ in $(seq 1 50); do [[ -e "$GW_OUT" ]] && break; sleep 0.1; done
+  GW_HUB="${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude.hub.conf"
+  grep -qx 'arg=--permission-mode' "$GW_OUT" && grep -qx 'arg=auto' "$GW_OUT" \
+    && grep -qx 'arg=--settings' "$GW_OUT" && grep -qxF 'arg={"sandbox":{"enabled":false}}' "$GW_OUT" \
+    && grep -qx 'ssh=unset' "$GW_OUT" && grep -qx 'per-run readable' "$GW_OUT" && grep -qx 'worktree writable' "$GW_OUT" \
+    && ! grep -q 'mac conf readable\|zshrc writable' "$GW_OUT" \
+    || fail "guarded worker inside the sandbox: $(cat "$GW_OUT" 2>/dev/null)"
+  ! grep -qx 'arg=--disallowedTools' "$GW_OUT" || fail "a guarded worker got the read-only tool limits"
+  [[ -f "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude" ]] || fail "no guarded launch marker"
+  [[ "$(cat "$GW_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_HELPER_API_TOKEN='helper-token'" ]] \
+    || fail "the guarded worker's hub.conf should hold the URL and only the helper token"
+  tmux -L "$SOCK" kill-session -t "=$GW_NAME"
+  for _ in $(seq 1 50); do [[ -e "$GW_HUB" ]] || break; sleep 0.1; done
+  [[ ! -e "$GW_HUB" ]] || fail "the guarded session's hub.conf outlived the session"
+  # Reopened without the flag (the app's attach path): the marker keeps it guarded.
+  rm -f "$GW_OUT"
+  status=0
+  AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    "$OPEN" "$GW_NAME" "$GW_TREE" "$GW_SID" >/dev/null 2>"${WP}/gw.err" || status=$?
+  [[ $status -eq 0 ]] || fail "guarded worker reopen: $status $(cat "${WP}/gw.err")"
+  for _ in $(seq 1 50); do [[ -e "$GW_OUT" ]] && break; sleep 0.1; done
+  grep -qxF 'arg={"sandbox":{"enabled":false}}' "$GW_OUT" && ! grep -q 'mac conf readable' "$GW_OUT" \
+    || fail "a reopen lost the guarded sandbox: $(cat "$GW_OUT" 2>/dev/null)"
+  tmux -L "$SOCK" kill-session -t "=$GW_NAME"
+  # A bad sandbox-allow.conf stops the start (exit 64, naming the line), before any session.
+  echo 'bogus x' >"${HOME}/.ai-remote/sandbox-allow.conf"
+  status=0
+  AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    "$OPEN" --guarded-worker "$GW_NAME" "$GW_TREE" "$GW_SID" >/dev/null 2>"${WP}/gw.err" || status=$?
+  [[ $status -eq 64 ]] && grep -q 'sandbox-allow.conf line 1' "${WP}/gw.err" \
+    || fail "a bad sandbox-allow.conf: $status $(cat "${WP}/gw.err")"
+  ! tmux -L "$SOCK" has-session -t "=$GW_NAME" 2>/dev/null || fail "a bad sandbox-allow.conf still started the worker"
+  rm -f "${HOME}/.ai-remote/sandbox-allow.conf" "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude"
+  pass "guarded_worker_starts_in_the_fix_profile (Claude sandbox off, auto mode, no SSH agent, per-run hub.conf, marker persists, bad allow file exit 64)"
+
+  # Codex guarded workers are refused like read-only ones: Codex writes shared state at startup.
+  GWC_NAME="ai/codex/todo-gwcodex"
+  status=0
+  AI_TODO_OPEN_DETACH=1 "$OPEN" --guarded-worker "$GWC_NAME" "$GW_TREE" - codex >/dev/null 2>"${WP}/gwc.err" || status=$?
+  [[ $status -eq 91 ]] && grep -q 'CODEX_HOME' "${WP}/gwc.err" && grep -qi 'guarded' "${WP}/gwc.err" \
+    || fail "a Codex guarded worker was not refused: $status $(cat "${WP}/gwc.err")"
+  ! tmux -L "$SOCK" has-session -t "=$GWC_NAME" 2>/dev/null || fail "a refused Codex guarded worker started a session"
+  [[ ! -e "${HOME}/.ai-remote/guarded-workers/todo-gwcodex-codex" ]] || fail "a refused Codex guarded worker left a marker"
+  mkdir -p "${HOME}/.ai-remote/guarded-workers"
+  : >"${HOME}/.ai-remote/guarded-workers/todo-gwcodex-codex"
+  status=0
+  AI_TODO_OPEN_DETACH=1 "$OPEN" "$GWC_NAME" "$GW_TREE" - codex >/dev/null 2>&1 || status=$?
+  [[ $status -eq 91 ]] || fail "a Codex session with a guarded launch marker was not refused: $status"
+  rm -f "${HOME}/.ai-remote/guarded-workers/todo-gwcodex-codex"
+  tmux -L "$SOCK" kill-session -t "=gw-keep"
+  rm -rf "$FX"
+  pass "codex_guarded_worker_is_refused (exit 91 naming CODEX_HOME, before any session or marker)"
 else
   echo "SKIP: worker sandbox profile (no /usr/bin/sandbox-exec)"
 fi

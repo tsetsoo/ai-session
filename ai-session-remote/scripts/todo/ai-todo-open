@@ -34,6 +34,12 @@
 #                   cursor and Antigravity --model ID).
 # --effort LEVEL    Reasoning effort for Claude, Codex, or Antigravity. Cursor uses model variants.
 # --read-only-worker applies the persistent macOS worker sandbox.
+# --guarded-worker  (Sentry fix runs) the persistent macOS allow-list sandbox: writes only the
+#                   worktree, its git directory (not hooks/config), temp folders, tool caches
+#                   and the agent's own session files; under HOME reads only what a build
+#                   needs plus ~/.ai-remote/sandbox-allow.conf (`read PATH` / `write PATH` per
+#                   line, # comments; a bad line, HOME or a shell startup file: exit 64).
+#                   Marker ~/.ai-remote/guarded-workers/. Claude only.
 # --auto-approve    Codex gets network access in its sandbox (scheduled runs call the hub).
 #                   Claude starts in auto mode (--permission-mode auto: a safety check
 #                   approves routine actions and blocks risky ones), for scheduled
@@ -65,7 +71,8 @@
 #             95 another Codex holds that Codex conversation (its writer lock),
 #             96 the conversation's worktree could not be made (--worktree),
 #             97 the running Codex session differs from the linked one,
-#             91 --read-only-worker with codex (disabled until each worker gets its own CODEX_HOME).
+#             91 --read-only-worker or --guarded-worker with codex (disabled until each worker
+#                gets its own CODEX_HOME).
 #
 # Test hooks (not for normal use):
 #   AI_TODO_TMUX_SOCKET  use a private tmux server (tmux -L <name>)
@@ -81,7 +88,7 @@
 #   AI_TODO_WORKSPACE_BIN  ai-todo-workspace path instead of the one next to this script
 #   AI_TODO_HUB_CONF     hub config instead of ~/.ai-remote/todo-hub.conf (for --mcp reports)
 #   AI_TODO_MCP_REPORT_DELAY  seconds between --mcp report attempts after a 404 (default 2)
-#   --print-worker-profile <mode>  print the worker Seatbelt profile (read-only) and exit
+#   --print-worker-profile <mode>  print the worker Seatbelt profile (read-only or fix) and exit
 set -eu
 
 # Tool directories a non-interactive SSH session often lacks, ahead of the rest, each
@@ -120,13 +127,106 @@ usage() {
 # start, and RUNTIME. Never anything another, unsandboxed session loads or runs: config,
 # hooks, plugins, skills, shell snapshots, session env, Claude project memory, Codex
 # memories, Codex's tmp (its arg0 PATH aliases) or the worktree.
+# fix (Sentry fix runs, --guarded-worker): the same agent writes, plus the worktree, its git
+# directory (GITDIR, the repo's common dir: never its hooks or config), temp folders and
+# tool caches; reads anything outside HOME, but under HOME only what a build needs, plus the
+# rules in ~/.ai-remote/sandbox-allow.conf. No unix socket but DNS (not the SSH agent, not
+# tmux's server: either would run commands outside the sandbox).
+# The Seatbelt rules for ~/.ai-remote/sandbox-allow.conf, on stdout: one rule per line,
+# `read PATH` or `write PATH` (absolute or ~/..., real paths after symlinks), blank lines and
+# lines starting with # ignored. `write` also reads. Exit 64, naming the line, for anything
+# else, and for a rule naming HOME, a folder above it or a shell startup file. The secret
+# paths stay denied whatever a rule says: their denial comes after these rules.
+sandbox_allow_rules() {
+  allow_conf="$HOME/.ai-remote/sandbox-allow.conf"
+  [ -f "$allow_conf" ] || return 0
+  allow_home=$(cd "$HOME" && pwd -P) || return 64
+  allow_n=0
+  while IFS= read -r allow_line || [ -n "$allow_line" ]; do
+    allow_n=$((allow_n + 1))
+    allow_rule=$(printf '%s' "$allow_line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    case "$allow_rule" in '' | '#'*) continue ;; esac
+    allow_bad="not 'read PATH' or 'write PATH' with an absolute path"
+    allow_kind=${allow_rule%%[[:space:]]*}
+    allow_path=$(printf '%s' "${allow_rule#"$allow_kind"}" | sed 's/^[[:space:]]*//')
+    case "$allow_path" in
+      "~") allow_path=$HOME ;;
+      "~/"*) allow_path="$HOME/${allow_path#\~/}" ;;
+    esac
+    case "$allow_kind" in read | write) ;; *) allow_path= ;; esac
+    case "$allow_path" in
+      /*) ;;
+      *) allow_path= ;;
+    esac
+    # Quotes and backslashes would end the profile's string; . and .. hide what is named.
+    case "$allow_path" in
+      *'"'* | *'\'* | *[[:cntrl:]]* | */./* | */../* | */. | */.. | *//*) allow_path= ;;
+    esac
+    if [ -n "$allow_path" ]; then
+      [ "$allow_path" = / ] || allow_path=${allow_path%/}
+      # Seatbelt sees real paths.
+      if [ -d "$allow_path" ]; then
+        allow_real=$(cd "$allow_path" && pwd -P)
+      elif [ -d "${allow_path%/*}/" ]; then
+        allow_real="$(cd "${allow_path%/*}/" && pwd -P)/${allow_path##*/}"
+        allow_real=$(printf '%s' "$allow_real" | sed 's|^//|/|')
+      else
+        allow_real=$allow_path
+      fi
+      for allow_p in "$allow_path" "$allow_real"; do
+        allow_p=${allow_p%/}
+        # HOME, or a folder above it (/ becomes empty here).
+        case "$allow_home/" in
+          "$allow_p"/*) allow_bad="names HOME or a folder above it" allow_path= ;;
+        esac
+        case "$HOME/" in
+          "$allow_p"/*) allow_bad="names HOME or a folder above it" allow_path= ;;
+        esac
+        case "$allow_p" in
+          "$allow_home"/.zshrc | "$allow_home"/.zshenv | "$allow_home"/.zprofile | "$allow_home"/.zlogin | \
+          "$allow_home"/.zlogout | "$allow_home"/.bashrc | "$allow_home"/.bash_profile | "$allow_home"/.bash_login | \
+          "$allow_home"/.bash_logout | "$allow_home"/.profile | "$HOME"/.zshrc | "$HOME"/.zshenv | "$HOME"/.zprofile | \
+          "$HOME"/.zlogin | "$HOME"/.zlogout | "$HOME"/.bashrc | "$HOME"/.bash_profile | "$HOME"/.bash_login | \
+          "$HOME"/.bash_logout | "$HOME"/.profile)
+            allow_bad="names a shell startup file" allow_path= ;;
+        esac
+      done
+    fi
+    if [ -z "$allow_path" ]; then
+      echo "ai-todo-open: ~/.ai-remote/sandbox-allow.conf line $allow_n ($allow_bad): $allow_line" >&2
+      return 64
+    fi
+    if [ "$allow_kind" = write ]; then
+      printf '(allow file-read* file-write* (subpath "%s"))\n' "$allow_real"
+    else
+      printf '(allow file-read* (subpath "%s"))\n' "$allow_real"
+    fi
+  done <"$allow_conf"
+}
+
 worker_profile() { # <mode>
   case "$1" in
-    read-only)
-      cat <<'PROFILE'
+    read-only) ;;
+    fix) worker_allow_rules=$(sandbox_allow_rules) || return $? ;;
+    *)
+      echo "ai-todo-open: no worker profile for mode '$1' (read-only or fix)" >&2
+      return 64
+      ;;
+  esac
+  cat <<'PROFILE'
 (version 1)
 (allow default)
 (deny file-write*)
+PROFILE
+  # fix: temp folders, but nothing under HOME that the rules below don't name (HOME can sit
+  # in a temp folder, as in tests).
+  [ "$1" != fix ] || cat <<'PROFILE'
+(allow file-write*
+  (subpath "/private/tmp")
+  (subpath "/private/var/folders"))
+(deny file-write* (subpath (param "HOME")))
+PROFILE
+  cat <<'PROFILE'
 (allow file-write*
   ; Claude and Codex: transcripts, logs, history.
   (subpath (string-append (param "AGENT") "/sessions"))
@@ -156,23 +256,80 @@ worker_profile() { # <mode>
   (literal (string-append (param "BACKEND_TARGET") ".lock"))
   (literal "/dev/null")
   (regex #"^/dev/(tty|ttys[0-9]+)$"))
+PROFILE
+  if [ "$1" = read-only ]; then
+    cat <<'PROFILE'
+(deny file-write* (subpath (param "WORKTREE")))
+PROFILE
+  else
+    cat <<'PROFILE'
+(allow file-write*
+  (subpath (param "WORKTREE"))
+  (subpath (param "GITDIR"))
+  (subpath (string-append (param "HOME") "/.cargo"))
+  (subpath (string-append (param "HOME") "/.rustup"))
+  (subpath (string-append (param "HOME") "/.npm"))
+  (subpath (string-append (param "HOME") "/.cache"))
+  (subpath (string-append (param "HOME") "/.gradle"))
+  (subpath (string-append (param "HOME") "/Library/Caches"))
+  (subpath (string-append (param "HOME") "/Library/Developer"))
+  (subpath (string-append (param "HOME") "/Library/org.swift.swiftpm")))
+; Under HOME, only what the agent and a build read. File metadata (stat, not contents or
+; listings) stays readable: git, node and others stat every folder on a path.
+(deny file-read* (subpath (param "HOME")))
+(allow file-read-metadata (subpath (param "HOME")))
+(allow file-read*
+  (subpath (param "WORKTREE"))
+  (subpath (param "GITDIR"))
+  (subpath (param "AGENT"))
+  ; Claude's settings file beside its folder (onboarding, folder trust); never writable.
+  (literal (string-append (param "HOME") "/.claude.json"))
+  (subpath (param "RUNTIME"))
+  (subpath (string-append (param "HOME") "/.ai-remote/bin"))
+  ; The worker's own hub config (helper token), beside its launch marker.
+  (subpath (string-append (param "HOME") "/.ai-remote/guarded-workers"))
+  (literal (string-append (param "HOME") "/.gitconfig"))
+  (subpath (string-append (param "HOME") "/.config/git"))
+  (subpath (string-append (param "HOME") "/.local"))
+  (subpath (string-append (param "HOME") "/.nvm"))
+  (subpath (string-append (param "HOME") "/.pyenv"))
+  (subpath (string-append (param "HOME") "/.cargo"))
+  (subpath (string-append (param "HOME") "/.rustup"))
+  (subpath (string-append (param "HOME") "/.npm"))
+  (subpath (string-append (param "HOME") "/.cache"))
+  (subpath (string-append (param "HOME") "/.gradle"))
+  (subpath (string-append (param "HOME") "/Library/Caches"))
+  (subpath (string-append (param "HOME") "/Library/Developer"))
+  (subpath (string-append (param "HOME") "/Library/org.swift.swiftpm"))
+  ; The Claude CLI's login, read in-process by Security.framework (never writable).
+  (literal (string-append (param "HOME") "/Library/Keychains"))
+  (literal (string-append (param "HOME") "/Library/Keychains/login.keychain-db")))
+PROFILE
+    [ -z "$worker_allow_rules" ] || printf '%s\n' "$worker_allow_rules"
+    cat <<'PROFILE'
+; Git: never what other, unsandboxed git commands run or obey. Hooks and config, and per
+; worktree or submodule: hooks, config, and the files that point git at another git dir.
+(deny file-write*
+  (subpath (string-append (param "GITDIR") "/hooks"))
+  (literal (string-append (param "GITDIR") "/config"))
+  (literal (string-append (param "GITDIR") "/config.worktree"))
+  (regex (string-append "^" (param "GITDIR") "/(worktrees|modules)/.+/(hooks(/.*)?|config|config\\.worktree|commondir|gitdir)$"))
+  (literal (string-append (param "WORKTREE") "/.git")))
+; Other sessions' Codex daemon sockets, tmux servers and Claude temp files.
+(deny file-write* (regex #"^/private/tmp/(codex-daemon|tmux|claude)-[0-9]+(/|$)"))
+PROFILE
+  fi
+  cat <<'PROFILE'
 ; The project folder itself can't be made, removed or renamed, and its memory (loaded into
 ; later sessions) can't be made, written, or replaced by renaming something into place.
 (deny file-write*
   (literal (param "PROJECT"))
   (subpath (string-append (param "PROJECT") "/memory")))
-(deny file-write* (subpath (param "WORKTREE")))
 (deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (path "/private/var/run/mDNSResponder")))
 (allow network-outbound (remote unix-socket (path (param "BACKEND"))))
 (allow network-outbound (remote unix-socket (path (param "BACKEND_TARGET"))))
 PROFILE
-      ;;
-    *)
-      echo "ai-todo-open: no worker profile for mode '$1' (only read-only)" >&2
-      return 64
-      ;;
-  esac
   # login.keychain-db stays readable (never writable) for the Claude CLI's login, which
   # Security.framework reads in-process; its items stay gated by keychain ACLs.
   cat <<'PROFILE'
@@ -215,6 +372,7 @@ wt_base=
 prompt_file=
 auto_approve=0
 read_only_worker=0
+guarded_worker=0
 model=
 effort=
 # Leading options, in any order. Older versions of this script only take --mcp, first.
@@ -244,6 +402,7 @@ while [ "$#" -gt 0 ]; do
     --detached) AI_TODO_OPEN_DETACH=1; shift ;;
     --auto-approve) auto_approve=1; shift ;;
     --read-only-worker) read_only_worker=1; shift ;;
+    --guarded-worker) guarded_worker=1; shift ;;
     --print-worker-profile)
       [ "$#" -ge 2 ] || usage
       worker_profile "$2" || exit $?
@@ -285,9 +444,9 @@ else
   tmux_exec() { exec tmux -u "$@"; }
 fi
 
-# Remove the hub config of every read-only worker whose tmux session is gone (see
+# Remove the hub config of every read-only or guarded worker whose tmux session is gone (see
 # worker_hub_conf). tmux runs this from a session-closed hook, outside any sandbox; each
-# launch of a read-only worker runs it too.
+# launch of such a worker runs it too.
 # Claude's project folder name for a cwd: every UTF-16 unit that isn't an ASCII letter or
 # digit becomes '-'. A name over 200 characters keeps its first 200, then '-' and the base-36
 # absolute value of the path's 32-bit Java-style string hash (seen live: Claude 2.1.332).
@@ -315,7 +474,7 @@ print(name)
 }
 
 sweep_worker_confs() {
-  for conf in "$HOME/.ai-remote/read-only-workers/"*.hub.conf; do
+  for conf in "$HOME/.ai-remote/read-only-workers/"*.hub.conf "$HOME/.ai-remote/guarded-workers/"*.hub.conf; do
     [ -f "$conf" ] || continue
     base=${conf##*/}
     base=${base%.hub.conf}
@@ -404,23 +563,47 @@ esac
 
 # Persist the restriction for normal attach/reopen and upgrade paths. Worker
 # processes may write their runtime data, but cannot write these launch markers.
-worker_policy_dir="$HOME/.ai-remote/read-only-workers"
-worker_policy="$worker_policy_dir/${name##*/}-$tool"
-if [ "$read_only_worker" = 1 ] || [ -f "$worker_policy" ]; then
-  read_only_worker=1
+# read-only (scrape-health) wins over guarded (Sentry fix runs) when both apply.
+worker_mode=
+if [ "$read_only_worker" = 1 ] || [ -f "$HOME/.ai-remote/read-only-workers/${name##*/}-$tool" ]; then
+  worker_mode=read-only
+  worker_label="read-only worker"
+  worker_policy_dir="$HOME/.ai-remote/read-only-workers"
+elif [ "$guarded_worker" = 1 ] || [ -f "$HOME/.ai-remote/guarded-workers/${name##*/}-$tool" ]; then
+  worker_mode=fix
+  worker_label="guarded worker"
+  worker_policy_dir="$HOME/.ai-remote/guarded-workers"
+fi
+read_only_worker=0
+[ "$worker_mode" != read-only ] || read_only_worker=1
+if [ -n "$worker_mode" ]; then
+  worker_policy="$worker_policy_dir/${name##*/}-$tool"
   # Codex 0.172 opens its memories and queue databases read-write at startup; the worker
   # profile keeps those unwritable, since other sessions load them.
+  # Guarded (fix) runs hit the same wall.
   if [ "$tool" = codex ]; then
-    echo "Codex read-only workers are disabled until each worker gets its own CODEX_HOME; use Claude" >&2
+    if [ "$worker_mode" = read-only ]; then
+      echo "Codex read-only workers are disabled until each worker gets its own CODEX_HOME; use Claude" >&2
+    else
+      echo "Codex guarded workers (Sentry fix runs) are disabled until each worker gets its own CODEX_HOME; use Claude" >&2
+    fi
     exit 91
   fi
   if [ ! -x /usr/bin/sandbox-exec ] || [ "$tool" != claude ]; then
-    echo "Read-only scrape-health workers require the macOS sandbox and Claude" >&2
+    if [ "$worker_mode" = read-only ]; then
+      echo "Read-only scrape-health workers require the macOS sandbox and Claude" >&2
+    else
+      echo "Guarded Sentry fix workers require the macOS sandbox and Claude" >&2
+    fi
     exit 90
   fi
   if [ ! -f "$worker_policy" ] && tmux_cmd has-session -t "=$name" 2>/dev/null; then
-    echo "Close the existing unrestricted worker session before starting a read-only worker" >&2
+    echo "Close the existing unrestricted worker session before starting a $worker_label" >&2
     exit 90
+  fi
+  # A bad ~/.ai-remote/sandbox-allow.conf stops the start here (exit 64, naming the line).
+  if [ "$worker_mode" = fix ]; then
+    sandbox_allow_rules >/dev/null || exit 64
   fi
   (umask 077; mkdir -p "$worker_policy_dir"; : > "$worker_policy")
   mcp_given=1
@@ -731,7 +914,9 @@ if [ "$tool" = codex ]; then
     [ "$read_only_worker" = 1 ] || set -- "$@" --approve-for-me
     # Unattended runs call the hub (ai-todo-remind, ai-todo-watch, ai-todo-idea), which the
     # workspace sandbox blocks by default; Claude's auto mode already allows it.
-    [ "$auto_approve" = 1 ] && set -- "$@" -c sandbox_workspace_write.network_access=true
+    # Guarded runs (unreachable until Codex workers get their own CODEX_HOME) run with no
+    # Codex sandbox inside the Seatbelt profile, so this setting would not apply.
+    [ "$auto_approve" = 1 ] && [ "$worker_mode" != fix ] && set -- "$@" -c sandbox_workspace_write.network_access=true
     [ -n "$model" ] && set -- "$@" -m "$model"
     [ -n "$first_prompt" ] && with_first_prompt=1
   elif [ -z "$(find "$HOME/.codex/sessions" -name "rollout-*-$sid.jsonl" -print 2>/dev/null | head -n 1)" ]; then
@@ -894,12 +1079,12 @@ mcp_warnings=
 if [ "$mcp_given" = 1 ] && [ "$tool" != cursor ] && [ "$tool" != antigravity ]; then
   mcp_bin=$(dirname "$0")/ai-todo-mcp
   if [ ! -x "$mcp_bin" ]; then
-    [ "$read_only_worker" = 0 ] || { echo "Cannot disable MCP tools for read-only worker" >&2; exit 90; }
+    [ -z "$worker_mode" ] || { echo "Cannot disable MCP tools for $worker_label" >&2; exit 90; }
     echo "ai-todo-mcp not found next to $0; starting without the MCP server selection" >&2
   else
     mcp_err=$(mktemp "${TMPDIR:-/tmp}/ai-todo-open.XXXXXX")
     mcp_status=0
-    if [ "$read_only_worker" = 1 ]; then
+    if [ -n "$worker_mode" ]; then
       mcp_args=$("$mcp_bin" disable-all "$tool" 2>"$mcp_err") || mcp_status=$?
     else
       mcp_args=$("$mcp_bin" launch-args "$tool" "$mcp_names" 2>"$mcp_err") || mcp_status=$?
@@ -911,7 +1096,7 @@ if [ "$mcp_given" = 1 ] && [ "$tool" != cursor ] && [ "$tool" != antigravity ]; 
     # 64: bad arguments, which the app answers by retrying without --mcp.
     [ "$mcp_status" -ne 64 ] || exit 64
     if [ "$mcp_status" -ne 0 ]; then
-      [ "$read_only_worker" = 0 ] || exit 90
+      [ -z "$worker_mode" ] || exit 90
       # Anything else (a crash, an unreadable file): start the tool unmanaged, as without the helper.
       echo "ai-todo-open: MCP servers not applied (ai-todo-mcp failed)" >&2
     else
@@ -931,7 +1116,15 @@ if [ "$mcp_given" = 1 ] && [ "$tool" != cursor ] && [ "$tool" != antigravity ]; 
   fi
 fi
 
-if [ "$read_only_worker" = 1 ]; then
+if [ "$worker_mode" = fix ]; then
+  # Seatbelt cannot nest. The outer profile confines the CLI and its child tools; the CLI
+  # keeps approving by itself (Codex --approve-for-me, Claude --permission-mode auto).
+  if [ "$tool" = codex ]; then
+    set -- "$@" -c 'sandbox_mode="danger-full-access"'
+  else
+    set -- "$@" --settings '{"sandbox":{"enabled":false}}'
+  fi
+elif [ "$read_only_worker" = 1 ]; then
   # Seatbelt cannot nest. Use the outer policy for both the CLI and its child tools.
   if [ "$tool" = codex ]; then
     set -- "$@" -c 'sandbox_mode="danger-full-access"' -c 'approval_policy="never"'
@@ -946,7 +1139,7 @@ if [ "$tool" = codex ] && [ "${managed_runtime:-0}" = 1 ]; then
   set -- "$status_bin" terminal "$name" "$cwd" "$@"
 fi
 # Both the runtime and terminal need the selected servers' environment.
-if [ "$read_only_worker" = 0 ] && [ "$mcp_report" = 1 ] && [ -e "$HOME/.ai-remote/mcp/env" ]; then
+if [ -z "$worker_mode" ] && [ "$mcp_report" = 1 ] && [ -e "$HOME/.ai-remote/mcp/env" ]; then
   set -- /bin/sh -c 'set -a; [ -r "$HOME/.ai-remote/mcp/env" ] && . "$HOME/.ai-remote/mcp/env"; set +a; exec "$@"' sh "$@"
 fi
 
@@ -1033,15 +1226,15 @@ fi
 if [ "$tool" = cursor ]; then
   set -- env "AGENT_CLI_CREDENTIAL_STORE=file" "$@"
 fi
-if [ "$read_only_worker" = 1 ]; then
+if [ -n "$worker_mode" ]; then
   # Keep the CLI, status monitor and hub reporting helper functional while
-  # denying disk writes outside the agent's runtime state.
+  # denying disk writes outside the agent's runtime state (and, for fix, its worktree).
   worker_runtime="$HOME/.ai-remote/status-state"
   # This session's key: its Codex socket and records under RUNTIME/r, and its own temp folder.
   worker_key=$(printf '%s' "$name" | shasum -a 256 | cut -c1-12)
   worker_temp="$worker_runtime/scrape-worker-tmp/$worker_key"
   (umask 077; mkdir -p "$worker_temp")
-  worker_profile=$(worker_profile read-only)
+  worker_profile=$(worker_profile "$worker_mode") || exit $?
   # The profile hides ~/.ai-remote/todo-hub.conf. The worker's helpers (ai-todo-watch,
   # ai-todo-hook, which sources it) read a copy for this session: the URL, the computer id
   # and one token. It sits beside the launch marker, which workers can read but not write
@@ -1078,7 +1271,7 @@ if [ "$read_only_worker" = 1 ]; then
     fi
     rm -f "$tmp"
     exit 1
-  ) || { echo "Could not write the read-only worker's hub config" >&2; exit 90; }
+  ) || { echo "Could not write the $worker_label's hub config" >&2; exit 90; }
   if [ "$tool" = codex ]; then
     worker_agent_home=${CODEX_HOME:-"$HOME/.codex"}
   else
@@ -1093,7 +1286,7 @@ if [ "$read_only_worker" = 1 ]; then
   worker_agent_home=$(cd "$worker_agent_home" && pwd -P)
   # Claude's project folder for this worktree, named as Claude names it.
   worker_slug=$(claude_project_slug "$worker_cwd") && [ -n "$worker_slug" ] ||
-    { echo "Could not name the read-only worker's Claude project folder" >&2; exit 90; }
+    { echo "Could not name the $worker_label's Claude project folder" >&2; exit 90; }
   worker_project="$worker_agent_home/projects/$worker_slug"
   if [ "$tool" = claude ]; then
     mkdir -p "$worker_project"
@@ -1104,15 +1297,31 @@ if [ "$read_only_worker" = 1 ]; then
   worker_socket_target="/private/tmp/codex-daemon-$(id -u)/$(printf '%s' "$worker_socket" | shasum -a 256 | cut -c1-64)"
   # Codex creates this directory when missing; the worker may write only its own socket in it.
   (umask 077; mkdir -p "${worker_socket_target%/*}")
-  # Claude uses its own override for Bash scratch files on macOS.
-  set -- env "AI_TODO_READ_ONLY_WORKER=1" "AI_TODO_TMUX_SESSION=$name" \
-    "AI_TODO_HUB_CONF=$worker_hub_conf" \
-    "TMPDIR=$worker_temp" "CLAUDE_CODE_TMPDIR=$worker_temp" /usr/bin/sandbox-exec \
+  # fix: the repository's git directory (a worktree's common dir sits outside it), where
+  # commits go; never its hooks or config. read-only doesn't use it.
+  worker_gitdir=$worker_cwd
+  if [ "$worker_mode" = fix ]; then
+    worker_gitdir=$(git -C "$worker_cwd" rev-parse --git-common-dir 2>/dev/null) && [ -n "$worker_gitdir" ] ||
+      { echo "A guarded worker needs a git worktree: $cwd" >&2; exit 93; }
+    case "$worker_gitdir" in /*) ;; *) worker_gitdir="$worker_cwd/$worker_gitdir" ;; esac
+    worker_gitdir=$(cd "$worker_gitdir" && pwd -P) || exit 93
+  fi
+  set -- /usr/bin/sandbox-exec \
     -D "AGENT=$worker_agent_home" -D "RUNTIME=$worker_runtime_real" \
     -D "RUNTIME_KEY=$worker_key" -D "SESSION=$sid" -D "PROJECT=$worker_project" \
-    -D "WORKTREE=$worker_cwd" -D "BACKEND=$worker_socket" \
+    -D "WORKTREE=$worker_cwd" -D "GITDIR=$worker_gitdir" -D "BACKEND=$worker_socket" \
     -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
     -p "$worker_profile" "$@"
+  # Claude uses its own override for Bash scratch files on macOS.
+  set -- "AI_TODO_TMUX_SESSION=$name" "AI_TODO_HUB_CONF=$worker_hub_conf" \
+    "TMPDIR=$worker_temp" "CLAUDE_CODE_TMPDIR=$worker_temp" "$@"
+  if [ "$worker_mode" = fix ]; then
+    # The SSH agent signs as the user wherever the key is trusted: the profile blocks its
+    # socket, and the worker isn't told where it is.
+    set -- env -u SSH_AUTH_SOCK "$@"
+  else
+    set -- env "AI_TODO_READ_ONLY_WORKER=1" "$@"
+  fi
 fi
 # The first message: read from its file inside the session, removed there, and appended as
 # the tool's last argument.
@@ -1172,7 +1381,7 @@ else
   report_mcp "$sid"
   if [ "$mode" = created ] || [ "${agy_new:-0}" = 1 ]; then save_launch "$sid"; fi
 fi
-if [ "$read_only_worker" = 1 ]; then
+if [ -n "$worker_mode" ]; then
   # The agent is the pane's process (ai-todo-runner's handoff nudges look for it there), so
   # the hub config is removed by a server-wide session-closed hook, appended once: tmux runs
   # session hooks of a closed session against another session, so a per-session hook can't
@@ -1196,7 +1405,7 @@ if [ "$read_only_worker" = 1 ]; then
     if ! tmux_cmd has-session -t "=$name" 2>/dev/null ||
        [ "$(tmux_cmd display-message -p -t "$name" '#{pane_dead}' 2>/dev/null)" != 0 ]; then
       tmux_cmd kill-session -t "=$name" 2>/dev/null || true
-      echo "Read-only worker exited during startup" >&2
+      echo "The $worker_label exited during startup" >&2
       exit 94
     fi
     startup_checks=$((startup_checks + 1))
@@ -1211,7 +1420,7 @@ if [ "$read_only_worker" = 1 ]; then
     fi
     if [ "$(date +%s)" -ge "$startup_deadline" ]; then
       tmux_cmd kill-session -t "=$name" 2>/dev/null || true
-      echo "Read-only worker did not record its initial prompt" >&2
+      echo "The $worker_label did not record its initial prompt" >&2
       exit 94
     fi
   done

@@ -95,6 +95,11 @@ pub struct StartRequest {
 #[derive(Debug, Serialize)]
 pub struct StartResponse {
     pub read_only_worker: bool,
+    /// A Sentry fix run: the runner starts it inside the allow-list Seatbelt profile
+    /// (`ai-todo-open --guarded-worker`). Older runners ignore it; clients read a missing
+    /// field as `false`.
+    #[serde(default)]
+    pub guarded: bool,
     pub todo_id: String,
     pub tmux_name: String,
     /// Empty when the tool assigns it later (Codex).
@@ -529,6 +534,7 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
     let watch_folder = run.note.as_deref().and_then(|n| n.strip_prefix("watch:")).map(str::to_string);
     let watcher = if watch_folder.is_some() { debug_job_watcher(&tx, &job.id)?.unwrap_or_default() } else { String::new() };
     let read_only_worker = watcher == "scrape-health";
+    let guarded = watcher == "sentry";
     if read_only_worker && !req.read_only_worker {
         return Err(RunError::Conflict("Update the runner before starting a scrape-health investigation"));
     }
@@ -723,6 +729,7 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
     tx.commit()?;
     Ok(StartResponse {
         read_only_worker,
+        guarded,
         todo_id,
         tmux_name: conversation.tmux_name,
         session_id: conversation.session_id,
@@ -1441,6 +1448,17 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn plain_job_start_is_not_guarded() {
+        let (_db, pool) = pool("runner");
+        let conn = pool.get().unwrap();
+        seed(&conn);
+        job(&conn, "pj", "pa", Some("mac"), "background", ALWAYS);
+        let (status, v) = start_run(&pool, &conn, "r1", "pj").await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!((v["guarded"].as_bool(), v["read_only_worker"].as_bool()), (Some(false), Some(false)), "{v}");
+    }
+
+    #[actix_web::test]
     async fn start_research_picks_starred_then_oldest() {
         let (_db, pool) = pool("runner");
         let conn = pool.get().unwrap();
@@ -1803,6 +1821,40 @@ mod watch_runner_tests {
             .unwrap();
         }
         assert!(due_ids(&get(&pool, "/api/runner/due?computer_id=mac").await.1).is_empty());
+    }
+
+    #[actix_web::test]
+    async fn sentry_start_is_guarded() {
+        let (_db, pool) = pool("runner");
+        let conn = pool.get().unwrap();
+        seed_watch(&conn, Some("claude"));
+        report_db(&conn, &running_check(&conn, "c1"), &report_of(vec![problem("b1", "B1", Some("backend"))]), now()).ok().unwrap();
+        let run = debug_runs(&conn)[0].clone();
+        assert_eq!(post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await.0, StatusCode::OK);
+        let (status, v) = post(&pool, &format!("/api/runs/{run}/start"),
+            json!({"cwd": "~/.ai-remote/worktrees/ps/x", "is_git": true, "read_only_worker": true})).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!((v["guarded"].as_bool(), v["read_only_worker"].as_bool()), (Some(true), Some(false)), "{v}");
+
+        // A scrape-health investigation is a read-only worker, not a guarded one.
+        let (_db2, pool) = crate::test_support::pool("runner");
+        let conn = pool.get().unwrap();
+        seed_watch(&conn, Some("claude"));
+        conn.execute("UPDATE jobs SET action = json_set(action, '$.watcher', 'scrape-health') WHERE id = 'w'", []).unwrap();
+        let mut scrape = problem("s1", "S1", Some("backend"));
+        scrape.investigation_eligible = Some(true);
+        scrape.incident_generation = Some("g1".into());
+        scrape.investigation_group = Some("provider:503".into());
+        let mut report = report_of(vec![scrape]);
+        report.scrape_report_expires_at = Some((chrono::Utc::now() + chrono::Duration::hours(26)).timestamp());
+        report.scrape_failure_snapshot = true;
+        let queued = report_db(&conn, &running_check(&conn, "c2"), &report, chrono::Utc::now()).ok().unwrap();
+        let run = &queued.queued_runs[0];
+        assert_eq!(post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await.0, StatusCode::OK);
+        let (status, v) = post(&pool, &format!("/api/runs/{run}/start"),
+            json!({"cwd": "~/worktree", "is_git": true, "read_only_worker": true})).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!((v["guarded"].as_bool(), v["read_only_worker"].as_bool()), (Some(false), Some(true)), "{v}");
     }
 
     #[actix_web::test]
