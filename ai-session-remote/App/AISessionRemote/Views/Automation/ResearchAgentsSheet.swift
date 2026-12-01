@@ -37,7 +37,7 @@ struct ResearchAgentsSheet: View {
                     }
                 }
                 Section {
-                    AgentRowsEditor(rows: $rows, offered: offered)
+                    AgentRowsEditor(rows: $rows, offered: offered, computerId: computer?.id)
                 } header: {
                     Text("Agents")
                 } footer: {
