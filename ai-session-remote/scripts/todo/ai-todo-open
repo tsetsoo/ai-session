@@ -306,6 +306,7 @@ PROFILE
   ; The worker's own hub config (helper token), beside its launch marker.
   (literal (param "HUB_CONF"))
   (literal (string-append (param "HOME") "/.gitconfig"))
+  ; (Its credentials file stays denied: see the secret denials.)
   (subpath (string-append (param "HOME") "/.config/git"))
   (subpath (string-append (param "HOME") "/.local"))
   (subpath (string-append (param "HOME") "/.nvm"))
@@ -419,6 +420,11 @@ PROFILE
   (literal (string-append (param "HOME") "/.npmrc"))
   (subpath (string-append (param "HOME") "/.kube"))
   (subpath (string-append (param "HOME") "/.gnupg"))
+  ; Git, PyPI and Sentry CLI credential stores (the fix profile reads ~/.config/git).
+  (literal (string-append (param "HOME") "/.git-credentials"))
+  (literal (string-append (param "HOME") "/.config/git/credentials"))
+  (literal (string-append (param "HOME") "/.pypirc"))
+  (literal (string-append (param "HOME") "/.sentryclirc"))
   ; Tokens inside the tool caches a fix run may read.
   (literal (string-append (param "HOME") "/.cargo/credentials"))
   (literal (string-append (param "HOME") "/.cargo/credentials.toml"))
