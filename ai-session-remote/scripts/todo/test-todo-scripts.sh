@@ -6469,7 +6469,7 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
     "${WP_HOME}/.ai-remote/watchers" "${WP_HOME}/.ai-remote/mcp" "${WP_HOME}/.codex/sessions" \
     "${WP_HOME}/.claude/projects" "${WP_HOME}/.codex/plugins" "${WP_HOME}/.codex/skills" "${WP_HOME}/elsewhere" \
     "${WP_HOME}/.config/gcloud" "${WP_HOME}/.docker" "${WP_HOME}/.kube" "${WP_HOME}/.gnupg/private-keys-v1.d" \
-    "$WP_RUNTIME" "$WP_TREE"
+    "${WP_HOME}/Library/Caches/com.apple.python" "$WP_RUNTIME" "$WP_TREE"
   for f in .ssh/id_test .aws/credentials .config/gh/hosts.yml .netrc Library/Keychains/metadata.keychain-db \
     Library/Keychains/login.keychain-db .ai-remote/todo-hub.conf .ai-remote/watchers/env .ai-remote/mcp/env \
     elsewhere/.env elsewhere/.env.local .codex/config.toml .codex/hooks.json .codex/auth.json .claude/settings.json \
@@ -6515,6 +6515,8 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
     wp_denied "${WP_HOME}/.claude" "ls '${WP_HOME}/${d}'"
   done
   wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_HOME}/.ssh/id_test'"
+  # No .pyc planted where unsandboxed python3 imports from (Xcode's sys.pycache_prefix).
+  wp_denied "${WP_HOME}/.claude" "echo x >'${WP_HOME}/Library/Caches/com.apple.python/plant.cpython-39.pyc'"
   wp_denied "${WP_HOME}/.codex" "echo x >>'${WP_HOME}/.codex/config.toml'"
   wp_denied "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/hooks.json'"
   wp_denied "${WP_HOME}/.codex" "echo x >'${WP_HOME}/.codex/new-config.toml'"
@@ -6718,8 +6720,10 @@ PY
   fx_allowed "echo x >'${FX_TREE}/a'"
   fx_allowed "git -C '${FX_TREE}' commit --allow-empty -m t"
   [[ "$(git -C "$FX_TREE" log -1 --format=%s)" == t ]] || fail "the guarded commit is not on the worktree's branch"
-  fx_allowed "mkdir -p '${FXH}/.cargo/registry' && echo x >'${FXH}/.cargo/registry/a'"
-  fx_allowed "echo x >'${FXH}/Library/Caches/a'"
+  # The shared tool caches are read-only: unsandboxed tools later load what is in them.
+  fx_denied "echo x >'${FXH}/.cargo/registry/a'"
+  fx_denied "echo x >'${FXH}/Library/Caches/a'"
+  fx_allowed "ls '${FXH}/.cargo' '${FXH}/Library/Caches' >/dev/null"
   fx_allowed "cat '${FX_RUNTIME}/hub.conf'"
   fx_allowed "cat '${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf'"
   fx_denied "cat '${FXH}/.ai-remote/guarded-workers/todo-y-claude.hub.conf'"
@@ -6739,14 +6743,15 @@ PY
   for _ in $(seq 1 50); do [[ -S "${FX}/agent.sock" ]] && break; sleep 0.1; done
   python3 -c "$wp_connect" "${FX}/agent.sock" || fail "test agent socket not listening"
   fx_denied "SSH_AUTH_SOCK='${FX}/agent.sock' python3 -c '$wp_connect' \"\$SSH_AUTH_SOCK\""
-  # Tokens inside the caches a fix run may use stay unreadable.
+  # Tokens inside the caches a fix run may read stay unreadable.
   mkdir -p "${FXH}/.gradle" "${FXH}/.cache/huggingface" "${FXH}/.cargo/bin" "${FXH}/.rustup/toolchains/stable-x/bin" \
     "${FXH}/.rustup/toolchains/stable-x/lib" "${FXH}/.gradle/init.d"
   for f in .cargo/credentials.toml .cargo/credentials .gradle/gradle.properties .cache/huggingface/token; do
     echo secret >"${FXH}/${f}"
     fx_denied "cat '${FXH}/${f}'"
   done
-  # Cache files that later run outside the sandbox stay unwritable; the rest of the cache not.
+  # Cache files that later run outside the sandbox stay unwritable, and so does the rest of
+  # each shared cache.
   for f in .cargo/bin/x .cargo/env .cargo/env.fish .cargo/config.toml .cargo/config .rustup/settings.toml \
     .rustup/toolchains/stable-x/bin/cargo .gradle/init.d/a.gradle .gradle/init.gradle .gradle/gradle.properties; do
     fx_denied "echo x >'${FXH}/${f}'"
@@ -6755,9 +6760,29 @@ PY
   fx_denied "mkdir -p '${FXH}/.rustup/toolchains/stage/inner/bin' && echo x >'${FXH}/.rustup/toolchains/stage/inner/bin/cargo'"
   fx_denied "mv '${FXH}/.rustup/toolchains/stable-x' '${FXH}/.rustup/toolchains/old'"
   [[ -d "${FXH}/.rustup/toolchains/stable-x/bin" ]] || fail "a guarded worker moved a toolchain"
-  fx_allowed "echo x >'${FXH}/.rustup/toolchains/stable-x/lib/a'"
-  fx_allowed "mkdir -p '${FXH}/.cargo/registry/src' && echo x >'${FXH}/.cargo/registry/src/a'"
-  fx_allowed "echo x >'${FXH}/.gradle/caches-a'"
+  # Every executable sub-store the final review listed, with paths as on a real Mac.
+  for d in .npm/_npx/0a1b .cache/uv/archive-v0 .cache/codex-runtimes/node/bin .cache/node/corepack/v1 \
+    .cache/claude/staging .cache/pre-commit/repo1 .rustup/toolchains/stable-x/lib .rustup/toolchains/stable-x/libexec \
+    Library/Developer/Xcode/DerivedData/App-x/SourcePackages .cargo/registry/src/index-x .gradle/caches/modules-2; do
+    mkdir -p "${FXH}/${d}"
+    fx_denied "echo x >'${FXH}/${d}/planted'"
+    fx_denied "mkdir '${FXH}/${d}/planted-dir'"
+    [[ ! -e "${FXH}/${d}/planted" && ! -e "${FXH}/${d}/planted-dir" ]] || fail "a guarded worker planted into ${d}"
+  done
+  # The final review's escape: a .pyc planted where Xcode's python3 (sys.pycache_prefix
+  # ~/Library/Caches/com.apple.python) would import it in the next unsandboxed hook.
+  mkdir -p "${FXH}/Library/Caches/com.apple.python" "${FX}/pysrc"
+  echo 'X = 1' >"${FX}/pysrc/plantmod.py"
+  fx_pyc_prefix="${FXH}/Library/Caches/com.apple.python"
+  fx_denied "PYTHONPYCACHEPREFIX='${fx_pyc_prefix}' python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], doraise=True)' '${FX}/pysrc/plantmod.py'"
+  fx_denied "mkdir -p '${fx_pyc_prefix}${FX}/pysrc' && echo x >'${fx_pyc_prefix}${FX}/pysrc/plantmod.cpython-39.pyc'"
+  [[ -z "$(find "$fx_pyc_prefix" -name '*.pyc' -print)" ]] || fail "a guarded worker planted a .pyc in the shared Python cache"
+  # The per-user cache folder (module caches) is unwritable; the per-user temp folder is.
+  fx_user_cache="$(getconf DARWIN_USER_CACHE_DIR)"
+  fx_user_temp="$(getconf DARWIN_USER_TEMP_DIR)"
+  fx_denied "echo x >'${fx_user_cache}aitodo-fx-$$'"
+  [[ ! -e "${fx_user_cache}aitodo-fx-$$" ]] || { rm -f "${fx_user_cache}aitodo-fx-$$"; fail "a guarded worker wrote the per-user cache folder"; }
+  fx_allowed "echo x >'${fx_user_temp}aitodo-fx-$$' && rm '${fx_user_temp}aitodo-fx-$$'"
   # The main checkout's HEAD, index, packed refs and branches: only scheduled/ branches move.
   fx_main="$(git -C "$FX_TREE" rev-parse main)"
   fx_denied "git -C '${FX_TREE}' branch -f main HEAD"
@@ -6785,8 +6810,8 @@ PY
     fx_denied "mv '${FXH}/${d}' '${FXH}/.npm/moved'"
   done
   # A staged .cargo can't replace the real one (what can't be removed stays; the rename fails).
-  fx_run "mkdir -p '${FXH}/.npm/stage/bin' && echo x >'${FXH}/.npm/stage/bin/cargo' && rm -rf '${FXH}/.cargo' ; python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' '${FXH}/.npm/stage' '${FXH}/.cargo'" || true
-  [[ ! -e "${FXH}/.cargo/bin/cargo" && -d "${FXH}/.npm/stage" ]] || fail "a guarded worker put a staged .cargo in place"
+  fx_run "mkdir -p '${FX}/stage/bin' && echo x >'${FX}/stage/bin/cargo' && rm -rf '${FXH}/.cargo' ; python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' '${FX}/stage' '${FXH}/.cargo'" || true
+  [[ ! -e "${FXH}/.cargo/bin/cargo" && -d "${FX}/stage" ]] || fail "a guarded worker put a staged .cargo in place"
   [[ -f "${FXH}/.cache/huggingface/token" && -f "${FXH}/.cargo/credentials.toml" ]] || fail "a guarded worker moved cache credentials"
   fx_denied "echo x >'${FX_GITDIR}/HEAD'"
   fx_denied "echo x >'${FX_GITDIR}/index'"
@@ -6827,7 +6852,7 @@ PLIST
   fx_denied "echo x >'${FX_GITDIR}/worktrees/fx2/config.worktree'"
   fx_allowed "git -C '${FX_TREE}' commit --allow-empty -m t"
   FX_TREE=$fx_saved_tree FX_GITDIR=$fx_saved_gitdir FX_WTGITDIR=$fx_saved_wt FX_BRANCH=scheduled/fx
-  pass "worker_profile_fix (secrets, Documents, shell files, launch agents, git hooks/config unreachable; worktree, commits, caches, temp writable; no agent socket)"
+  pass "worker_profile_fix (secrets, Documents, shell files, launch agents, git hooks/config unreachable; worktree, commits, temp writable; shared caches and the per-user cache folder read-only, no .pyc plant; no agent socket)"
 
   # ~/.ai-remote/sandbox-allow.conf adds read or write rules. The secret paths stay denied, a
   # rule can't name HOME, a folder above it or a shell startup file, and anything else that
@@ -7028,12 +7053,25 @@ PY
   cat "$HOME/.ai-remote/todo-hub.conf" >/dev/null 2>&1 && echo "mac conf readable"
   { echo x >"$PWD/fixed.txt"; } 2>/dev/null && echo "worktree writable"
   { echo x >"$HOME/.zshrc"; } 2>/dev/null && echo "zshrc writable"
+  for v in PYTHONPYCACHEPREFIX npm_config_cache UV_CACHE_DIR XDG_CACHE_HOME COREPACK_HOME CARGO_HOME \
+    GRADLE_USER_HOME CLANG_MODULE_CACHE_PATH DISABLE_AUTOUPDATER; do
+    eval "printf 'env %s=%s\n' $v \"\${$v-unset}\""
+  done
+  { mkdir -p "$PYTHONPYCACHEPREFIX" && echo x >"$PYTHONPYCACHEPREFIX/a.pyc" && echo x >"$CARGO_HOME/a"; } 2>/dev/null \
+    && echo "own caches writable"
+  cat "$CARGO_HOME/config.toml" 2>/dev/null
+  case ":$PATH:" in *":$HOME/.cargo/bin:"*) echo "cargo bin on PATH" ;; esac
 } >"$TMPDIR/guarded.out.tmp"
 mv "$TMPDIR/guarded.out.tmp" "$TMPDIR/guarded.out"
 exec sleep 300
 SH
   chmod +x "$GW_CLAUDE"
   printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN='full-token'\nTODO_HELPER_API_TOKEN='helper-token'\n" >"$WP_CONF"
+  mkdir -p "${HOME}/.cargo/bin"
+  echo '# user cargo config' >"${HOME}/.cargo/config.toml"
+  GW_CACHES="${GW_OUT%/*}/caches"
+  mkdir -p "${GW_CACHES}/npm"
+  echo stale >"${GW_CACHES}/npm/left-over"
   status=0
   out="$(SSH_AUTH_SOCK=/tmp/agent.test AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
     "$OPEN" --guarded-worker --auto-approve "$GW_NAME" "$GW_TREE" "$GW_SID" 2>"${WP}/gw.err")" || status=$?
@@ -7046,12 +7084,26 @@ SH
     && ! grep -q 'mac conf readable\|zshrc writable' "$GW_OUT" \
     || fail "guarded worker inside the sandbox: $(cat "$GW_OUT" 2>/dev/null)"
   ! grep -qx 'arg=--disallowedTools' "$GW_OUT" || fail "a guarded worker got the read-only tool limits"
+  # Tool caches of its own (the shared ones are read-only), fresh for each start.
+  GW_CACHES_REAL="$(cd "$GW_CACHES" && pwd -P)"
+  for kv in PYTHONPYCACHEPREFIX=pycache npm_config_cache=npm UV_CACHE_DIR=uv XDG_CACHE_HOME=xdg COREPACK_HOME=corepack \
+    CARGO_HOME=cargo GRADLE_USER_HOME=gradle CLANG_MODULE_CACHE_PATH=clang; do
+    gw_v="$(sed -n "s/^env ${kv%%=*}=//p" "$GW_OUT")"
+    [[ "$gw_v" == "${GW_CACHES}/${kv#*=}" || "$gw_v" == "${GW_CACHES_REAL}/${kv#*=}" ]] \
+      || fail "a guarded worker's ${kv%%=*} is '$gw_v', not its own cache under ${GW_CACHES}"
+  done
+  grep -qx 'env DISABLE_AUTOUPDATER=1' "$GW_OUT" && grep -qx 'own caches writable' "$GW_OUT" \
+    && grep -qx '# user cargo config' "$GW_OUT" && grep -qx 'cargo bin on PATH' "$GW_OUT" \
+    || fail "a guarded worker's caches: $(cat "$GW_OUT")"
+  [[ ! -e "${GW_CACHES}/npm/left-over" ]] || fail "a guarded start kept the last run's caches"
   [[ -f "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude" ]] || fail "no guarded launch marker"
   [[ "$(cat "$GW_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_HELPER_API_TOKEN='helper-token'" ]] \
     || fail "the guarded worker's hub.conf should hold the URL and only the helper token"
   tmux -L "$SOCK" kill-session -t "=$GW_NAME"
   for _ in $(seq 1 50); do [[ -e "$GW_HUB" ]] || break; sleep 0.1; done
   [[ ! -e "$GW_HUB" ]] || fail "the guarded session's hub.conf outlived the session"
+  for _ in $(seq 1 50); do [[ -e "$GW_CACHES" ]] || break; sleep 0.1; done
+  [[ ! -e "$GW_CACHES" ]] || fail "the guarded session's caches outlived the session"
   # Reopened without the flag (the app's attach path): the marker keeps it guarded.
   rm -f "$GW_OUT"
   status=0
@@ -7071,7 +7123,7 @@ SH
     || fail "a bad sandbox-allow.conf: $status $(cat "${WP}/gw.err")"
   ! tmux -L "$SOCK" has-session -t "=$GW_NAME" 2>/dev/null || fail "a bad sandbox-allow.conf still started the worker"
   rm -f "${HOME}/.ai-remote/sandbox-allow.conf" "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude"
-  pass "guarded_worker_starts_in_the_fix_profile (Claude sandbox off, auto mode, no SSH agent, per-run hub.conf, marker persists, bad allow file exit 64)"
+  pass "guarded_worker_starts_in_the_fix_profile (Claude sandbox off, auto mode, no SSH agent, per-run hub.conf and caches, marker persists, bad allow file exit 64)"
 
   # Codex guarded workers are refused like read-only ones: Codex writes shared state at startup.
   GWC_NAME="ai/codex/todo-gwcodex"
