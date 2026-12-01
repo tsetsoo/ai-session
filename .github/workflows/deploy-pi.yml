@@ -131,7 +131,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           ( umask 077; printf '%s\n' "$PI_RELEASE_SIGNING_KEY" > "$key" )
           chmod 0600 "$key"
-          ssh-keygen -Y sign -n todo-pi -f "$key" todo-pi.tar.gz
+          openssl dgst -sha256 -sign "$key" -out todo-pi.tar.gz.sig todo-pi.tar.gz
           ls -l todo-pi.tar.gz.sig
 
       - name: Publish pi-latest release

@@ -71,18 +71,18 @@ publish_release() {
 # Sign a tarball the test built by hand, with the given private key.
 sign_tarball() {
   rm -f "$RELEASE_FIXTURE/todo-pi.tar.gz.sig"
-  ssh-keygen -q -Y sign -n todo-pi -f "$1" "$RELEASE_FIXTURE/todo-pi.tar.gz"
+  openssl dgst -sha256 -sign "$1" -out "$RELEASE_FIXTURE/todo-pi.tar.gz.sig" "$RELEASE_FIXTURE/todo-pi.tar.gz"
 }
 
 [[ -x "$MAKE_RELEASE" ]] || fail "missing $MAKE_RELEASE"
 
-# Throwaway signing keys: the updater trusts KEY_GOOD only.
+# Throwaway EC P-256 signing keys: the updater trusts KEY_GOOD only.
 KEY_GOOD="$tmpdir/key-good"
 KEY_OTHER="$tmpdir/key-other"
-ssh-keygen -q -t ed25519 -N '' -C test -f "$KEY_GOOD"
-ssh-keygen -q -t ed25519 -N '' -C other -f "$KEY_OTHER"
-export TODO_ALLOWED_SIGNERS="$tmpdir/allowed_signers"
-printf 'todo-release %s\n' "$(cat "$KEY_GOOD.pub")" > "$TODO_ALLOWED_SIGNERS"
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$KEY_GOOD" 2>/dev/null
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$KEY_OTHER" 2>/dev/null
+export TODO_RELEASE_PUBKEY="$tmpdir/release-signing.pem"
+openssl pkey -in "$KEY_GOOD" -pubout -out "$TODO_RELEASE_PUBKEY"
 
 SYSTEMCTL_STUB="$tmpdir/systemctl-stub.sh"
 SYSTEMCTL_LOG="$tmpdir/systemctl.log"
@@ -319,6 +319,13 @@ expect_rejected tampered "$SIG_TAMPER_SHA"
 
 SIGN_KEY="$KEY_OTHER" publish_release "$SIG_OTHER_SHA"
 expect_rejected wrong-key "$SIG_OTHER_SHA"
+
+SIG_NOKEY_SHA="cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+publish_release "$SIG_NOKEY_SHA"
+good_pubkey="$TODO_RELEASE_PUBKEY"
+export TODO_RELEASE_PUBKEY="$tmpdir/does-not-exist.pem"
+expect_rejected missing-pubkey "$SIG_NOKEY_SHA"
+export TODO_RELEASE_PUBKEY="$good_pubkey"
 
 # KEEP_RELEASES pruning: four successful deploys leave only three dirs
 export TODO_ROOT="$tmpdir/prune-root"

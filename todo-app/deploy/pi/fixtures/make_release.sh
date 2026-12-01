@@ -14,5 +14,5 @@ tar -C "$OUT/payload" -czf "$OUT/todo-pi.tar.gz" todo-server SHA
 # Sign like the workflow does. SIGN_KEY is a throwaway private key; SIGN_KEY=none leaves it unsigned.
 rm -f "$OUT/todo-pi.tar.gz.sig"
 if [[ -n "${SIGN_KEY:-}" && "$SIGN_KEY" != none ]]; then
-  ssh-keygen -q -Y sign -n todo-pi -f "$SIGN_KEY" "$OUT/todo-pi.tar.gz"
+  openssl dgst -sha256 -sign "$SIGN_KEY" -out "$OUT/todo-pi.tar.gz.sig" "$OUT/todo-pi.tar.gz"
 fi
