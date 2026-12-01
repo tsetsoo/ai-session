@@ -346,6 +346,8 @@ struct ConversationToolbarActions: View {
     var workers: WorkerTally? = nil
     var showsCopy: Bool
     var canCopy: Bool
+    /// False when the conversation has no resume command worth copying (unknown tool or odd session id).
+    var offersResume: Bool = true
     var showsPopOut: Bool
     var hasConversation: Bool
     var canChange: Bool
@@ -438,7 +440,7 @@ struct ConversationToolbarActions: View {
                 onRestart: onRestart,
                 isReady: isReady,
                 isConnected: isConnected,
-                onCopyResume: onCopy,
+                onCopyResume: offersResume ? onCopy : nil,
                 onMemories: onMemories,
                 onWorkers: onWorkers,
                 onClose: onClose,

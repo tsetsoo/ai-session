@@ -1015,6 +1015,7 @@ private struct ConversationColumn: View {
             workers: conversation.map { WorkerTally(hub: $0.workers) },
             showsCopy: showsCopy,
             canCopy: hasConversation,
+            offersResume: conversation.map { ResumeCommand.string(for: $0) != nil } ?? true,
             showsPopOut: showsPopOut,
             hasConversation: hasConversation,
             canChange: hasConversation && !model.store.isOffline,
