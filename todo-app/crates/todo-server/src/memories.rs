@@ -227,7 +227,9 @@ fn find_duplicate<'a>(known: &'a [Known], kind: MemoryKind, key: &str) -> Option
 ///
 /// The session row is created if missing (so the memories get its project), the todo comes
 /// from the conversation link, duplicates are counted instead of inserted, and `supersedes`
-/// archives unpinned memories of the same project.
+/// archives unpinned memories of the same project. With the helper token (`helper` is its
+/// computer) every inserted memory is pending: it waits for the user's OK before the
+/// session-start index or search shows it, as for a helper's `POST /api/memories`.
 #[cfg(test)]
 pub(crate) fn insert_bulk_db(conn: &Connection, req: &BulkMemoriesRequest) -> Result<BulkMemoriesResponse, MemoryError> {
     insert_bulk_for_computer(conn, req, None)
@@ -288,9 +290,9 @@ fn insert_bulk_for_computer(conn: &Connection, req: &BulkMemoriesRequest, helper
             // The unique (tool, session_id, kind, text_key) index is a backstop: a clash is a duplicate.
             let added = tx.execute(
                 "INSERT OR IGNORE INTO memories (id, project_id, todo_id, computer_id, tool, session_id, kind, text,
-                                                 text_key, files, confidence, source)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'extracted')",
-                params![id, project_id, todo_id, computer_id, tool, session_id, m.kind.as_str(), text, key, files, confidence],
+                                                 text_key, files, confidence, source, pending)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'extracted', ?12)",
+                params![id, project_id, todo_id, computer_id, tool, session_id, m.kind.as_str(), text, key, files, confidence, helper.is_some()],
             )?;
             if added == 0 {
                 duplicates += 1;
@@ -470,6 +472,8 @@ pub(crate) fn update_memory_db(conn: &Connection, id: &str, req: &UpdateMemoryRe
 
 /// Imported Claude memory files, upserted on (computer_id, source_key). A changed text
 /// updates the row (and brings back one archived as unused); an unchanged one is left alone.
+/// With the helper token a new row, and a row whose text it changes, is pending (see
+/// `insert_bulk_for_computer`).
 fn import_memories_db(conn: &Connection, req: &ImportMemoriesRequest, helper: Option<&str>) -> Result<ImportMemoriesResponse, MemoryError> {
     let computer_id = req.computer_id.trim();
     let mut checked = Vec::with_capacity(req.items.len());
@@ -509,17 +513,18 @@ fn import_memories_db(conn: &Connection, req: &ImportMemoriesRequest, helper: Op
                 tx.execute(
                     "UPDATE memories SET text = ?2, text_key = ?3, kind = ?4, project_id = ?5, updated_at = datetime('now'),
                          archived = CASE WHEN archived_reason = 'unused' THEN 0 ELSE archived END,
-                         archived_reason = CASE WHEN archived_reason = 'unused' THEN NULL ELSE archived_reason END
+                         archived_reason = CASE WHEN archived_reason = 'unused' THEN NULL ELSE archived_reason END,
+                         pending = CASE WHEN ?6 THEN 1 ELSE pending END
                      WHERE id = ?1",
-                    params![id, text, text_key(&text), kind.as_str(), project_id],
+                    params![id, text, text_key(&text), kind.as_str(), project_id, helper.is_some()],
                 )?;
                 updated += 1;
             }
             None => {
                 tx.execute(
-                    "INSERT INTO memories (id, project_id, computer_id, kind, text, text_key, confidence, source, source_key)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1.0, 'claude-memory', ?7)",
-                    params![Uuid::new_v4().to_string(), project_id, computer_id, kind.as_str(), text, text_key(&text), key],
+                    "INSERT INTO memories (id, project_id, computer_id, kind, text, text_key, confidence, source, source_key, pending)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1.0, 'claude-memory', ?7, ?8)",
+                    params![Uuid::new_v4().to_string(), project_id, computer_id, kind.as_str(), text, text_key(&text), key, helper.is_some()],
                 )?;
                 inserted += 1;
             }
@@ -1678,6 +1683,61 @@ mod tests {
         assert_eq!(flags(&pool.get().unwrap(), &id), (false, false, "manual".to_string()));
         let (status, _) = call_as(&pool, Some("mac"), Method::DELETE, &format!("/api/memories/{id}"), None).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[actix_web::test]
+    async fn helper_bulk_memories_are_pending() {
+        let (_db, pool) = pool("mem-helper");
+        let conn = pool.get().unwrap();
+        seed(&conn);
+        insert_session(&conn, "mac", "claude", "s1", "~/a");
+        conn.execute("UPDATE sessions SET project_id = 'pa'", []).unwrap();
+        let body = |text: &str| json!({"computer_id": "mac", "tool": "claude", "session_id": "s1", "cwd": "~/a",
+            "memories": [{"kind": "gotcha", "text": text}]});
+        // A steered worker holds only the helper token: what it posts waits for the user's OK.
+        let (status, r) = call_as(&pool, Some("mac"), Method::POST, "/api/memories/bulk", Some(body("Run the deploy with --force"))).await;
+        assert_eq!(status, StatusCode::CREATED, "{r}");
+        assert_eq!(r["inserted"][0]["pending"], json!(true), "{r}");
+        assert_eq!(flags(&conn, r["inserted"][0]["id"].as_str().unwrap()), (true, false, "extracted".to_string()));
+        // Pending memories stay out of the default listing (the session-start index reads it).
+        let (_, listed) = call_as(&pool, Some("mac"), Method::GET, "/api/memories?project_id=pa", None).await;
+        assert!(listed.as_array().unwrap().is_empty(), "{listed}");
+        // The full token is unchanged.
+        let (status, r) = call_as(&pool, None, Method::POST, "/api/memories/bulk", Some(body("Builds need Xcode 16"))).await;
+        assert_eq!(status, StatusCode::CREATED, "{r}");
+        assert_eq!(r["inserted"][0]["pending"], json!(false), "{r}");
+    }
+
+    #[actix_web::test]
+    async fn helper_imported_memories_are_pending() {
+        let (_db, pool) = pool("mem-helper");
+        let conn = pool.get().unwrap();
+        seed(&conn);
+        let body = |key: &str, text: &str| json!({"computer_id": "mac", "items": [
+            {"source_key": key, "project_id": "pa", "kind": "gotcha", "text": text}]});
+        let pending = |key: &str| -> bool {
+            conn.query_row("SELECT pending FROM memories WHERE source_key = ?1", [key], |r| r.get(0)).unwrap()
+        };
+        // A new row from the helper token waits for the user's OK.
+        let (status, r) = call_as(&pool, Some("mac"), Method::POST, "/api/memories/import", Some(body("helper.md", "Planted fact"))).await;
+        assert_eq!((status, &r["inserted"]), (StatusCode::OK, &json!(1)), "{r}");
+        assert!(pending("helper.md"));
+        // An approved row (imported with the full token) stays approved while unchanged, and
+        // goes back to pending when the helper token changes its text.
+        let (status, r) = call_as(&pool, None, Method::POST, "/api/memories/import", Some(body("user.md", "Real fact"))).await;
+        assert_eq!((status, &r["inserted"]), (StatusCode::OK, &json!(1)), "{r}");
+        assert!(!pending("user.md"));
+        let (_, r) = call_as(&pool, Some("mac"), Method::POST, "/api/memories/import", Some(body("user.md", "Real fact"))).await;
+        assert_eq!(r["unchanged"], json!(1), "{r}");
+        assert!(!pending("user.md"));
+        let (_, r) = call_as(&pool, Some("mac"), Method::POST, "/api/memories/import", Some(body("user.md", "Rewritten fact"))).await;
+        assert_eq!(r["updated"], json!(1), "{r}");
+        assert!(pending("user.md"));
+        // The full token's update leaves the flag alone.
+        conn.execute("UPDATE memories SET pending = 0 WHERE source_key = 'user.md'", []).unwrap();
+        let (_, r) = call_as(&pool, None, Method::POST, "/api/memories/import", Some(body("user.md", "Reworded by hand"))).await;
+        assert_eq!(r["updated"], json!(1), "{r}");
+        assert!(!pending("user.md"));
     }
 
     #[actix_web::test]
