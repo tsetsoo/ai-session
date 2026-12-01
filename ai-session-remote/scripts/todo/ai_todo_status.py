@@ -37,8 +37,12 @@ def root():
 def atomic_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = path.with_name(path.name + ".tmp-" + str(os.getpid()))
+    # Sandboxed workers may write their own records' temp names: whatever sits there (a
+    # planted symlink to another file included) is removed, never written through.
+    temporary.unlink(missing_ok=True)
     try:
-        with open(temporary, "w", opener=lambda p, flags: os.open(p, flags, 0o600)) as handle:
+        with open(temporary, "w", opener=lambda p, flags: os.open(
+                p, flags | os.O_EXCL | os.O_NOFOLLOW, 0o600)) as handle:
             json.dump(value, handle, separators=(",", ":"))
             handle.flush()
             os.fsync(handle.fileno())
@@ -77,6 +81,12 @@ def hub_values():
     return values
 
 
+def open_lock(path):
+    """A lock file opened for appending, never through a symlink (sandboxed workers may write
+    their own records' locks, and could leave one pointing at another file)."""
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600), "a")
+
+
 @contextlib.contextmanager
 def session_lock(sid, blocking=True, tool="codex"):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", sid):
@@ -84,7 +94,7 @@ def session_lock(sid, blocking=True, tool="codex"):
     directory = root()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     key = (tool + "." if tool in ("claude", "antigravity") else "") + sid
-    with open(directory / (key + ".lock"), "a") as handle:
+    with open_lock(directory / (key + ".lock")) as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         yield directory / (key + ".json")
 
@@ -1199,7 +1209,7 @@ def reap_backends():
         if record_path.stem in {terminal_socket(name).stem for name in sessions}:
             continue
         try:
-            with open(directory / (record_path.stem + ".lock"), "a") as lock:
+            with open_lock(directory / (record_path.stem + ".lock")) as lock:
                 # terminal() holds this while it starts or reuses a backend, inside a tmux
                 # session that already exists: under it, a session that is still missing is gone.
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1356,7 +1366,7 @@ def terminal(name, cwd, args):
     # path when Codex updates, so the resolved file tells an older backend apart.
     binary = os.path.realpath(backend[0])
     record_path = directory / (key + ".json")
-    with open(directory / (key + ".lock"), "a") as lock:
+    with open_lock(directory / (key + ".lock")) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         record = read_json(record_path, {})
         existing = None

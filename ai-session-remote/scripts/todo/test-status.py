@@ -77,6 +77,26 @@ class StatusTests(unittest.TestCase):
     def record(self, sid="thread-1"):
         return status.read_json(status.root() / (sid + ".json"))
 
+    def test_records_and_locks_never_written_through_a_planted_symlink(self):
+        # Sandboxed workers can write their own records' temp names and locks: a symlink left
+        # there must not make an unsandboxed writer clobber or create the file it points at.
+        root = status.root()
+        root.mkdir(parents=True)
+        victim = self.home / "victim"
+        victim.write_text("keep")
+        path = root / "claude.11111111-2222-4333-8444-555555555555.json"
+        path.with_name(path.name + ".tmp-" + str(os.getpid())).symlink_to(victim)
+        status.atomic_json(path, {"ok": 1})
+        self.assertEqual(victim.read_text(), "keep")
+        self.assertFalse(path.is_symlink())
+        self.assertEqual(json.loads(path.read_text()), {"ok": 1})
+        missing = self.home / "created-by-lock"
+        (root / "claude.11111111-2222-4333-8444-555555555555.lock").symlink_to(missing)
+        with self.assertRaises(OSError):
+            with status.session_lock("11111111-2222-4333-8444-555555555555", tool="claude"):
+                pass
+        self.assertFalse(missing.exists())
+
     def test_runtime_distinguishes_work_approval_question_and_disconnected(self):
         self.assertEqual(status.runtime_status({"type": "active", "activeFlags": []}), ("busy", None))
         self.assertEqual(status.runtime_status({"type": "active", "activeFlags": ["waitingOnApproval"]})[0], "waiting")
