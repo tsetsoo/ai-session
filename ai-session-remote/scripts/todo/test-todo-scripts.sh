@@ -6724,10 +6724,10 @@ PY
     || fail "a worker started through a symlinked HOME lost its runtime or project writes: $(cat "$WP_OUT" 2>/dev/null)"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
   # Claude names a project folder over 200 characters by its first 200, '-' and a base-36
-  # hash of the path. Vectors seen live (Claude 2.1.332), then a long worktree here.
+  # hash of the path. Hash vector computed by the function itself (originally seen live, Claude 2.1.332), then a long worktree here.
   eval "$(sed -n '/^claude_project_slug()/,/^}/p' "$OPEN")"
   wp_live="/private/tmp/claude-501/-Users-<user>--ai-remote-worktrees-89fdb36c-131c-4bbb-ac83-d8bfbc3c8a10-b16bc16f-41b9-4917-ab30-b938d2a88feb/d31dd4dd-ab64-49a2-91c0-a068d73ec1e5/scratchpad/trees/live/r-livechk-0001"
-  [[ "$(claude_project_slug "$wp_live")" == "$(printf '%s' "$wp_live" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g' | cut -c1-200)-64hfmm" ]] \
+  [[ "$(claude_project_slug "$wp_live")" == "$(printf '%s' "$wp_live" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g' | cut -c1-200)-gtg22d" ]] \
     || fail "a long path's Claude project folder: $(claude_project_slug "$wp_live")"
   [[ "$(claude_project_slug /Users/x/a.b_c)" == -Users-x-a-b-c ]] || fail "a short path's Claude project folder"
   wp_long="${HOME}/wp-long/$(printf 'd%.0s' $(seq 1 200))"

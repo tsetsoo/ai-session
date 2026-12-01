@@ -136,8 +136,13 @@ From a clean, committed checkout on the signing Mac, run:
 ai-session-remote/scripts/deploy-mac-app.sh
 ```
 
-This builds once and updates this Mac, Sundial, and contoso over SSH. To update
-this Mac and a subset of the others, pass their `user@host` destinations.
+This builds once and updates this Mac and the other Macs listed in
+`~/.ai-remote/hosts.conf` over SSH. That file has one `user@host` per line, an
+optional label after it, and `#` comments. The entry labelled `pi` (the hub's
+Raspberry Pi) is skipped here; `setup-aisession-hosts.sh` uses every entry, and
+`measure_stage1_latency.sh` and `delay_proxy.py` use the `pi` one. The scripts
+exit 64 when the file is missing. To update this Mac and a subset of the others,
+pass their `user@host` destinations.
 Deployments use the existing `~/.ssh/id_ed25519_aisession` key by default and
 require known SSH host keys. Set `AISESSION_DEPLOY_KEY` to select a different key.
 A running app is asked to quit before the verified bundle replaces it, then
