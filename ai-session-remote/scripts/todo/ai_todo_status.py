@@ -19,6 +19,7 @@ import signal
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -1082,7 +1083,13 @@ def terminal_arguments(args, endpoint):
         if arg in ("-c", "--config"):
             if index + 1 >= len(args):
                 raise ValueError("missing config override")
-            backend += args[index:index + 2]
+            # The TUI applies the reasoning effort itself. On the backend it would count
+            # as changed settings, so a resume with another effort could not open while
+            # any thread there is busy or waiting for an approval.
+            if args[index + 1].startswith("model_reasoning_effort="):
+                terminal += args[index:index + 2]
+            else:
+                backend += args[index:index + 2]
             index += 2
         elif arg == "--approve-for-me":
             index += 1
@@ -1333,15 +1340,15 @@ def trust_folder(client, cwd):
 def backend_decision(settings_changed, upgraded, busy, verified):
     """Whether terminal() replaces a conversation's running backend: "keep" or "replace".
 
-    Changed settings (MCP servers, approval flags, folder) need a new backend, so a busy or
-    unverifiable one is an error, as before. A newer Codex alone (`upgraded`) replaces an
-    idle, verified backend; otherwise the conversation opens on the older one, never fails.
+    Changed settings (MCP servers, approval flags, folder) need a new backend; an
+    unverifiable one is an error. A busy backend is kept: the conversation opens on it with
+    its old settings rather than not at all (a thread there can wait on an approval for
+    days). A newer Codex alone (`upgraded`) replaces an idle, verified backend; otherwise
+    the conversation opens on the older one, never fails.
     """
     if not settings_changed and not upgraded:
         return "keep"
     if busy:
-        if settings_changed:
-            raise ValueError("runtime settings changed while a turn is active")
         return "keep"
     if not verified:
         if settings_changed:
@@ -1391,6 +1398,10 @@ def terminal(name, cwd, args):
                             verified = endpoint in command and os.getpgid(pid) == pid
                         except (subprocess.CalledProcessError, OSError, TypeError):
                             verified = False
+                    if busy and settings_changed:
+                        print("ai-todo-status: another thread in this conversation's Codex backend is "
+                              "working or waiting for an approval, so it keeps its earlier settings "
+                              "(MCP servers, approvals) until it is idle.", file=sys.stderr)
                     if backend_decision(settings_changed, upgraded, busy, verified) == "replace":
                         # The verified, idle backend must be gone before resuming.
                         stop_process_group(pid)
