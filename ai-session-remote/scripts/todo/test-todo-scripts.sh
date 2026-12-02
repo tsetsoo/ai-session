@@ -751,6 +751,52 @@ out="$(env -u AI_TODO_CODEX_BIN AI_TODO_STATUS_BIN="${SANDBOX}/fake-backend-stat
 tmux -L "$SOCK" kill-session -t "=ai/codex/todo-own" 2>/dev/null || true
 pass "a fresh Codex with its own backend is the thread that backend loaded, not another Codex's new one"
 
+# The todo's own window moved to another thread (Codex's agent command center, /new):
+# opening the todo replaces that window and resumes the todo's thread. A Codex TUI ignores
+# SIGTERM and SIGHUP, so the fake does too.
+DRIFT_OTHER=01a1dddd-0000-7000-8000-00000000d0d0
+DRIFT_DIR="${SANDBOX}/drift"
+mkdir -p "$DRIFT_DIR/old" "$DRIFT_DIR/new"
+cat >"$DRIFT_DIR/old/codex" <<'EOF'
+#!/bin/sh
+trap '' TERM HUP
+while :; do sleep 1; done
+EOF
+cat >"$DRIFT_DIR/new/codex" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >"$DRIFT_DIR/new.args"
+exec sleep 300
+EOF
+cat >"${SANDBOX}/fake-drift-status" <<EOF
+#!/bin/sh
+case "\$1" in
+  codex-path) echo "$DRIFT_DIR/new/codex" ;;
+  terminal) shift 3; exec "\$@" ;;
+  loaded) [ -e "$DRIFT_DIR/new.args" ] && echo "$X_RUN" || echo "$DRIFT_OTHER" ;;
+esac
+EOF
+chmod +x "$DRIFT_DIR/old/codex" "$DRIFT_DIR/new/codex" "${SANDBOX}/fake-drift-status"
+tmux -L "$SOCK" new-session -d -s ai/codex/todo-drift -- "$DRIFT_DIR/old/codex" --remote unix:///drift.sock --cd /w
+sleep 0.3
+drift_pid=$(tmux -L "$SOCK" list-panes -t "=ai/codex/todo-drift:" -F '#{pane_pid}')
+out="$(env -u AI_TODO_CODEX_BIN AI_TODO_STATUS_BIN="${SANDBOX}/fake-drift-status" AI_TODO_OPEN_DETACH=1 \
+  "$OPEN" "ai/codex/todo-drift" '~/programming' "$X_RUN" codex 2>"$DRIFT_DIR/err")" || fail "opening a drifted window failed: $(cat "$DRIFT_DIR/err")"
+[[ "$out" == resumed ]] || fail "a drifted window printed '$out'"
+kill -0 "$drift_pid" 2>/dev/null && fail "the window showing another thread was not stopped"
+for _ in $(seq 1 30); do [[ -e "$DRIFT_DIR/new.args" ]] && break; sleep 0.1; done
+grep -q -- "resume $X_RUN" "$DRIFT_DIR/new.args" 2>/dev/null || fail "the todo's thread was not resumed: $(cat "$DRIFT_DIR/new.args" 2>/dev/null)"
+tmux -L "$SOCK" kill-session -t "=ai/codex/todo-drift" 2>/dev/null || true
+# Not a Codex window on the backend (an older direct launch): left alone, exit 97 as before.
+tmux -L "$SOCK" new-session -d -s ai/codex/todo-drift -- sleep 300
+rm -f "$DRIFT_DIR/new.args"
+status=0
+env -u AI_TODO_CODEX_BIN AI_TODO_STATUS_BIN="${SANDBOX}/fake-drift-status" AI_TODO_OPEN_DETACH=1 \
+  "$OPEN" "ai/codex/todo-drift" '~/programming' "$X_RUN" codex >/dev/null 2>&1 || status=$?
+[[ "$status" == 97 ]] || fail "a drifted direct launch should still exit 97, got $status"
+tmux -L "$SOCK" has-session -t "=ai/codex/todo-drift" 2>/dev/null || fail "a direct launch's window was stopped"
+tmux -L "$SOCK" kill-session -t "=ai/codex/todo-drift" 2>/dev/null || true
+pass "ai-todo-open codex: a todo window that moved to another thread is replaced and the todo's thread resumed; direct launches are left alone"
+
 # A Codex that writes both for one thread is still one new conversation.
 BOTH_CODEX="${SANDBOX}/bin/codex-both"
 cat >"$BOTH_CODEX" <<EOF

@@ -498,6 +498,13 @@ class StatusTests(unittest.TestCase):
         self.assertNotIn('mcp_servers.probe.enabled=true', terminal)
         self.assertEqual(terminal[-4:], ["--cd", "/project", "resume", "thread-1"])
 
+    def test_remote_terminal_cannot_start_other_threads_from_the_command_center(self):
+        backend, terminal = status.terminal_arguments(["/codex", "resume", "thread-1"], "unix:///runtime.sock")
+        for action in ("new_task", "new_worktree", "fork", "resume", "archive", "delete"):
+            self.assertIn("tui.keymap.agents.%s=[]" % action, terminal)
+            self.assertNotIn("tui.keymap.agents.%s=[]" % action, backend)
+        self.assertEqual(terminal[-2:], ["resume", "thread-1"])
+
     def test_remote_terminal_applies_reasoning_effort_itself(self):
         # A remote TUI honours the effort (checked with Codex 0.173). On the backend it
         # changed the backend's settings, so a resume with another effort could not open

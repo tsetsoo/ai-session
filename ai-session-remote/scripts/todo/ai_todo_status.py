@@ -1068,6 +1068,14 @@ def find_codex():
     raise FileNotFoundError("No working Codex binary; run ai-todo-status doctor")
 
 
+# Left on an empty prompt opens Codex's agent command center (built in, not configurable).
+# Its keys that start, fork or resume another thread would move this todo's window off the
+# todo's own thread, and archive/delete act on other conversations: unbind them in our
+# windows (checked with Codex 0.169 and 0.173). Rename, stop, hide and open stay.
+COMMAND_CENTER_LIMITS = [arg for action in ("new_task", "new_worktree", "fork", "resume", "archive", "delete")
+                         for arg in ("-c", "tui.keymap.agents.%s=[]" % action)]
+
+
 def terminal_arguments(args, endpoint):
     """Remote TUIs ignore MCP -c flags and reject resume permission overrides.
 
@@ -1097,7 +1105,7 @@ def terminal_arguments(args, endpoint):
             terminal.append(arg)
             index += 1
     # Updater UI belongs to the client; this one option must remain there too.
-    terminal[1:1] = ["-c", "check_for_update_on_startup=false"]
+    terminal[1:1] = ["-c", "check_for_update_on_startup=false"] + COMMAND_CENTER_LIMITS
     return backend + ["--listen", endpoint], terminal
 
 
