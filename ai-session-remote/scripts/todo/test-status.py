@@ -497,6 +497,18 @@ class StatusTests(unittest.TestCase):
         self.assertNotIn('mcp_servers.probe.enabled=true', terminal)
         self.assertEqual(terminal[-4:], ["--cd", "/project", "resume", "thread-1"])
 
+    def test_remote_terminal_applies_reasoning_effort_itself(self):
+        # A remote TUI honours the effort (checked with Codex 0.173). On the backend it
+        # changed the backend's settings, so a resume with another effort could not open
+        # while any thread there was busy or waiting for an approval.
+        backend, terminal = status.terminal_arguments(
+            ["/codex", "--cd", "/project", "resume", "thread-1", "-m", "gpt-x",
+             "-c", 'model_reasoning_effort="high"'], "unix:///runtime.sock")
+        self.assertNotIn('model_reasoning_effort="high"', backend)
+        self.assertEqual(terminal[-2:], ["-c", 'model_reasoning_effort="high"'])
+        plain, _ = status.terminal_arguments(["/codex", "resume", "thread-1"], "unix:///runtime.sock")
+        self.assertEqual(backend, plain)
+
     def test_monitor_combines_shared_and_per_terminal_runtimes(self):
         path = status.root() / "r/test.json"
         status.atomic_json(path, {"pid": 123})
@@ -638,8 +650,10 @@ class StatusTests(unittest.TestCase):
         # Changed settings still need a new backend, as before.
         self.assertEqual(decide(True, False, False, True), "replace")
         self.assertEqual(decide(True, True, False, True), "replace")
-        with self.assertRaisesRegex(ValueError, "turn is active"):
-            decide(True, True, True, False)
+        # A busy backend is never stopped: the conversation opens on it rather than not at
+        # all (one thread left waiting for an approval used to block the others for good).
+        self.assertEqual(decide(True, True, True, False), "keep")
+        self.assertEqual(decide(True, False, True, True), "keep")
         with self.assertRaisesRegex(ValueError, "could not verify"):
             decide(True, False, False, False)
 
