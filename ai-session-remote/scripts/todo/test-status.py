@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline status regressions: no accounts, real homes or production hub requests."""
 import concurrent.futures
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -508,6 +509,10 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(terminal[-2:], ["-c", 'model_reasoning_effort="high"'])
         plain, _ = status.terminal_arguments(["/codex", "resume", "thread-1"], "unix:///runtime.sock")
         self.assertEqual(backend, plain)
+        backend, terminal = status.terminal_arguments(
+            ["/codex", "resume", "thread-1", "--config", 'model_reasoning_effort="low"'], "unix:///runtime.sock")
+        self.assertEqual(backend, plain)
+        self.assertEqual(terminal[-2:], ["--config", 'model_reasoning_effort="low"'])
 
     def test_monitor_combines_shared_and_per_terminal_runtimes(self):
         path = status.root() / "r/test.json"
@@ -656,6 +661,45 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(decide(True, False, True, True), "keep")
         with self.assertRaisesRegex(ValueError, "could not verify"):
             decide(True, False, False, False)
+
+    def test_terminal_opens_on_a_busy_backend_but_never_crosses_worker_modes(self):
+        name, cwd = "ai/codex/todo-busy", str(self.home)
+        class Busy:
+            def __init__(self, path):
+                pass
+            def states(self):
+                return {"other-thread": ("waiting", "Codex needs approval")}
+            def call(self, method, params):
+                return {"config": {"projects": {cwd: {"trust_level": "trusted"}}}}
+            def close(self):
+                pass
+        record = status.terminal_socket(name).with_suffix(".json")
+        args = ["/bin/echo", "resume", "thread-1", "-c", 'mcp_servers.new.enabled=true']
+        backend, _ = status.terminal_arguments(args, "unix://" + str(status.terminal_socket(name)))
+        same = hashlib.sha256(json.dumps([backend, cwd, 0]).encode()).hexdigest()
+        # (record digest, backend is a worker, open as a worker, opens, notice shown)
+        cases = (("old", False, False, True, True),    # settings changed: kept, with a notice
+                 (same, False, False, True, False),    # only a newer Codex: kept quietly
+                 ("old", True, False, False, False),   # a worker's backend for a normal open
+                 (same, True, False, False, False),
+                 ("old", False, True, False, False))   # a normal backend for a worker
+        for digest, worker_backend, worker_open, opens, notice in cases:
+            status.atomic_json(record, {"pid": 1, "digest": digest, "binary": "/old/codex",
+                                        "read_only_worker": worker_backend})
+            env = {"AI_TODO_READ_ONLY_WORKER": "1"} if worker_open else {}
+            with patch.object(status, "RuntimeSocket", Busy), patch.object(status.os, "execv") as execv, \
+                    patch.object(status.os, "chdir"), patch.dict(os.environ, env), \
+                    patch.object(status, "show_in_client") as shown, \
+                    patch.object(status, "stop_process_group") as stop:
+                if opens:
+                    status.terminal(name, cwd, args)
+                    self.assertEqual(execv.call_args[0][1][-2:], ["resume", "thread-1"])
+                else:
+                    with self.assertRaises(OSError):
+                        status.terminal(name, cwd, args)
+                    execv.assert_not_called()
+                stop.assert_not_called()
+                self.assertEqual(shown.called, notice, (digest, worker_backend, worker_open))
 
     def test_terminal_saves_the_folder_as_trusted_once(self):
         class Client:

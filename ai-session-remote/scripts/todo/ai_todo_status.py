@@ -1139,6 +1139,37 @@ def file_holders(path):
     return sorted({int(word) for word in listed.split() if word.isdigit()})
 
 
+KEPT_BACKEND_NOTICE = ("Another thread in this conversation's Codex backend is working or waiting "
+                       "for an approval, so it keeps its earlier MCP servers and approval settings. "
+                       "Restart the conversation once that thread is idle to apply new ones.")
+
+
+def show_in_client(name, message):
+    """Show `message` for 10 s in the first client attached to tmux session `name`, in the
+    background (a TUI is about to take the screen, so stderr would never be seen). Also on
+    stderr. Waits 15 s at most for a client; any failure is ignored."""
+    print("ai-todo-status: " + message, file=sys.stderr)
+    tmux = next((c for c in [shutil.which("tmux"), "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux",
+                             "/home/linuxbrew/.linuxbrew/bin/tmux"] if c and os.path.isfile(c)), None)
+    if not tmux:
+        return
+    socket_name = os.environ.get("AI_TODO_TMUX_SOCKET")
+    command = [tmux] + (["-L", socket_name] if socket_name else [])
+    # tmux reads `#` as a format: double it. Arguments go as argv, never through a shell.
+    script = ('i=0; while [ "$i" -lt 75 ]; do '
+              'c=$("$@" list-clients -t "=$NAME" -F "#{client_name}" 2>/dev/null | head -n 1); '
+              'if [ -n "$c" ]; then "$@" display-message -c "$c" -d 10000 "$MESSAGE" '
+              '|| "$@" display-message -c "$c" "$MESSAGE"; exit 0; fi; '
+              'i=$((i + 1)); sleep 0.2; done')
+    try:
+        subprocess.Popen(["/bin/sh", "-c", script, "sh"] + command,
+                         env={**os.environ, "NAME": name, "MESSAGE": message.replace("#", "##")},
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError:
+        pass
+
+
 def tmux_sessions():
     """Running tmux session names, or None when tmux can't be asked. The status service runs
     under launchd without Homebrew on PATH, so the usual places are tried too."""
@@ -1398,10 +1429,11 @@ def terminal(name, cwd, args):
                             verified = endpoint in command and os.getpgid(pid) == pid
                         except (subprocess.CalledProcessError, OSError, TypeError):
                             verified = False
+                    if busy and bool(record.get("read_only_worker")) != read_only_worker:
+                        # A kept backend must not run a conversation in the other sandbox.
+                        raise OSError("the Codex backend is busy in a different sandbox mode")
                     if busy and settings_changed:
-                        print("ai-todo-status: another thread in this conversation's Codex backend is "
-                              "working or waiting for an approval, so it keeps its earlier settings "
-                              "(MCP servers, approvals) until it is idle.", file=sys.stderr)
+                        show_in_client(name, KEPT_BACKEND_NOTICE)
                     if backend_decision(settings_changed, upgraded, busy, verified) == "replace":
                         # The verified, idle backend must be gone before resuming.
                         stop_process_group(pid)
