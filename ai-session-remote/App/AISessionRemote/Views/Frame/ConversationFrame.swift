@@ -1266,7 +1266,8 @@ struct ConversationFrame: View {
             },
             retry: { startConversation() },
             copy: copy,
-            unlink: unlinkConversation
+            unlink: unlinkConversation,
+            takeOver: conversation?.tool == "codex" && !isTakingOver ? { takeoverTarget = conversation } : nil
         )
     }
 
