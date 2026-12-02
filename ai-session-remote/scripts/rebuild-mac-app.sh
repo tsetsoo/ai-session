@@ -49,7 +49,9 @@ if [[ "$team" != "$EXPECTED_TEAM" ]]; then
   echo "AISessionRemoteMac in project.yml must be signed Apple Development for that team." >&2
   exit 1
 fi
-if ! codesign -d --verbose=2 "$built" 2>&1 | grep -q 'flags=.*runtime'; then
+# Capture first: with pipefail, `codesign | grep -q` fails when grep exits early (SIGPIPE).
+signature="$(codesign -d --verbose=2 "$built" 2>&1)"
+if [[ ! "$signature" =~ flags=[^[:space:]]*runtime ]]; then
   echo "refusing to install: the built app lacks the hardened runtime flag." >&2
   echo "AISessionRemoteMac in project.yml must set ENABLE_HARDENED_RUNTIME: YES." >&2
   exit 1

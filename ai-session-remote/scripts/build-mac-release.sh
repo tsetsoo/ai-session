@@ -33,7 +33,9 @@ fi
 
 app="$(find "${DERIVED}/Build/Products/Release" -maxdepth 1 -name '*.app' -print -quit)"
 [[ -n "$app" ]] || { echo "built, but no .app found under ${DERIVED}/Build/Products/Release" >&2; exit 1; }
-if ! codesign -d --verbose=2 "$app" 2>&1 | grep -q 'flags=.*runtime'; then
+# Capture first: with pipefail, `codesign | grep -q` fails when grep exits early (SIGPIPE).
+signature="$(codesign -d --verbose=2 "$app" 2>&1)"
+if [[ ! "$signature" =~ flags=[^[:space:]]*runtime ]]; then
   echo "built app lacks the hardened runtime flag; AISessionRemoteMac in project.yml must set ENABLE_HARDENED_RUNTIME: YES" >&2
   exit 1
 fi
