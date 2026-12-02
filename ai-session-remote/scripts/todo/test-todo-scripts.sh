@@ -685,11 +685,11 @@ tmux -L "$SOCK" kill-session -t "=ai/codex/todo-prompt1" 2>/dev/null || true
 rm -f "$HOME"/.codex/sessions/2026/10/20/rollout-2026-10-20T00-00-00-PROMPTCX.jsonl
 pass "open_prompt_file_becomes_initial_prompt_codex"
 printf 'Codex, add it.' >"${SANDBOX}/codex-prompt.txt"
-out="$(AI_TODO_CODEX_BIN="$PROMPT_CODEX" "$OPEN" --detached --auto-approve --model gpt-6.1-terra --prompt-file "${SANDBOX}/codex-prompt.txt" "ai/codex/todo-prompt2" '~/programming' - codex)"
-[[ "$(cat "${SANDBOX}/codex-prompt.args")" == "--approve-for-me"$'\n'"-c"$'\n'"sandbox_workspace_write.network_access=true"$'\n'"-m"$'\n'"gpt-6.1-terra"$'\n'"Codex, add it." ]] || fail "codex -m argv (unattended runs reach the hub: network on): $(cat "${SANDBOX}/codex-prompt.args")"
+out="$(AI_TODO_CODEX_BIN="$PROMPT_CODEX" "$OPEN" --detached --auto-approve --model gpt-6.1-terra --effort ultra --prompt-file "${SANDBOX}/codex-prompt.txt" "ai/codex/todo-prompt2" '~/programming' - codex)"
+[[ "$(cat "${SANDBOX}/codex-prompt.args")" == "--approve-for-me"$'\n'"-c"$'\n'"sandbox_workspace_write.network_access=true"$'\n'"-m"$'\n'"gpt-6.1-terra"$'\n'"-c"$'\n''model_reasoning_effort="ultra"'$'\n'"Codex, add it." ]] || fail "codex -m argv (unattended runs reach the hub: network on): $(cat "${SANDBOX}/codex-prompt.args")"
 tmux -L "$SOCK" kill-session -t "=ai/codex/todo-prompt2" 2>/dev/null || true
 rm -f "$HOME"/.codex/sessions/2026/10/20/rollout-2026-10-20T00-00-00-PROMPTCX.jsonl
-pass "open_passes_model_to_codex"
+pass "open_passes_model_and_ultra_effort_to_codex"
 
 # Codex 0.163 writes the rollout only after the first message. At startup its TUI marks
 # the thread under tui-thread-reference-capabilities.

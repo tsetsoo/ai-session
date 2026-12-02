@@ -34,10 +34,10 @@ struct AgentRowsEditor: View {
                     row.model = ""
                     row.effort = ""
                 }
-                ConversationModelField(tool: row.tool, computerId: computerId, model: $row.model)
+                ConversationModelField(tool: row.tool, computerId: computerId, model: $row.model, effort: showsEffort ? $row.effort : nil)
                     .id(row.tool)
                 if showsEffort {
-                    ConversationEffortPicker(tool: row.tool, effort: $row.effort)
+                    ConversationEffortPicker(tool: row.tool, model: row.model, effort: $row.effort)
                 }
             }
         }
@@ -48,26 +48,102 @@ struct AgentRowsEditor: View {
     }
 }
 
+/// Built-in choices use provider display names and the IDs accepted by their CLIs.
+private enum ConversationModelCatalog {
+    struct Model: Identifiable {
+        let id: String
+        let name: String
+
+        init(_ id: String, _ name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    static let codex = [
+        Model("gpt-6.2-sol", "GPT-6.2 Sol"),
+        Model("gpt-6.2-astra", "GPT-6.2 Astra"),
+        Model("gpt-6.1-terra", "GPT-6.1 Terra"),
+        Model("gpt-6.1-sol", "GPT-6.1 Sol"),
+        Model("gpt-6-astra", "GPT-6 Astra"),
+        Model("gpt-6-sol", "GPT-6 Sol"),
+        Model("gpt-6-luna", "GPT-6 Luna"),
+        Model("gpt-5.6-sol", "GPT-5.6 Sol"),
+        Model("gpt-5.6-terra", "GPT-5.6 Terra"),
+        Model("gpt-5.6-luna", "GPT-5.6 Luna")
+    ]
+
+    static func models(for tool: String) -> [Model] {
+        switch tool {
+        case "codex": codex
+        case "claude": [
+            Model("sonnet", "Claude Sonnet (Latest)"),
+            Model("opus", "Claude Opus (Latest)"),
+            Model("haiku", "Claude Haiku (Latest)"),
+            Model("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+            Model("claude-opus-5-5", "Claude Opus 5.5"),
+            Model("claude-haiku-5-5", "Claude Haiku 5.5")
+        ]
+        case "cursor": [
+            Model("auto", "Auto"),
+            Model("composer-2.5", "Composer 2.5"),
+            Model("grok-4.7", "Grok 4.7"),
+            Model("grok-4.6", "Grok 4.6"),
+            Model("claude-opus-5-5", "Claude Opus 5.5"),
+            Model("claude-opus-5-5-fast", "Claude Opus 5.5 (Fast)")
+        ]
+        case "antigravity": [Model("gemini-4-hydrogen", "Gemini 4 Hydrogen")]
+        default: []
+        }
+    }
+
+    static func efforts(for tool: String, model: String) -> [String] {
+        switch tool {
+        case "codex" where codex.contains(where: { $0.id == model }):
+            let standard = ["low", "medium", "high", "xhigh", "max"]
+            return model == "gpt-6-luna" ? standard : standard + ["ultra"]
+        case "codex": return ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+        case "antigravity" where model == "gemini-4-hydrogen":
+            return ["low", "medium", "high", "xhigh"]
+        case "claude", "antigravity": return ["low", "medium", "high", "xhigh", "max"]
+        default: return []
+        }
+    }
+
+    static func effortName(_ id: String) -> String {
+        switch id {
+        case "xhigh": "Extra High"
+        case "max": "Max"
+        default: id.capitalized
+        }
+    }
+}
+
 /// Model IDs can vary by host and account. Offer models already used with this tool,
 /// and allow any valid ID from the host's CLI.
 struct ConversationModelField: View {
     let tool: String
     let computerId: String?
     @Binding var model: String
+    var effort: Binding<String>?
     @Environment(AppModel.self) private var appModel
 
-    private var aliases: [String] {
-        tool == "claude" ? ["haiku", "sonnet", "opus"] : []
-    }
-
-    private var previouslyUsedModels: [String] {
+    private func previouslyUsedModels(excluding catalogIDs: Set<String>) -> [String] {
         let previous = appModel.store.conversations.values.compactMap { conversation -> String? in
             guard conversation.tool == tool, conversation.computer.id == computerId,
-                  let model = conversation.model, !model.isEmpty, !aliases.contains(model),
+                  let model = conversation.model, !model.isEmpty, !catalogIDs.contains(model),
                   ResearchAgents.isValidModel(model) else { return nil }
             return model
         }
         return Set(previous).sorted()
+    }
+
+    private func selectModel(_ id: String) {
+        model = id
+        if let effort, !effort.wrappedValue.isEmpty,
+           !ConversationModelCatalog.efforts(for: tool, model: id).contains(effort.wrappedValue) {
+            effort.wrappedValue = ""
+        }
     }
 
     private var toolName: String { ResearchAgents.toolName(tool) }
@@ -82,19 +158,20 @@ struct ConversationModelField: View {
     }
 
     var body: some View {
-        let previous = previouslyUsedModels
-        let models = aliases + previous
+        let catalog = ConversationModelCatalog.models(for: tool)
+        let catalogIDs = Set(catalog.map(\.id))
+        let previous = previouslyUsedModels(excluding: catalogIDs)
         let selection = Binding<Selection>(
             get: {
                 if editingCustomModel { return .custom }
                 if model.isEmpty { return .hostDefault }
-                return models.contains(model) ? .suggested(model) : .custom
+                return catalogIDs.contains(model) || previous.contains(model) ? .suggested(model) : .custom
             },
             set: { choice in
                 editingCustomModel = choice == .custom
                 switch choice {
-                case .hostDefault: model = ""
-                case .suggested(let candidate): model = candidate
+                case .hostDefault: selectModel("")
+                case .suggested(let candidate): selectModel(candidate)
                 case .custom: break
                 }
             }
@@ -102,12 +179,8 @@ struct ConversationModelField: View {
 
         Picker(tool == "cursor" ? "Cursor Model or Variant" : "\(toolName) Model", selection: selection) {
             Text("Host default").tag(Selection.hostDefault)
-            if !aliases.isEmpty {
-                Section("Claude Models") {
-                    ForEach(aliases, id: \.self) { alias in
-                        Text(alias.capitalized).tag(Selection.suggested(alias))
-                    }
-                }
+            ForEach(catalog) { option in
+                Text(option.name).tag(Selection.suggested(option.id))
             }
             if !previous.isEmpty {
                 Section("Used on This Computer") {
@@ -148,24 +221,20 @@ struct ConversationModelField: View {
 /// Effort tiers are model-dependent. Cursor exposes them through its model variants.
 struct ConversationEffortPicker: View {
     let tool: String
+    let model: String
     @Binding var effort: String
 
-    private var choices: [String] {
-        switch tool {
-        case "codex": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
-        case "claude", "antigravity": ["low", "medium", "high", "xhigh", "max"]
-        default: []
-        }
-    }
-
     var body: some View {
+        let choices = ConversationModelCatalog.efforts(for: tool, model: model)
         if !choices.isEmpty {
             Picker(tool == "codex" ? "Reasoning Effort" : "Effort", selection: $effort) {
                 Text("Host default").tag("")
                 ForEach(choices, id: \.self) { choice in
-                    Text(choice == "xhigh" ? "Extra High" : choice.capitalized).tag(choice)
+                    Text(ConversationModelCatalog.effortName(choice)).tag(choice)
                 }
-                if !effort.isEmpty, !choices.contains(effort) { Text(effort).tag(effort) }
+                if !effort.isEmpty, !choices.contains(effort) {
+                    Text(ConversationModelCatalog.effortName(effort)).tag(effort)
+                }
             }
             .pickerStyle(.menu)
         }

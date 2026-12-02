@@ -261,7 +261,7 @@ while [ "$#" -gt 0 ]; do
     --effort)
       [ "$#" -ge 2 ] || usage
       case "$2" in
-        none|minimal|low|medium|high|xhigh|max) effort=$2 ;;
+        none|minimal|low|medium|high|xhigh|max|ultra) effort=$2 ;;
         *) usage ;;
       esac
       shift 2

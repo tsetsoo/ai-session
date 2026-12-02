@@ -652,9 +652,9 @@ struct ConversationFrame: View {
                 .frame(maxWidth: 360)
                 .labelsHidden()
                 if let computer {
-                    ConversationModelField(tool: toolChoice, computerId: computer.id, model: $startModel)
+                    ConversationModelField(tool: toolChoice, computerId: computer.id, model: $startModel, effort: $startEffort)
                         .id(toolChoice)
-                    ConversationEffortPicker(tool: toolChoice, effort: $startEffort)
+                    ConversationEffortPicker(tool: toolChoice, model: startModel, effort: $startEffort)
                 }
             }
             if let computer {
