@@ -94,6 +94,33 @@ def codex_backend(identity):
         return False
 
 
+def codex_terminal(identity, sid):
+    """A Codex TUI that has conversation `sid` open itself (`codex … resume <sid>`), not
+    through a backend (`--remote`). Only such a terminal may be stopped for this takeover."""
+    words = identity.split()[5:]
+    if not words or Path(words[0]).name != "codex" or "--remote" in words or "app-server" in words:
+        return False
+    return any(word == "resume" and words[i + 1:i + 2] == [sid] for i, word in enumerate(words))
+
+
+def in_pane(name, pid):
+    """Whether `pid` runs under tmux session `name`'s pane (that pane or a descendant)."""
+    if not session_exists(name):
+        return False
+    shown = subprocess.run(tmux_args() + ["display-message", "-p", "-t", "=" + name + ":", "#{pane_pid}"],
+                           capture_output=True, text=True, timeout=5).stdout.strip()
+    if not shown.isdigit():
+        return True  # can't tell: treat it as ours and leave it alone
+    for _ in range(64):
+        if pid == int(shown):
+            return True
+        parent = subprocess.run(["ps", "-p", str(pid), "-o", "ppid="], capture_output=True, text=True).stdout.strip()
+        if not parent.isdigit() or int(parent) <= 1:
+            return False
+        pid = int(parent)
+    return True
+
+
 def codex_lock_screen(screen):
     """Only retry the actual lock UI, never a mention of it in a normal transcript."""
     lines = screen.rstrip().splitlines()
@@ -115,7 +142,9 @@ def takeover(name, sid):
     """Explicit, confirmed takeover: release other Codex writers, then retry the lock screen.
 
     Stopping a backend can interrupt its other threads. The app warns before calling this.
-    Never sends a prompt, deletes a lock, archives history, or kills the current terminal.
+    A Codex terminal elsewhere with this conversation open (`codex resume <id>`) is stopped
+    too, with SIGKILL when it ignores SIGTERM. Never sends a prompt, deletes a lock,
+    archives history, or kills the current terminal.
     """
     if not name.startswith("ai/codex/todo-"):
         raise ValueError("Takeover is only available for Codex conversations")
@@ -132,8 +161,11 @@ def takeover(name, sid):
     if writer_locked(lock):
         for pid in status.file_holders(lock):
             identity = process_identity(pid)
-            if not codex_backend(identity):
+            if not codex_backend(identity) and not codex_terminal(identity, sid):
                 return 1, dict(result, result="failed", message="The conversation is held by another app. Close it there before taking over.")
+            if not codex_backend(identity) and in_pane(name, pid):
+                own_writer = True  # this conversation's own terminal (an older direct launch)
+                continue
             if identity.rsplit(" unix://", 1)[-1] == str(own):
                 # A backend may have survived while its TUI became read-only. Only treat it
                 # as ours if the current pane actually descends from this backend's parent.
@@ -159,6 +191,17 @@ def takeover(name, sid):
         deadline = time.monotonic() + STOP_WAIT_S
         while alive(pid) and time.monotonic() < deadline:
             time.sleep(0.1)
+        # A Codex TUI ignores SIGTERM and SIGHUP (0.173), so the one terminal that has this
+        # conversation open is stopped for good, after checking it is still that process.
+        if alive(pid) and codex_terminal(identity, sid) and process_identity(pid) == identity \
+                and pid in status.file_holders(lock):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            deadline = time.monotonic() + STOP_WAIT_S
+            while alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.1)
         if alive(pid):
             return 1, dict(result, result="failed", message="The other Codex process did not stop. No forced termination was sent.")
         stopped.append(pid)

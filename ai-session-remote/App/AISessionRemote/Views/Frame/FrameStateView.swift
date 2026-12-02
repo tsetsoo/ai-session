@@ -226,10 +226,15 @@ struct FrameStateView: View {
                 systemImage: "lock",
                 iconTint: DS.accent,
                 title: "This conversation is open in another Codex on \(name)",
-                message: "Close it there, then try again. This command on \(name) names what has it open: Codex's shared server, the ChatGPT app, a codex in a terminal, or another todo.",
+                message: actions.takeOver == nil
+                    ? "Close it there, then try again. This command on \(name) names what has it open: Codex's shared server, the ChatGPT app, a codex in a terminal, or another todo."
+                    : "Take it over to stop the Codex that has it open on \(name) and open it here, or close it there and try again. This command names what has it open.",
                 code: check,
-                primary: FrameStateButton(title: "Try Again", action: actions.retry),
-                secondary: FrameStateButton(title: "Copy Command") { actions.copy(check) }
+                primary: actions.takeOver.map { FrameStateButton(title: "Take Over…", action: $0) }
+                    ?? FrameStateButton(title: "Try Again", action: actions.retry),
+                secondary: actions.takeOver == nil
+                    ? FrameStateButton(title: "Copy Command") { actions.copy(check) }
+                    : FrameStateButton(title: "Try Again", action: actions.retry)
             )
         case .tokenRejected:
             FrameStateBlock(

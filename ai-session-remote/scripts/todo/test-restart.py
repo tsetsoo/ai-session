@@ -513,6 +513,85 @@ class TakeoverTests(unittest.TestCase):
                     process.terminate()
                 process.wait(timeout=5)
 
+    def held_by(self, home, *argv):
+        """A fake `codex` holding the lock (the last argument) and ignoring SIGTERM and
+        SIGHUP, as a Codex TUI does (checked with 0.173)."""
+        source, binary = home / "fake-tui.c", home / "codex"
+        source.write_text('#include <signal.h>\n#include <sys/file.h>\n#include <fcntl.h>\n#include <unistd.h>\n'
+                          'int main(int argc,char **argv) { signal(SIGTERM,SIG_IGN); signal(SIGHUP,SIG_IGN);'
+                          'int fd=open(argv[argc-1],O_CREAT|O_RDWR,0600);'
+                          'if(fd<0 || flock(fd,LOCK_EX)) return 1; for(;;) pause(); }\n')
+        subprocess.run(["cc", str(source), "-o", str(binary)], check=True, capture_output=True)
+        process = subprocess.Popen([str(binary), *argv])
+        lock = Path(argv[-1])
+        deadline = time.monotonic() + 5
+        while not restart.writer_locked(lock) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(restart.writer_locked(lock))
+        return process
+
+    def test_takeover_stops_a_codex_terminal_that_has_this_conversation_open(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / "thread-writer-locks").mkdir()
+            lock = home / "thread-writer-locks" / (self.sid + ".lock")
+            process = self.held_by(home, "--cd", "/work", "resume", self.sid, "--approve-for-me", str(lock))
+            try:
+                with patch.object(status, "codex_home", return_value=home), \
+                        patch.object(restart, "session_exists", return_value=False), \
+                        patch.object(restart, "STOP_WAIT_S", 0.5):
+                    code, result = restart.takeover(self.name, self.sid)
+                self.assertEqual((code, result["result"]), (0, "taken_over"))
+                self.assertEqual(result["stopped_pids"], [process.pid])
+                self.assertFalse(restart.writer_locked(lock))
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=5)
+
+    def test_takeover_leaves_a_codex_terminal_for_another_conversation(self):
+        other = "01a1a6bf-0000-7360-a4fe-271996e66d90"
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / "thread-writer-locks").mkdir()
+            lock = home / "thread-writer-locks" / (self.sid + ".lock")
+            process = self.held_by(home, "resume", other, str(lock))
+            try:
+                with patch.object(status, "codex_home", return_value=home), \
+                        patch.object(restart, "session_exists", return_value=False):
+                    code, result = restart.takeover(self.name, self.sid)
+                self.assertEqual((code, result["result"]), (1, "failed"))
+                self.assertIsNone(process.poll())
+            finally:
+                process.kill()
+                process.wait(timeout=5)
+
+    def test_takeover_never_stops_the_conversations_own_terminal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / "thread-writer-locks").mkdir()
+            lock = home / "thread-writer-locks" / (self.sid + ".lock")
+            process = self.held_by(home, "resume", self.sid, str(lock))
+            try:
+                with patch.object(status, "codex_home", return_value=home), \
+                        patch.object(restart, "session_exists", return_value=False), \
+                        patch.object(restart, "in_pane", return_value=True), \
+                        patch.object(restart, "running_entry", return_value=None):
+                    code, result = restart.takeover(self.name, self.sid)
+                self.assertEqual((code, result.get("stopped_pids")), (0, []))
+                self.assertIsNone(process.poll())
+            finally:
+                process.kill()
+                process.wait(timeout=5)
+
+    def test_terminal_detection_needs_this_id_and_no_remote(self):
+        when = "Wed Nov 11 12:00:00 2026 "
+        self.assertTrue(restart.codex_terminal(when + "/x/codex --cd /w resume %s -m m" % self.sid, self.sid))
+        self.assertFalse(restart.codex_terminal(when + "/x/codex --remote unix:///s resume %s" % self.sid, self.sid))
+        self.assertFalse(restart.codex_terminal(when + "/x/codex resume other", self.sid))
+        self.assertFalse(restart.codex_terminal(when + "/x/node resume %s" % self.sid, self.sid))
+        self.assertFalse(restart.codex_terminal(when + "/x/codex app-server %s" % self.sid, self.sid))
+
 
 if __name__ == "__main__":
     unittest.main()

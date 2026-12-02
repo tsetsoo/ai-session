@@ -20,6 +20,8 @@ struct FrameActions {
     var retry: () -> Void
     var copy: (String) -> Void
     var unlink: () -> Void
+    /// Codex only: ask, then stop what else has the conversation open and open it here.
+    var takeOver: (() -> Void)? = nil
 }
 
 extension Conversation {
