@@ -107,6 +107,8 @@ enum ConversationToolbarCommand: Equatable {
     case servers
     case restart
     case takeover
+    /// Earlier Threads…: the sessions /clear and /new left behind.
+    case earlierThreads
     case copyResume
     case memories
     /// The Mac's Workers panel.
@@ -204,6 +206,8 @@ struct ConversationMenu: View {
     var resumeOnReset: Bool? = nil
     var onToggleResume: () -> Void = {}
     var onTakeover: (() -> Void)? = nil
+    /// Earlier Threads…: nil hides it (not Claude or Codex).
+    var onEarlierThreads: (() -> Void)? = nil
 
     @AppStorage(TextSizeShortcuts.fontSizeKey) private var fontSize = TerminalAppearance.defaultFontSize
 
@@ -247,6 +251,12 @@ struct ConversationMenu: View {
                 Label("Restart…", systemImage: "arrow.triangle.2.circlepath")
             }
             .disabled(!canRestart)
+            if let onEarlierThreads {
+                Button(action: onEarlierThreads) {
+                    Label("Earlier Threads…", systemImage: "clock.arrow.circlepath")
+                }
+                .disabled(!hasConversation)
+            }
             if let onTakeover {
                 Button(action: onTakeover) {
                     Label("Take Over Conversation…", systemImage: "arrow.right.square")
@@ -386,6 +396,7 @@ struct ConversationToolbarActions: View {
     var showsResumeNow = false
     var onResumeNow: () -> Void = {}
     var onTakeover: (() -> Void)? = nil
+    var onEarlierThreads: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: ConversationToolbar.controlSpacing) {
@@ -454,7 +465,8 @@ struct ConversationToolbarActions: View {
                 onReview: onReview,
                 resumeOnReset: resumeOnReset,
                 onToggleResume: onToggleResume,
-                onTakeover: onTakeover
+                onTakeover: onTakeover,
+                onEarlierThreads: onEarlierThreads
             )
         }
     }

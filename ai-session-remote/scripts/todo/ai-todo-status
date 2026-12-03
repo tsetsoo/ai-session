@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Maintain Claude/Codex status: watch | publish [--time NS] | retry | codex-path | claude-path | ensure-runtime | doctor | report | launch save|resume-args|show … | restart NAME ID TOOL [--force] [--chrome on|off|default] [--search on|off] [--reopen CWD [--mcp NAMES] [--worktree FOLDER BRANCH]] | close-unused [--dry-run] | upgrade claude|codex|cursor|antigravity | writer NAME ID | reap | loaded NAME | shown NAME | resume TOOL ID.
+"""Maintain Claude/Codex status: watch | publish [--time NS] | retry | codex-path | claude-path | ensure-runtime | doctor | report | launch save|resume-args|show … | restart NAME ID TOOL [--force] [--chrome on|off|default] [--search on|off] [--reopen CWD [--mcp NAMES] [--worktree FOLDER BRANCH]] | close-unused [--dry-run] | upgrade claude|codex|cursor|antigravity | writer NAME ID | reap | loaded NAME | shown NAME | cleared TOOL NAME ID | resume TOOL ID.
 
 resume TOOL ID  the app's one-tap Resume for a conversation paused by a usage limit: check it
                 (no question card, nothing typed, the limit has reset), take the hub's lease
@@ -8,6 +8,10 @@ resume TOOL ID  the app's one-tap Resume for a conversation paused by a usage li
 
 shown NAME      the thread the session's Codex window shows, matched from its footer; exit 1
                 when it can't be told (ai-todo-open moves the todo's link to it).
+
+cleared TOOL NAME ID  the SessionStart hook after /clear: move the todo of window NAME to
+                session ID (Codex: and give the thread auto-review). Prints moved, linked
+                or skipped (not provably that window's conversation).
 
 takeover NAME ID  explicitly confirmed Codex takeover: stop other Codex backends holding
                   this conversation and retry its read-only terminal. May interrupt other
@@ -19,7 +23,7 @@ import subprocess
 import sys
 import time
 
-from ai_todo_status import find_codex, find_claude, ClaudeRuntime, publish, read_json, retry_pending, root, RuntimeSocket, RuntimePool, socket_path, terminal, watch, writer_conflict, reap_backends, terminal_threads, shown_thread
+from ai_todo_status import find_codex, find_claude, ClaudeRuntime, publish, read_json, retry_pending, root, RuntimeSocket, RuntimePool, socket_path, terminal, watch, writer_conflict, reap_backends, terminal_threads, shown_thread, follow_clear
 
 
 def main(args):
@@ -42,6 +46,9 @@ def main(args):
         if not shown:
             return 1
         print(shown)
+    elif args[:1] == ["cleared"] and len(args) == 4:
+        # ai-todo-hook start: /clear started session ID in todo window NAME; the todo follows it.
+        print(follow_clear(args[1], args[2], args[3]))
     elif args[:1] == ["resume"] and len(args) == 3 and args[1] in ("claude", "codex"):
         import ai_todo_resume
         code, result = ai_todo_resume.resume_now(args[1], args[2])

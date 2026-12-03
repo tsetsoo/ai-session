@@ -1047,7 +1047,9 @@ private struct ConversationColumn: View {
             onToggleResume: { send(.toggleResume, for: todo.id) },
             showsResumeNow: conversation?.paused?.offer == true && !model.store.isOffline,
             onResumeNow: { send(.resumeNow, for: todo.id) },
-            onTakeover: conversation?.tool == "codex" ? { send(.takeover, for: todo.id) } : nil
+            onTakeover: conversation?.tool == "codex" ? { send(.takeover, for: todo.id) } : nil,
+            onEarlierThreads: (conversation.map { ["claude", "codex"].contains($0.tool) && !$0.id.isEmpty } ?? false)
+                ? { send(.earlierThreads, for: todo.id) } : nil
         )
     }
 

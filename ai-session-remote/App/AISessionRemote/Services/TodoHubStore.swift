@@ -1262,6 +1262,23 @@ final class TodoHubStore {
         refreshSoon()
     }
 
+    /// The sessions the conversation has had (/clear and /new start new ones), current first.
+    func sessions(of conversation: Conversation) async throws -> [ConversationSession] {
+        guard let client = hubClient() else { throw TodoHubError.invalidBaseURL }
+        return try await client.conversationSessions(id: conversation.id)
+    }
+
+    /// Links the conversation to one of its earlier sessions. Guarded: a link that moved
+    /// meanwhile is a conflict, not overwritten.
+    func moveSession(_ conversation: Conversation, to sessionId: String) async throws -> Conversation {
+        guard let client = hubClient() else { throw TodoHubError.invalidBaseURL }
+        guard !isOffline else { throw OfflineChangeError() }
+        let moved = try await storeSession(client, conversation, sessionId)
+        remember(moved)
+        refreshSoon()
+        return moved
+    }
+
     /// Removes the Todo link while keeping the conversation on its host.
     func unlinkConversation(_ conversation: Conversation) async throws {
         #if DEBUG

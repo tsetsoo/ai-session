@@ -190,13 +190,14 @@ name = os.path.basename(path)
 if kind == "codex":
     # Codex has no Notification event; PermissionRequest fires when it asks for approval.
     ours = {"UserPromptSubmit": "busy", "PreToolUse": "tool", "PermissionRequest": "waiting",
-            "Stop": "idle", "Interrupt": "idle", "SessionEnd": "idle", "PostToolUse": "tool"}
+            "Stop": "idle", "Interrupt": "idle", "SessionEnd": "idle", "PostToolUse": "tool",
+            "SessionStart": "start"}
     prefix = f"{bin_dir}/ai-todo-hook --codex"
 else:
     ours = {"UserPromptSubmit": "busy", "Notification": "waiting", "Stop": "idle", "PostToolUse": "tool",
             "PreToolUse": "tool", "PermissionRequest": "waiting", "PostToolUseFailure": "tool",
             "SessionEnd": "idle", "StopFailure": "waiting", "Elicitation": "waiting", "ElicitationResult": "tool",
-            "SubagentStart": "busy", "SubagentStop": "busy"}
+            "SubagentStart": "busy", "SubagentStop": "busy", "SessionStart": "start"}
     prefix = f"{bin_dir}/ai-todo-hook"
 
 data = {}
@@ -247,7 +248,8 @@ if mode == "install":
     for event, status in ours.items():
         hooks.setdefault(event, []).append(
             {"hooks": [dict({"type": "command", "command": f"{prefix} {status}"},
-                            **({"timeout": 3} if kind == "codex" and event in ("Interrupt", "SessionEnd") else {}))]}
+                            **({"timeout": 3} if kind == "codex" and event in ("Interrupt", "SessionEnd") else
+                               {"timeout": 10} if event == "SessionStart" else {}))]}
         )
     # The session-start memory index: printed from a local cache, never waits on the network.
     start = f"{bin_dir}/ai-todo-memory session-start" + (" --codex" if kind == "codex" else "")
@@ -310,7 +312,7 @@ import json, os, signal, subprocess, sys, threading
 
 codex, bin_dir, hooks_path = sys.argv[1:4]
 # Exactly the commands merge_settings writes: never vouch for anything else in hooks.json.
-expected = {f"{bin_dir}/ai-todo-hook --codex {s}" for s in ("busy", "waiting", "idle", "tool")}
+expected = {f"{bin_dir}/ai-todo-hook --codex {s}" for s in ("busy", "waiting", "idle", "tool", "start")}
 expected.add(f"{bin_dir}/ai-todo-memory session-start --codex")
 manual = "codex hooks: not trusted automatically; Codex asks you to review them when it next starts"
 try:

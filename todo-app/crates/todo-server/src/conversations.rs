@@ -13,7 +13,7 @@ use actix_web::{web, HttpResponse};
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use todo_shared::{
-    Computer, Conversation, ConversationStatus, ConversationStatusRequest, WorkerStatus, CreateComputerRequest, DeleteResponse, PullRequest,
+    Computer, Conversation, ConversationSession, ConversationStatus, ConversationStatusRequest, WorkerStatus, CreateComputerRequest, DeleteResponse, PullRequest,
     DuplicateConversationRequest, Importance, LimitPause, LinkConversationRequest, OpenConversationRequest,
     ReportConversationMcpRequest, SetConversationMcpRequest, SetConversationSessionRequest,
     TodoFromConversationRequest, TodoWithConversation, UpdateComputerRequest,
@@ -1806,6 +1806,56 @@ pub async fn delete_conversation(
             HttpResponse::Ok().json(DeleteResponse { deleted: todo_id })
         }
         Err(e) => server_error(e),
+    }
+}
+
+/// Every session this conversation has been linked to, the current one included, newest
+/// activity first. `session_todos` keeps each session's last conversation.
+pub(crate) fn conversation_sessions_db(conn: &Connection, id: &str) -> rusqlite::Result<Vec<ConversationSession>> {
+    let mut stmt = conn.prepare(
+        "SELECT h.session_id, s.title, s.first_activity, s.last_activity, COALESCE(h.session_id = c.session_id, 0)
+         FROM conversations c
+         JOIN session_todos h ON h.conversation_id = c.id AND h.tool = c.tool
+         LEFT JOIN sessions s ON s.tool = h.tool AND s.session_id = h.session_id AND s.computer_id = c.computer_id
+         WHERE c.id = ?1
+         ORDER BY COALESCE(h.session_id = c.session_id, 0) DESC,
+                  COALESCE(s.last_activity, s.first_activity, h.linked_at) DESC, h.session_id",
+    )?;
+    let rows = stmt.query_map([id], |row| {
+        Ok(ConversationSession {
+            session_id: row.get(0)?,
+            title: row.get(1)?,
+            first_activity: row.get(2)?,
+            last_activity: row.get(3)?,
+            current: row.get::<_, i64>(4)? != 0,
+        })
+    })?;
+    rows.collect()
+}
+
+pub async fn conversation_sessions(
+    pool: web::Data<DbPool>,
+    path: web::Path<String>,
+    scope: RequestScope,
+) -> HttpResponse {
+    let id = path.into_inner();
+    let conn = match pool.get() {
+        Ok(c) => c,
+        Err(e) => return server_error(e),
+    };
+    let listed = (|| -> Result<Vec<ConversationSession>, OpenError> {
+        if let Some(scope) = scope {
+            let scope = scope.resolve_projects(&conn)?;
+            authorize_conversation_id(&conn, &scope, &id)?;
+        } else if load_conversation_by_id(&conn, &id)?.is_none() {
+            return Err(OpenError::TodoNotFound);
+        }
+        Ok(conversation_sessions_db(&conn, &id)?)
+    })();
+    match listed {
+        Ok(sessions) => HttpResponse::Ok().json(sessions),
+        Err(OpenError::TodoNotFound) => not_found("Conversation not found"),
+        Err(e) => open_error(e),
     }
 }
 
@@ -3615,6 +3665,33 @@ mod tests {
         assert_eq!(again.tool, "codex");
         let rows: i64 = conn.query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0)).unwrap();
         assert_eq!(rows, 1);
+    }
+
+    #[test]
+    fn sessions_list_every_linked_session_with_the_current_first() {
+        let (_db, pool) = pool();
+        let conn = pool.get().unwrap();
+        seed(&conn);
+        let conversation = open_conversation_db(&conn, TODO, "codex", None, false).unwrap();
+        let id = &conversation.id;
+        set_session_on(&conn, id, "first", Some(""), None).unwrap();
+        set_session_on(&conn, id, "after-clear", Some("first"), None).unwrap();
+        set_session_on(&conn, id, "after-new", Some("after-clear"), None).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (tool, session_id, computer_id, cwd, title, last_activity)
+             SELECT 'codex', 'first', computer_id, cwd, 'Best theme', '2026-12-01T10:00:00Z' FROM conversations WHERE id = ?1",
+            [id],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (tool, session_id, computer_id, cwd, last_activity)
+             SELECT 'codex', 'after-clear', computer_id, cwd, '2026-12-02T10:00:00Z' FROM conversations WHERE id = ?1",
+            [id],
+        ).unwrap();
+        let listed = conversation_sessions_db(&conn, id).unwrap();
+        let ids: Vec<_> = listed.iter().map(|s| (s.session_id.as_str(), s.current)).collect();
+        assert_eq!(ids, [("after-new", true), ("after-clear", false), ("first", false)]);
+        assert_eq!(listed[2].title.as_deref(), Some("Best theme"));
+        assert!(conversation_sessions_db(&conn, "missing").unwrap().is_empty());
     }
 
     #[test]

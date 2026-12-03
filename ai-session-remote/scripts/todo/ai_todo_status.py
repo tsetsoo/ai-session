@@ -1128,6 +1128,63 @@ def terminal_threads(name):
         client.close()
 
 
+def follow_clear(tool, name, sid):
+    """SessionStart with source "clear" in todo window `name`: /clear started session `sid`
+    there. Move the todo's hub link to it now, so the app and a reopen both land on the
+    conversation the window shows (the earlier one stays in the tool's history). Codex fires
+    this on the new thread's first turn, in the window's own backend: give the thread the
+    backend's auto_review there too (/clear asks for the TUI's `user` reviewer).
+
+    Returns "moved", "linked" (already this session) or "skipped" (not provably this
+    window's conversation: no change)."""
+    if (tool not in ("claude", "codex") or not name.startswith("ai/%s/todo-" % tool)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", sid)):
+        raise ValueError("invalid conversation")
+    if tool == "codex":
+        # Only the window's own backend runs this thread; a stray hook proves nothing.
+        if sid not in terminal_threads(name):
+            return "skipped"
+        if not read_json(terminal_socket(name).with_suffix(".json"), {}).get("read_only_worker"):
+            try:
+                client = RuntimeSocket(terminal_socket(name), experimental=True)
+                try:
+                    client.call("thread/settings/update", {"threadId": sid, "approvalsReviewer": "auto_review"})
+                finally:
+                    client.close()
+            except (OSError, ValueError, EOFError, TimeoutError):
+                pass  # an older Codex: the watcher's keep_auto_review is the fallback
+    computer_id = hub_values().get("TODO_COMPUTER_ID")
+    if not computer_id:
+        return "skipped"
+    url, token = configuration()
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    with urllib.request.urlopen(urllib.request.Request(url + "/api/conversations", headers=headers), timeout=3) as response:
+        conversations = json.load(response)
+    matches = [c for c in conversations if isinstance(c, dict) and c.get("tool") == tool
+               and c.get("tmux_name") == name and c.get("status") != "closed"
+               and (c.get("computer") or {}).get("id") == computer_id] if isinstance(conversations, list) else []
+    if len(matches) != 1:
+        return "skipped"
+    conversation = matches[0]
+    identifier, current = conversation.get("id", ""), conversation.get("session_id") or ""
+    if current == sid:
+        return "linked"
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", identifier):
+        return "skipped"
+    # Guarded: a link that moved meanwhile (another reopen) stays (409, or 404 on the
+    # helper route).
+    request = urllib.request.Request(url + "/api/conversations/" + identifier + "/session", headers=headers, method="PUT",
+                                     data=json.dumps({"session_id": sid, "expected_session_id": current}).encode())
+    try:
+        with urllib.request.urlopen(request, timeout=3):
+            pass
+    except urllib.error.HTTPError as error:
+        if error.code in (404, 409):
+            return "skipped"
+        raise
+    return "moved"
+
+
 def shown_thread(name, footer_lines=None):
     """The thread the Codex window of tmux session `name` shows, else None: the one loaded
     thread of its backend whose name ends the window's footer ("model effort · folder ·

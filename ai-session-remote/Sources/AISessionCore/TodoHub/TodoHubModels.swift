@@ -716,6 +716,42 @@ public struct SetConversationSessionRequest: Encodable, Sendable {
     }
 }
 
+/// One session a conversation has been linked to (`GET /api/conversations/{id}/sessions`).
+/// /clear and /new start a new session in the same window and the todo follows it; the
+/// earlier ones stay in the tool's history and can be switched back to.
+public struct ConversationSession: Decodable, Identifiable, Equatable, Sendable {
+    public var sessionId: String
+    public var title: String?
+    public var firstActivity: String?
+    public var lastActivity: String?
+    /// The session the conversation is linked to now.
+    public var current: Bool
+
+    public var id: String { sessionId }
+
+    public init(sessionId: String, title: String? = nil, firstActivity: String? = nil,
+                lastActivity: String? = nil, current: Bool = false) {
+        self.sessionId = sessionId
+        self.title = title
+        self.firstActivity = firstActivity
+        self.lastActivity = lastActivity
+        self.current = current
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId, title, firstActivity, lastActivity, current
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decode(String.self, forKey: .sessionId)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        firstActivity = try container.decodeIfPresent(String.self, forKey: .firstActivity)
+        lastActivity = try container.decodeIfPresent(String.self, forKey: .lastActivity)
+        current = try container.decodeIfPresent(Bool.self, forKey: .current) ?? false
+    }
+}
+
 /// Which todos `GET /api/todos` returns. Default (`nil`) hides todos archived over a day ago.
 public enum TodoListFilter: String, Sendable {
     case all

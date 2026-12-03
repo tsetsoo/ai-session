@@ -39,7 +39,7 @@ class StatusTests(unittest.TestCase):
 
             def do_PUT(self):
                 owner.links.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
-                self.send_response(200)
+                self.send_response(getattr(owner, "put_status", 200))
                 self.end_headers()
 
             def do_POST(self):
@@ -695,6 +695,54 @@ class StatusTests(unittest.TestCase):
             self.assertIsNone(status.shown_thread("s", ["› 1. Yes, proceed (y)", "Press enter to confirm or esc to cancel"]))
             # A new thread with no name yet.
             self.assertIsNone(status.shown_thread("s", ["GPT-6.2-Sol low · /w", "← for agents · ? for shortcuts"]))
+
+    def test_clear_moves_the_windows_todo_to_the_new_session_and_keeps_auto_review(self):
+        conf = Path(os.environ["AI_TODO_HUB_CONF"])
+        conf.write_text(conf.read_text() + "TODO_COMPUTER_ID='mac-1'\n")
+        name = "ai/codex/todo-c8db9f90"
+        loaded, settings = ["old-thread", "new-thread"], []
+        class Client:
+            def __init__(self, path, timeout=2, experimental=False):
+                self.experimental = experimental
+            def call(self, method, params):
+                if method == "thread/loaded/list":
+                    return {"data": list(loaded)}
+                settings.append((method, params, self.experimental))
+                return {}
+            def close(self):
+                pass
+        mine = {"id": "conv-1", "tool": "codex", "tmux_name": name, "status": "waiting",
+                "session_id": "old-thread", "computer": {"id": "mac-1"}}
+        self.conversations = [mine, dict(mine, id="conv-2", computer={"id": "other-mac"}),
+                              dict(mine, id="conv-3", tmux_name="ai/codex/todo-other")]
+        with patch.object(status, "RuntimeSocket", Client):
+            self.assertEqual(status.follow_clear("codex", name, "new-thread"), "moved")
+            self.assertEqual(self.links, [("/api/conversations/conv-1/session",
+                                           {"session_id": "new-thread", "expected_session_id": "old-thread"})])
+            self.assertEqual(settings, [("thread/settings/update",
+                                         {"threadId": "new-thread", "approvalsReviewer": "auto_review"}, True)])
+            # A session this window's backend doesn't run (a stray hook) changes nothing.
+            self.links.clear()
+            self.assertEqual(status.follow_clear("codex", name, "elsewhere"), "skipped")
+            # Already linked: no PUT. A link that moved meanwhile (409) stays.
+            mine["session_id"] = "new-thread"
+            self.assertEqual(status.follow_clear("codex", name, "new-thread"), "linked")
+            mine["session_id"] = "old-thread"
+            for self.put_status in (404, 409):
+                self.assertEqual(status.follow_clear("codex", name, "new-thread"), "skipped")
+            # A read-only worker's backend keeps its own reviewer.
+            self.put_status, settings[:] = 200, []
+            status.terminal_socket(name).parent.mkdir(parents=True, exist_ok=True)
+            status.terminal_socket(name).with_suffix(".json").write_text('{"read_only_worker": true}')
+            self.assertEqual(status.follow_clear("codex", name, "new-thread"), "moved")
+            self.assertEqual(settings, [])
+        # Claude: no backend to ask; the hub's window name and computer decide.
+        self.links.clear()
+        self.conversations = [dict(mine, tool="claude", tmux_name="ai/claude/todo-1", session_id="a")]
+        self.assertEqual(status.follow_clear("claude", "ai/claude/todo-1", "b"), "moved")
+        self.assertEqual(self.links[0][1], {"session_id": "b", "expected_session_id": "a"})
+        with self.assertRaises(ValueError):
+            status.follow_clear("codex", "ai/claude/todo-1", "b")
 
     def test_threads_without_turns_in_a_conversation_backend_get_auto_review_once(self):
         calls = []

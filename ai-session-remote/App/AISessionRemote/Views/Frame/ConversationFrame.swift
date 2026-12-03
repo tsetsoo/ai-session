@@ -971,8 +971,37 @@ struct ConversationFrame: View {
             onToggleResume: toggleResume,
             showsResumeNow: conversation?.paused?.offer == true && !store.isOffline,
             onResumeNow: resumeNow,
-            onTakeover: conversation?.tool == "codex" && !isTakingOver ? { takeoverTarget = conversation } : nil
+            onTakeover: conversation?.tool == "codex" && !isTakingOver ? { takeoverTarget = conversation } : nil,
+            onEarlierThreads: earlierThreadsAction
         )
+    }
+
+    /// Earlier Threads…: a Claude or Codex conversation the hub has listed (it has an id).
+    private var earlierThreadsAction: (() -> Void)? {
+        guard let conversation, ["claude", "codex"].contains(conversation.tool), !conversation.id.isEmpty else { return nil }
+        return { sheet = .earlierThreads(conversation) }
+    }
+
+    /// Back to an earlier thread: end the tool in the window (refused while it works or waits
+    /// for an answer, checked on the thread it runs now), link the todo to the chosen thread,
+    /// then attach, which opens it. In that order: a window still on the newer thread would
+    /// move the link straight back to it when it is opened.
+    private func switchThread(_ conversation: Conversation, to sessionId: String) {
+        let tool = RowText.toolName(conversation.tool)
+        perform("Couldn't Switch Thread") { _, config in
+            let result = try await RemoteRestart.restart(conversation, config: config)
+            if result.isRefused {
+                failure = ActionFailure(title: "Can't Switch Now",
+                                        message: (result.message ?? "It's busy.") + " Try again once \(tool) is idle.")
+                return
+            }
+            if result.result == "failed" {
+                failure = ActionFailure(title: "Couldn't Switch Thread", message: result.message ?? "\(tool) didn't stop.")
+                return
+            }
+            let moved = try await store.moveSession(conversation, to: sessionId)
+            loader.restart(moved)
+        }
     }
 
     /// Resume After Session Limit on or off for the conversation on screen.
@@ -1034,6 +1063,7 @@ struct ConversationFrame: View {
         case .restart: openRestart()
         case .takeover:
             if conversation?.tool == "codex", !isTakingOver { takeoverTarget = conversation }
+        case .earlierThreads: earlierThreadsAction?()
         case .copyResume: copyResumeCommand()
         case .memories: sidePanel = .memories
         case .workers: sidePanel = .workers
@@ -1520,6 +1550,11 @@ struct ConversationFrame: View {
             HostEditorView(host: host)
         case let .review(conversation):
             ReviewItemsSheet(opened: conversation, hub: store)
+        case let .earlierThreads(conversation):
+            EarlierThreadsSheet(conversation: conversation, store: store, onSwitch: { sessionId in
+                self.sheet = nil
+                switchThread(conversation, to: sessionId)
+            }, onCancel: { self.sheet = nil })
         }
     }
 
@@ -1768,10 +1803,12 @@ private enum FrameSheet: Identifiable {
     case hostEditor(HostEditorPrefill)
     case editHost(HostEntity)
     case review(Conversation)
+    case earlierThreads(Conversation)
 
     var id: String {
         switch self {
         case let .review(conversation): "review-\(conversation.listKey)"
+        case let .earlierThreads(conversation): "threads-\(conversation.listKey)"
         case let .settings(destination): "settings-\(destination)"
         case let .hostEditor(prefill): "host-\(prefill.id)"
         case let .editHost(host): "edit-host-\(host.id)"
