@@ -185,7 +185,7 @@ fn scoped_route(method: &actix_web::http::Method, path: &str) -> bool {
             !id.is_empty() && *id != "suggestions",
         (&Method::PATCH, ["", "api", "computers", id])
         | (&Method::POST, ["", "api", "todos", id, "toggle" | "conversation" | "conversations" | "approve"])
-        | (&Method::POST, ["", "api", "conversations", id, "continue" | "reopen" | "close" | "approve" | "permission-decision"])
+        | (&Method::POST, ["", "api", "conversations", id, "continue" | "reopen" | "close" | "approve" | "permission-decision" | "review"])
         | (&Method::PUT, ["", "api", "conversations", id, "session"])
         | (&Method::GET, ["", "api", "conversations", id, "sessions"])
         | (&Method::DELETE, ["", "api", "conversations", id]) => !id.is_empty(),
@@ -461,6 +461,12 @@ mod tests {
         for (id, status) in [("other-computer", 404), ("other-todo", 404), (chat_id, 200)] {
             let path = format!("/api/conversations/{id}/sessions");
             assert_eq!(test::call_service(&app, get(&path)).await.status(), status, "{path}");
+        }
+        // Opening a finished conversation marks it reviewed (the Mac app on a scoped token got 403).
+        for (id, status) in [("other-computer", 404), ("other-todo", 404), (chat_id, 200)] {
+            let path = format!("/api/conversations/{id}/review");
+            let request = write(Method::POST, &path, serde_json::json!({"status_revision": 0}));
+            assert_eq!(test::call_service(&app, request).await.status(), status, "{path}");
         }
         for (id, status) in [("other-computer", 404), ("other-todo", 404), (chat_id, 200)] {
             let path = format!("/api/conversations/{id}");
