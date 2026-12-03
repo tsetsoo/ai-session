@@ -770,7 +770,7 @@ final class TodoHubStore {
             }
         case let .captureFork(sourceSessionId):
             let arguments = ForkCommand.arguments(tool: created.tool, sessionId: sourceSessionId) ?? []
-            let command = Self.forkCommand(created, arguments: arguments)
+            let command = Self.forkCommand(created, arguments: arguments, effort: effort)
             return try await captureNewSession(created, config: config) {
                 try await NIOSSHClient().exec(config, command: command)
             }
@@ -802,10 +802,10 @@ final class TodoHubStore {
 
     /// The hub copies the source's MCP selection onto the new row, so the fork starts with the
     /// same servers as the conversation it was forked from.
-    static func forkCommand(_ created: Conversation, arguments: [String]) -> String {
+    static func forkCommand(_ created: Conversation, arguments: [String], effort: String? = nil) -> String {
         TmuxCommandBuilder.forkDetached(
             tmuxName: created.tmuxName, cwd: created.cwd, arguments: arguments, mcpServers: created.mcpServers,
-            worktree: created.worktree
+            worktree: created.worktree, model: created.model, effort: effort
         )
     }
 

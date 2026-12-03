@@ -6,7 +6,6 @@ struct AgentRowsEditor: View {
     @Binding var rows: [ResearchAgentRow]
     let offered: [String]
     let computerId: String?
-    var showsEffort = false
 
     var body: some View {
         ForEach($rows) { $row in
@@ -34,17 +33,30 @@ struct AgentRowsEditor: View {
                     row.model = ""
                     row.effort = ""
                 }
-                ConversationModelField(tool: row.tool, computerId: computerId, model: $row.model, effort: showsEffort ? $row.effort : nil)
-                    .id(row.tool)
-                if showsEffort {
-                    ConversationEffortPicker(tool: row.tool, model: row.model, effort: $row.effort)
-                }
+                ConversationLaunchOptions(
+                    tool: row.tool, computerId: computerId, model: $row.model,
+                    effort: $row.effort
+                )
             }
         }
         Button("Add Agent", systemImage: "plus") {
             rows.append(StartAgents.addedRow(to: rows, offered: offered))
         }
         .disabled(!ResearchAgents.canAdd(rows) || offered.isEmpty)
+    }
+}
+
+/// Shared launch settings for forms and per-agent rows.
+struct ConversationLaunchOptions: View {
+    let tool: String
+    let computerId: String?
+    @Binding var model: String
+    @Binding var effort: String
+
+    var body: some View {
+        ConversationModelField(tool: tool, computerId: computerId, model: $model, effort: $effort)
+            .id(tool)
+        ConversationEffortPicker(tool: tool, model: model, effort: $effort)
     }
 }
 
@@ -98,6 +110,7 @@ private enum ConversationModelCatalog {
     }
 
     static func efforts(for tool: String, model: String) -> [String] {
+        let model = model.trimmingCharacters(in: .whitespaces)
         switch tool {
         case "codex" where codex.contains(where: { $0.id == model }):
             let standard = ["low", "medium", "high", "xhigh", "max"]
@@ -121,11 +134,11 @@ private enum ConversationModelCatalog {
 
 /// Model IDs can vary by host and account. Offer models already used with this tool,
 /// and allow any valid ID from the host's CLI.
-struct ConversationModelField: View {
+private struct ConversationModelField: View {
     let tool: String
     let computerId: String?
     @Binding var model: String
-    var effort: Binding<String>?
+    @Binding var effort: String
     @Environment(AppModel.self) private var appModel
 
     private func previouslyUsedModels(excluding catalogIDs: Set<String>) -> [String] {
@@ -140,9 +153,8 @@ struct ConversationModelField: View {
 
     private func selectModel(_ id: String) {
         model = id
-        if let effort, !effort.wrappedValue.isEmpty,
-           !ConversationModelCatalog.efforts(for: tool, model: id).contains(effort.wrappedValue) {
-            effort.wrappedValue = ""
+        if !effort.isEmpty, !ConversationModelCatalog.efforts(for: tool, model: id).contains(effort) {
+            effort = ""
         }
     }
 
@@ -196,7 +208,14 @@ struct ConversationModelField: View {
         if selection.wrappedValue == .custom {
             TextField(
                 tool == "cursor" ? "Custom model or variant ID" : "Custom \(toolName) model ID",
-                text: $model,
+                text: Binding(get: { model }, set: { value in
+                    let id = value.trimmingCharacters(in: .whitespaces)
+                    if catalogIDs.contains(id) {
+                        selectModel(value)
+                    } else {
+                        model = value
+                    }
+                }),
                 prompt: Text(tool == "cursor" ? "Enter a model or variant ID" : "Enter a model ID")
             )
                 .textFieldStyle(.roundedBorder)
@@ -219,7 +238,7 @@ struct ConversationModelField: View {
 }
 
 /// Effort tiers are model-dependent. Cursor exposes them through its model variants.
-struct ConversationEffortPicker: View {
+private struct ConversationEffortPicker: View {
     let tool: String
     let model: String
     @Binding var effort: String

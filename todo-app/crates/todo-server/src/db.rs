@@ -213,6 +213,10 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
             );",
         ).expect("Failed to create the Live Activity registry");
     }
+    if target_version >= 47 && !column_exists(&conn, "job_runs", "attempt_effort").expect("Failed to inspect job runs") {
+        conn.execute_batch("ALTER TABLE job_runs ADD COLUMN attempt_effort TEXT;")
+            .expect("Failed to add research effort");
+    }
     if version <= target_version {
         conn.pragma_update(None, "user_version", target_version)
             .expect("Failed to record the schema version");
@@ -1235,7 +1239,8 @@ fn table_sql(conn: &Connection, table: &str) -> rusqlite::Result<Option<String>>
 /// - v44: `push_devices.sound`, the app skin's push sound (additive).
 /// - v45: `conversations.pending_approval` for remote/lock-screen approvals (additive).
 /// - v46: Live Activity token registrations and prompt identity.
-pub const SCHEMA_VERSION: i64 = 46;
+/// - v47: `job_runs.attempt_effort` for Research Now (additive).
+pub const SCHEMA_VERSION: i64 = 47;
 
 /// The database's schema version. Databases written before versioning (user_version 0)
 /// are classified once by their table definitions; after startup the number is stored.

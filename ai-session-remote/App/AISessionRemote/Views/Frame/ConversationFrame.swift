@@ -330,6 +330,7 @@ struct ConversationFrame: View {
             set: { if $0 == nil { addAgentSource = nil } }
         )) { item in
             AddAgentSheet(
+                computer: item.source.computer,
                 proposedName: DuplicateIn.proposedName(
                     existingLabels: store.conversations(forTodo: todo.id).compactMap(\.label)
                 ),
@@ -660,9 +661,9 @@ struct ConversationFrame: View {
                 .frame(maxWidth: 360)
                 .labelsHidden()
                 if let computer {
-                    ConversationModelField(tool: toolChoice, computerId: computer.id, model: $startModel, effort: $startEffort)
-                        .id(toolChoice)
-                    ConversationEffortPicker(tool: toolChoice, model: startModel, effort: $startEffort)
+                    ConversationLaunchOptions(
+                        tool: toolChoice, computerId: computer.id, model: $startModel, effort: $startEffort
+                    )
                 }
             }
             if let computer {
@@ -1639,7 +1640,7 @@ struct ConversationFrame: View {
                     case .sourceBase: source.worktreeBase
                     }
                 } else { nil }
-                try await startDuplicate(plan, source: source, baseSha: base, config: config)
+                try await startDuplicate(plan, source: source, baseSha: base, config: config, effort: choice.effort)
             } catch {
                 failure = ActionFailure(
                     title: "Couldn't Add Agent",
@@ -1652,7 +1653,7 @@ struct ConversationFrame: View {
     /// Creates the row only when the plan is a fork or a start, records the session the tool
     /// is using, then attaches that conversation. The source terminal is a different one.
     private func startDuplicate(
-        _ addPlan: AddAgentPlan, source: Conversation, baseSha: String?, config: HostConnectionConfig
+        _ addPlan: AddAgentPlan, source: Conversation, baseSha: String?, config: HostConnectionConfig, effort: String?
     ) async throws {
         let plan = addPlan.duplicatePlan
         let tool = addPlan.tool
@@ -1664,7 +1665,7 @@ struct ConversationFrame: View {
             )
         }
         guard let created else { return }
-        let ready = try await store.prepareDuplicate(created, plan: plan, config: config)
+        let ready = try await store.prepareDuplicate(created, plan: plan, config: config, effort: effort)
         // Claude and Codex got the text as their first message; only Cursor's is typed in.
         if case let .start(text, _) = plan, DuplicateHandoff.firstPrompt(plan, tool: tool) == nil {
             duplicateLaunch = DuplicateLaunch(conversationID: ready.id, attachCommand: nil, paste: text)

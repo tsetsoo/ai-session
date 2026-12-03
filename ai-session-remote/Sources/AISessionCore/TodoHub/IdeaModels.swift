@@ -88,14 +88,17 @@ public struct IdeaAttempt: Codable, Equatable, Hashable, Identifiable, Sendable 
     }
 }
 
-/// One agent of a Research Now: a tool and, optionally, a model (nil: its default).
+/// One Research Now agent, with optional model and effort overrides.
 public struct AttemptSpec: Codable, Equatable, Hashable, Sendable {
     public var tool: String
     public var model: String?
 
-    public init(tool: String, model: String? = nil) {
+    public var effort: String?
+
+    public init(tool: String, model: String? = nil, effort: String? = nil) {
         self.tool = tool
         self.model = model
+        self.effort = effort
     }
 }
 

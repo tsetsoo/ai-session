@@ -289,12 +289,12 @@ pub(crate) fn tool_name(tool: &str) -> String {
 /// job (always run, no pushes) per agent, all in one group with one todo. The idea is reserved
 /// as researching at once. No `attempts`: one Claude attempt, as older apps asked for.
 pub(crate) fn research_now_db(conn: &Connection, id: &str, req: &ResearchRequest) -> Result<ResearchStart, IdeaError> {
-    let default = [AttemptSpec { tool: "claude".into(), model: None }];
+    let default = [AttemptSpec { tool: "claude".into(), model: None, effort: None }];
     let attempts: &[AttemptSpec] = req.attempts.as_deref().unwrap_or(&default);
     if attempts.is_empty() || attempts.len() > MAX_ATTEMPTS {
         return Err(IdeaError::BadRequest(format!("Choose 1 to {MAX_ATTEMPTS} agents")));
     }
-    let mut specs: Vec<(String, Option<String>)> = Vec::new();
+    let mut specs = Vec::new();
     for a in attempts {
         let tool = a.tool.trim();
         if !matches!(tool, "claude" | "codex" | "cursor" | "antigravity") {
@@ -304,7 +304,18 @@ pub(crate) fn research_now_db(conn: &Connection, id: &str, req: &ResearchRequest
         if model.is_some_and(|m| !crate::conversations::valid_model(m)) {
             return Err(IdeaError::BadRequest(crate::conversations::MODEL_RULE.into()));
         }
-        specs.push((tool.to_string(), model.map(str::to_string)));
+        let effort = a.effort.as_deref().map(str::trim).filter(|e| !e.is_empty());
+        if let Some(effort) = effort {
+            let supported = match tool {
+                "codex" => matches!(effort, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"),
+                "claude" | "antigravity" => matches!(effort, "low" | "medium" | "high" | "xhigh" | "max"),
+                _ => false,
+            };
+            if !supported {
+                return Err(IdeaError::BadRequest("Unsupported effort for this tool".into()));
+            }
+        }
+        specs.push((tool.to_string(), model.map(str::to_string), effort.map(str::to_string)));
     }
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let computer_id = req.computer_id.as_deref().map(str::trim).filter(|c| !c.is_empty());
@@ -315,7 +326,7 @@ pub(crate) fn research_now_db(conn: &Connection, id: &str, req: &ResearchRequest
             .ok_or(IdeaError::NotFound("Computer not found"))?;
         // A runner that reported its tools: only those. One that didn't: any.
         if let Some(installed) = tools.and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok()) {
-            if let Some((tool, _)) = specs.iter().find(|(t, _)| !installed.contains(t)) {
+            if let Some((tool, _, _)) = specs.iter().find(|(t, _, _)| !installed.contains(t)) {
                 return Err(IdeaError::BadRequest(format!("{} isn't installed on {name}", tool_name(tool))));
             }
         }
@@ -350,11 +361,11 @@ pub(crate) fn research_now_db(conn: &Connection, id: &str, req: &ResearchRequest
     )?;
     let group_id = Uuid::new_v4().to_string();
     let run_ids: Vec<String> = specs.iter().map(|_| Uuid::new_v4().to_string()).collect();
-    for ((tool, model), run_id) in specs.iter().zip(&run_ids) {
+    for ((tool, model, effort), run_id) in specs.iter().zip(&run_ids) {
         tx.execute(
-            "INSERT INTO job_runs (id, job_id, due_at, state, note, group_id, attempt_tool, attempt_model)
-             VALUES (?1, ?2, datetime('now'), 'due', ?3, ?4, ?5, ?6)",
-            params![run_id, job_id, format!("idea:{id}"), group_id, tool, model],
+            "INSERT INTO job_runs (id, job_id, due_at, state, note, group_id, attempt_tool, attempt_model, attempt_effort)
+             VALUES (?1, ?2, datetime('now'), 'due', ?3, ?4, ?5, ?6, ?7)",
+            params![run_id, job_id, format!("idea:{id}"), group_id, tool, model, effort],
         )?;
     }
     let todo_id = crate::scheduler::insert_scheduled_todo(
@@ -787,7 +798,7 @@ mod tests {
         let (status, v) = research_with(
             &pool,
             id,
-            json!({"computer_id": "mac", "attempts": [{"tool": "claude"}, {"tool": "codex", "model": "gpt-6.1-terra"}]}),
+            json!({"computer_id": "mac", "attempts": [{"tool": "claude"}, {"tool": "codex", "model": "gpt-6.1-terra", "effort": "high"}]}),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{v}");
@@ -796,6 +807,7 @@ mod tests {
         assert!(runs.iter().all(|r| r["group_id"] == v["group_id"] && r["state"] == "due"));
         assert_eq!(runs.iter().map(|r| r["attempt_tool"].clone()).collect::<Vec<_>>(), vec![json!("claude"), json!("codex")]);
         assert_eq!(runs[1]["attempt_model"], "gpt-6.1-terra");
+        assert_eq!(runs[1]["attempt_effort"], "high");
         let todos_after: i64 = conn.query_row("SELECT COUNT(*) FROM todos", [], |r| r.get(0)).unwrap();
         assert_eq!(todos_after, todos_before + 1);
         let (todo_id, group_id, status): (String, String, String) =

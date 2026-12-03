@@ -42,10 +42,10 @@ final class ResearchAgentsTests: XCTestCase {
         XCTAssertEqual(ResearchAgents.countText(3), "Starts 3 conversations.")
     }
 
-    func testRequestOmitsEmptyModel() {
+    func testRequestOmitsDefaultsAndKeepsAgentEffort() {
         let request = ResearchAgents.request(
-            rows: [ResearchAgentRow(tool: "claude", model: "  "), ResearchAgentRow(tool: "codex", model: " gpt-6.1 ")], computerId: "mac")
-        XCTAssertEqual(request, ResearchRequest(computerId: "mac", attempts: [AttemptSpec(tool: "claude"), AttemptSpec(tool: "codex", model: "gpt-6.1")]))
+            rows: [ResearchAgentRow(tool: "claude", model: "  "), ResearchAgentRow(tool: "codex", model: " gpt-6.1 ", effort: "high")], computerId: "mac")
+        XCTAssertEqual(request, ResearchRequest(computerId: "mac", attempts: [AttemptSpec(tool: "claude"), AttemptSpec(tool: "codex", model: "gpt-6.1", effort: "high")]))
     }
 
     func testLegacyResearchAnswerIsReported() {
@@ -58,6 +58,17 @@ final class ResearchAgentsTests: XCTestCase {
             ResearchAgents.legacyWarning(.legacy(run), rows: [ResearchAgentRow(tool: "claude", model: "opus")]),
             "This hub started Claude only. Update the hub to research with several agents.", "the model was dropped too")
         XCTAssertNil(ResearchAgents.legacyWarning(.group(ResearchStart(groupId: "g", todoId: "t", runs: [run])), rows: rows(["claude", "codex"])))
+    }
+
+    func testOlderResearchGroupReportsDroppedEffort() {
+        var run = JobRun(id: "r", jobId: "j", dueAt: "x", state: "due", createdAt: "x", updatedAt: "x")
+        let requested = [ResearchAgentRow(tool: "codex", effort: "high")]
+        let olderHub = ResearchOutcome.group(ResearchStart(groupId: "g", todoId: "t", runs: [run]))
+        XCTAssertNotNil(ResearchAgents.legacyWarning(olderHub, rows: requested))
+
+        run.attemptEffort = "high"
+        let currentHub = ResearchOutcome.group(ResearchStart(groupId: "g", todoId: "t", runs: [run]))
+        XCTAssertNil(ResearchAgents.legacyWarning(currentHub, rows: requested))
     }
 
     func testAttemptLabels() {

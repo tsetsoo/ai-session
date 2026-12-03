@@ -1875,6 +1875,8 @@ pub struct AttemptSpec {
     pub tool: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// `POST /api/ideas/{id}/research`. No body, or no `attempts`: one Claude attempt (older apps).
@@ -1951,6 +1953,8 @@ pub struct JobRun {
     pub attempt_tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
