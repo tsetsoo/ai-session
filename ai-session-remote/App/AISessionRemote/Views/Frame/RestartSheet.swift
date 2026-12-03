@@ -46,8 +46,9 @@ struct RestartSheet: View {
                 }
                 if savedSettings?.hasEffort == true {
                     Section {
-                        ConversationModelField(tool: conversation.tool, computerId: conversation.computer.id, model: $model, effort: $effort)
-                        ConversationEffortPicker(tool: conversation.tool, model: model, effort: $effort)
+                        ConversationLaunchOptions(
+                            tool: conversation.tool, computerId: conversation.computer.id, model: $model, effort: $effort
+                        )
                     }
                 }
                 if conversation.tool == "claude" {

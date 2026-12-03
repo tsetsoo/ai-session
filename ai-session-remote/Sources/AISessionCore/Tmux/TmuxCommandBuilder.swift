@@ -160,8 +160,16 @@ public enum TmuxCommandBuilder {
     /// removed by hand), as `ai-todo-open --worktree` does; exit 96 when it can't be made.
     public static func forkDetached(
         tmuxName: String, cwd: String, arguments: [String], mcpServers: [String]? = nil,
-        worktree: (folder: String, branch: String)? = nil
+        worktree: (folder: String, branch: String)? = nil, model: String? = nil, effort: String? = nil
     ) -> String {
+        var overrides: [String] = []
+        if let model, !model.isEmpty { overrides += ["--model", model] }
+        if let effort, !effort.isEmpty { overrides += ["--effort", effort] }
+        let arguments = arguments + overrides
+        let savedArguments = overrides.map(shellQuote).joined(separator: " ")
+        let saveLaunch = overrides.isEmpty ? "" : """
+            "$HOME/.ai-remote/bin/ai-todo-status" launch save claude "$session_id" \(savedArguments) </dev/null >/dev/null 2>&1 || true
+            """
         var argv = arguments.map(shellQuote).joined(separator: " ")
         var mcpSetup = ""
         if let mcpServers {
@@ -199,7 +207,9 @@ public enum TmuxCommandBuilder {
                 printf '%s\\n' "$now" | grep -F -x -q "$candidate" && printf '%s\\n' "$candidate"
               done | head -n 1)
               if [ -n "$path" ]; then
-                echo "created $(basename "$path" .jsonl)"
+                session_id=$(basename "$path" .jsonl)
+                \(saveLaunch)
+                echo "created $session_id"
                 exit 0
               fi
               sleep 0.2

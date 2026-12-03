@@ -4087,11 +4087,13 @@ runner tick || fail "tick failed"
 pass "runner_guarded_start_passes_guarded_worker"
 runs_reset
 due_run r-model001 proj-app '{"mode":"always"}'
-hub_edit "s['start_response'] = {'todo_id': 't-m', 'tmux_name': 'ai/codex/todo-m1', 'session_id': '', 'tool': 'codex', 'prompt': 'P', 'model': 'gpt-6.1-terra'}"
+hub_edit "s['due_runs'][0]['run']['attempt_effort'] = 'high'; s['start_response'] = {'todo_id': 't-m', 'tmux_name': 'ai/codex/todo-m1', 'session_id': '', 'tool': 'codex', 'prompt': 'P', 'model': 'gpt-6.1-terra', 'effort': 'high'}"
 runner tick || fail "tick failed"
 grep -qx -- "--model" "$R_OPEN_LOG" && grep -qx -- "gpt-6.1-terra" "$R_OPEN_LOG" || fail "the start's model did not reach ai-todo-open: $(cat "$R_OPEN_LOG")"
 [[ "$(sed -n '/^---$/{x;p;};h' "$R_OPEN_LOG" | tail -1)" == codex ]] || fail "the start's tool was not used: $(cat "$R_OPEN_LOG")"
-pass "runner_start_sends_chosen_tool_and_model"
+grep -qx -- "--effort" "$R_OPEN_LOG" && grep -qx -- "high" "$R_OPEN_LOG" || fail "the start's effort did not reach ai-todo-open"
+last_body POST /api/runs/r-model001/start | python3 -c 'import json,sys; assert json.load(sys.stdin)["supports_effort"] is True'   || fail "the runner did not advertise effort support"
+pass "runner_start_sends_chosen_tool_model_and_effort"
 runs_reset
 
 # --- ai-todo-runner: watchers ------------------------------------------------------------

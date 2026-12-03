@@ -178,6 +178,7 @@ public struct JobRun: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var groupId: String?
     public var attemptTool: String?
     public var attemptModel: String?
+    public var attemptEffort: String?
 }
 
 public struct SchedulerJob: Codable, Equatable, Hashable, Identifiable, Sendable {

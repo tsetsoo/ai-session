@@ -26,7 +26,7 @@ struct StartAgentsSection: View {
         VStack(spacing: DS.spacing.s) {
             if several {
                 VStack(alignment: .leading, spacing: DS.spacing.xs) {
-                    AgentRowsEditor(rows: $rows, offered: offered, computerId: computerId, showsEffort: true)
+                    AgentRowsEditor(rows: $rows, offered: offered, computerId: computerId)
                 }
                 .frame(maxWidth: 400)
                 if let refusal {

@@ -5,6 +5,7 @@ import SwiftUI
 struct AddAgentChoice: Equatable {
     var tool: String
     var model: String
+    var effort: String?
     var name: String
     var handoff: AddAgentHandoff
     /// The edited summary (Summary, and Full conversation when it is too long).
@@ -14,6 +15,7 @@ struct AddAgentChoice: Equatable {
 /// Add Agent: another agent on this todo, with a hand-off from this conversation. Replaces
 /// Duplicate. Summary is the default: it is written now and can be edited before it's sent.
 struct AddAgentSheet: View {
+    let computer: Computer
     var proposedName: String
     /// The new agent gets a worktree of its own (else both work in the same folder).
     var ownWorktree: Bool
@@ -23,6 +25,7 @@ struct AddAgentSheet: View {
 
     @State private var tool = "codex"
     @State private var model = ""
+    @State private var effort = ""
     @State private var name = ""
     @State private var handoff = AddAgentHandoff.defaultChoice
     @State private var summary = ""
@@ -42,8 +45,11 @@ struct AddAgentSheet: View {
                         Text("Cursor").tag("cursor")
                         Text("Antigravity").tag("antigravity")
                     }
-                    TextField("Model", text: $model, prompt: Text("Default"))
-                        .autocorrectionDisabled()
+                    .onChange(of: tool) {
+                        model = ""
+                        effort = ""
+                    }
+                    ConversationLaunchOptions(tool: tool, computerId: computer.id, model: $model, effort: $effort)
                     TextField("Name", text: $name, prompt: Text(proposedName))
                 }
                 Section {
@@ -113,6 +119,7 @@ struct AddAgentSheet: View {
     }
 
     private var canStart: Bool {
+        guard ResearchAgents.isValidModel(model) else { return false }
         switch handoff {
         case .summary: return summaryState == .ready && !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .full, .fresh: return true
@@ -132,7 +139,8 @@ struct AddAgentSheet: View {
 
     private func start() {
         onStart(AddAgentChoice(
-            tool: tool, model: model, name: DuplicateIn.submittedName(name, proposal: proposedName),
+            tool: tool, model: model, effort: effort.isEmpty ? nil : effort,
+            name: DuplicateIn.submittedName(name, proposal: proposedName),
             handoff: handoff, summary: summaryState == .ready ? summary : nil
         ))
     }

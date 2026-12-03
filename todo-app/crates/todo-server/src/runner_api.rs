@@ -80,6 +80,8 @@ pub struct WaitRequest {
 #[derive(Debug, Deserialize)]
 pub struct StartRequest {
     #[serde(default)]
+    pub supports_effort: bool,
+    #[serde(default)]
     pub read_only_worker: bool,
     /// The runner can start a guarded fix run (Sentry, or any watcher but scrape-health) in the
     /// allow-list sandbox (`--guarded-worker`).
@@ -111,6 +113,8 @@ pub struct StartResponse {
     pub prompt: String,
     /// The model to start the tool with; `None`: its default.
     pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The conversation it starts (several share a research group's todo).
     pub conversation_id: String,
     /// A group run: the commit its worktree should start from.
@@ -519,6 +523,9 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
     } else {
         parts.tool
     };
+    if run.attempt_effort.is_some() && !req.supports_effort {
+        return Err(RunError::Conflict("Update the runner before starting a research attempt with custom effort"));
+    }
     let assistant = run.note.as_deref().and_then(|n| n.strip_prefix("assistant:")).map(str::to_string);
     let model: Option<String> = match (run.attempt_model.as_deref().or(parts.model), &assistant) {
         (Some(m), _) => Some(m.to_string()),
@@ -744,6 +751,7 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
         tool: tool.to_string(),
         prompt,
         model,
+        effort: run.attempt_effort,
         conversation_id,
         base_sha: group.and_then(|(_, _, base)| base),
     })
@@ -884,9 +892,9 @@ fn retry_run_db(conn: &Connection, run_id: &str, confirmed_unsent: bool) -> Resu
     }
     let id = Uuid::new_v4().to_string();
     tx.execute(
-        "INSERT INTO job_runs (id, job_id, due_at, state, note, group_id, attempt_tool, attempt_model, retry_of)
-         VALUES (?1, ?2, datetime('now'), 'due', ?3, ?4, ?5, ?6, ?7)",
-        params![id, run.job_id, run.note, group_id, run.attempt_tool, run.attempt_model, run_id],
+        "INSERT INTO job_runs (id, job_id, due_at, state, note, group_id, attempt_tool, attempt_model, attempt_effort, retry_of)
+         VALUES (?1, ?2, datetime('now'), 'due', ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![id, run.job_id, run.note, group_id, run.attempt_tool, run.attempt_model, run.attempt_effort, run_id],
     )?;
     if needs_reconciliation {
         tx.execute("UPDATE job_runs SET result = 'Original Antigravity prompt confirmed unsent.' WHERE id = ?1", [run_id])?;
@@ -2108,11 +2116,16 @@ mod group_runner_tests {
         let (_db, pool) = pool("runner");
         let conn = pool.get().unwrap();
         seed(&conn);
-        let (runs, todo) = research(&pool, "mac", two()).await;
+        let (runs, todo) = research(&pool, "mac", json!([{"tool": "claude"}, {"tool": "codex", "model": "gpt-6.1-terra", "effort": "high"}])).await;
         claim(&pool, &runs[0], "mac", Some("abcdef1")).await;
         claim(&pool, &runs[1], "mac", None).await;
         let (s1, a) = start(&pool, &runs[0]).await;
-        let (s2, b) = start(&pool, &runs[1]).await;
+        assert_eq!(start(&pool, &runs[1]).await.0, StatusCode::CONFLICT);
+        let (s2, b) = post(
+            &pool, &format!("/api/runs/{}/start", runs[1]),
+            json!({"cwd": format!("~/.ai-remote/worktrees/pa/{}", runs[1]), "is_git": true, "supports_effort": true}),
+        ).await;
+        assert_eq!(b["effort"], "high");
         assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK), "{a} {b}");
         assert_eq!((a["todo_id"].as_str(), b["todo_id"].as_str()), (Some(todo.as_str()), Some(todo.as_str())));
         assert_eq!((&a["tool"], &b["tool"], &b["model"]), (&json!("claude"), &json!("codex"), &json!("gpt-6.1-terra")));

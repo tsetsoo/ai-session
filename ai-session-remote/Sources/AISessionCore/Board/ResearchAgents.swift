@@ -52,15 +52,21 @@ public enum ResearchAgents {
     }
 
     public static func request(rows: [ResearchAgentRow], computerId: String) -> ResearchRequest {
-        ResearchRequest(computerId: computerId, attempts: rows.map { AttemptSpec(tool: $0.tool, model: $0.trimmedModel) })
+        ResearchRequest(computerId: computerId, attempts: rows.map { row in
+            AttemptSpec(tool: row.tool, model: row.trimmedModel, effort: row.effort.isEmpty ? nil : row.effort)
+        })
     }
 
     /// An older hub ignores the agents and starts one Claude run with its default model: say
     /// so when that isn't what was asked for.
     public static func legacyWarning(_ outcome: ResearchOutcome, rows: [ResearchAgentRow]) -> String? {
-        guard case .legacy = outcome else { return nil }
+        if case let .group(group) = outcome {
+            let requested = rows.map(\.effort).filter { !$0.isEmpty }.sorted()
+            let accepted = group.runs.compactMap(\.attemptEffort).sorted()
+            return !requested.isEmpty && requested != accepted ? "Update the hub to apply research effort choices." : nil
+        }
         let askedForPlainClaude = rows.count == 1 && rows[0].tool == "claude"
-            && rows[0].model.trimmingCharacters(in: .whitespaces).isEmpty
+            && rows[0].trimmedModel == nil && rows[0].effort.isEmpty
         return askedForPlainClaude ? nil : "This hub started Claude only. Update the hub to research with several agents."
     }
 
