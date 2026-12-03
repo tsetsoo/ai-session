@@ -2,7 +2,11 @@ import AISessionCore
 import SwiftTerm
 import SwiftUI
 import XCTest
+#if os(macOS)
+@testable import AI_Session_Remote
+#else
 @testable import AISessionRemote
+#endif
 
 final class TerminalAppearanceTests: XCTestCase {
     func testClampedPinsToRange() {
@@ -33,6 +37,8 @@ final class TerminalAppearanceTests: XCTestCase {
         let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
         TerminalAppearance.apply(to: view, palette: .dark, fontSize: 13)
         XCTAssertEqual(view.nativeForegroundColor, TerminalPalette.dark.foreground)
+        XCTAssertEqual(view.selectedTextForegroundColor, TerminalPalette.dark.foreground)
+        XCTAssertEqual(view.selectedTextBackgroundColor, TerminalPalette.dark.selection)
         // Same palette and size: the view is left alone (no repaint per SwiftUI update).
         view.nativeForegroundColor = .red
         TerminalAppearance.apply(to: view, palette: .dark, fontSize: 13)
@@ -40,11 +46,24 @@ final class TerminalAppearanceTests: XCTestCase {
         // A change applies again.
         TerminalAppearance.apply(to: view, palette: .light, fontSize: 13)
         XCTAssertEqual(view.nativeForegroundColor, TerminalPalette.light.foreground)
+        XCTAssertEqual(view.selectedTextForegroundColor, TerminalPalette.light.foreground)
+        XCTAssertEqual(view.selectedTextBackgroundColor, TerminalPalette.light.selection)
         view.nativeForegroundColor = .red
         TerminalAppearance.apply(to: view, palette: .light, fontSize: 14)
         XCTAssertEqual(view.nativeForegroundColor, TerminalPalette.light.foreground)
         XCTAssertEqual(view.font.pointSize, 14)
     }
+
+    #if os(iOS)
+    @MainActor
+    func testTerminalPaletteLeavesTheDrawingLayerTransparent() {
+        let view = TerminalView(frame: .zero)
+        view.layer.isOpaque = true
+        TerminalAppearance.apply(to: view, palette: .light, fontSize: 11)
+        XCTAssertFalse(view.layer.isOpaque)
+        XCTAssertEqual(view.layer.backgroundColor, TerminalPalette.light.background.cgColor)
+    }
+    #endif
 
     func testPalettesHaveSixteenAnsiColors() {
         XCTAssertEqual(TerminalPalette.dark.ansi.count, 16)
@@ -63,6 +82,23 @@ final class TerminalAppearanceTests: XCTestCase {
         XCTAssertEqual(TerminalPalette.phosphor.ansi.count, 16)
     }
 
+    func testHintGraysMeetBodyTextContrast() {
+        for (name, palette) in [
+            ("Standard Light", TerminalPalette.light), ("Standard Dark", .dark),
+            ("Neon Noir", .neonNoir), ("Phosphor", .phosphor),
+        ] {
+            let p = palette.contrastPalette
+            XCTAssertGreaterThanOrEqual(
+                TerminalContrastGuard.contrast(p.ansi[TerminalPalette.hintIndex], p.background),
+                4.5, "\(name) SGR 90 hint"
+            )
+        }
+        let light = TerminalPalette.light.contrastPalette
+        XCTAssertGreaterThanOrEqual(
+            TerminalContrastGuard.contrast(light.ansi[7], light.background), 4.5, "Standard Light SGR 37 gray"
+        )
+    }
+
     func testSkinPalettesAreLegible() {
         for (name, palette) in [("neonNoir", TerminalPalette.neonNoir), ("phosphor", TerminalPalette.phosphor)] {
             let p = palette.contrastPalette
@@ -70,8 +106,6 @@ final class TerminalAppearanceTests: XCTestCase {
             for i in 1..<16 {
                 XCTAssertGreaterThanOrEqual(TerminalContrastGuard.contrast(p.ansi[i], p.background), 3, "\(name) ansi \(i)")
             }
-            // Bright black carries Claude's dimmed hints: body-text contrast.
-            XCTAssertGreaterThanOrEqual(TerminalContrastGuard.contrast(p.ansi[8], p.background), 4.5, "\(name) dimmed")
         }
     }
 

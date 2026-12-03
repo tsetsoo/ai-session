@@ -71,8 +71,6 @@ struct TodoRow: View {
             } else if let onResume {
                 ResumeAfterLimitButton(action: onResume)
             } else if let status {
-                // Only Needs you gets the pill; the dots leave the title room in the Mac's
-                // narrow list column.
                 StatusBadge(status, style: status == .needsYou ? .pill : .dot)
             }
         }
@@ -98,7 +96,7 @@ private struct TodoSubtitleLabel: View {
                 HStack(spacing: DS.spacing.s) {
                     if let subtitle {
                         Text(subtitle)
-                            .foregroundStyle(status == .needsYou ? DS.accent : Color.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     if let projectName {
                         Label(projectName, systemImage: "folder")

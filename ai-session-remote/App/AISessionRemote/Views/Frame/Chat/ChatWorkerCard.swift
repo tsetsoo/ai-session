@@ -51,10 +51,10 @@ struct WorkerStateLabel: View {
     /// The worker waits on an approval or answer (from the hub's status): amber, over its state.
     var needsYou = false
 
-    static var needsYouColor: Color { DS.attention }
+    static var needsYouColor: Color { NeedsYouPresentation.color }
 
     static func look(_ state: DelegatedWorker.State, needsYou: Bool) -> (String, String) {
-        if needsYou { return ("hand.raised.fill", "Needs you") }
+        if needsYou { return (NeedsYouPresentation.symbol, NeedsYouPresentation.title) }
         return switch state {
         case .working: ("circle.dotted", "Working")
         case .done: ("checkmark.circle.fill", "Done")
@@ -66,10 +66,8 @@ struct WorkerStateLabel: View {
     static func color(_ state: DelegatedWorker.State, needsYou: Bool = false) -> Color {
         if needsYou { return needsYouColor }
         return switch state {
-        case .working: DS.info
-        case .done: DS.success
         case .failed: DS.destructive
-        case .stale: .secondary
+        case .working, .done, .stale: .secondary
         }
     }
 
@@ -89,7 +87,7 @@ struct WorkerStrip: View {
 
     var body: some View {
         let content = HStack(spacing: 6) {
-            Image(systemName: tally.needsYou > 0 ? "hand.raised.fill" : "person.2")
+            Image(systemName: tally.needsYou > 0 ? NeedsYouPresentation.symbol : "person.2")
                 .foregroundStyle(tally.needsYou > 0 ? WorkerStateLabel.needsYouColor : Color.secondary)
             Text(tally.summary).lineLimit(1)
             Spacer(minLength: 0)

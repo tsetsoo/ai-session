@@ -483,7 +483,7 @@ struct ConversationFrame: View {
             #if os(iOS)
             PhoneConversationView(
                 conversation: conversation ?? open.conversation, config: open.config, store: store,
-                terminal: terminal, isFrontmost: isFrontmost, status: liveStatus,
+                terminal: terminal, inputDestination: inputDestination(for: open), isFrontmost: isFrontmost, status: liveStatus,
                 showsChat: $showsChat
             ) {
                 liveTerminal(open)
@@ -535,9 +535,6 @@ struct ConversationFrame: View {
                 .buttonStyle(.borderless)
                 .help(shellVisible ? "Hide terminal" : "Show terminal")
                 Spacer()
-                if shellVisible {
-                    Text(open.conversation.computer.name).foregroundStyle(.secondary)
-                }
             }
             .font(.caption)
             .padding(.horizontal, 12)
@@ -549,6 +546,7 @@ struct ConversationFrame: View {
                         tmuxName: linkedShell?.tmuxName ?? "todo-shell-\(todo.id)", cwd: open.conversation.cwd
                     )),
                     hostName: open.conversation.computer.name,
+                    inputDestination: inputDestination(for: open),
                     focusOnConnect: false,
                     isFrontmost: isFrontmost && shellVisible,
                     isOnScreen: (isOnScreen ?? isFrontmost) && shellVisible,
@@ -574,12 +572,22 @@ struct ConversationFrame: View {
     }
     #endif
 
+    private func inputDestination(for open: OpenTodoConversation) -> String {
+        // Use the attached conversation even when the board has already refreshed its metadata.
+        let session = open.conversation
+        let folder = session.worktreeSource ?? session.cwd
+        let project = store.project(id: session.projectId)?.name
+            ?? (folder as NSString).lastPathComponent
+        return [session.computer.name, project].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     private func liveTerminal(_ open: OpenTodoConversation) -> some View {
         let conversation = open.conversation
         return TerminalSurface(
                 config: open.config,
                 mode: .attach(attachCommand(for: open)),
                 hostName: conversation.computer.name,
+                inputDestination: inputDestination(for: open),
                 focusOnConnect: showsTerminalGrid,
                 handle: terminal,
                 onConnectionFailed: { error in

@@ -199,7 +199,7 @@ struct ConversationListView: View {
         .attentionPulse(serial: model.rowPulses[conversation.listKey], at: model.rowPulseDates[conversation.listKey],
                         tint: (status == .needsYou ? AttentionKind.needsYou : .review).pulseTint)
         .tag(conversation.listKey)
-        .skinnedRow(selected: selection?.wrappedValue == conversation.listKey)
+        .listRowBackground(selection == nil ? DS.rowBackground(selected: false) : nil)
         .rowTap(selection == nil ? open : nil)
         .conversationRowMenu(conversation, todo: todo, isRunning: status != .closed, actions: actions,
                              store: store, hosts: hosts, open: open)

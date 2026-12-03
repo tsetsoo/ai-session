@@ -35,7 +35,8 @@ struct SidebarView: View {
         let urgentProjects = Set(store.todos.filter { urgentTodos.contains($0.id) }.compactMap(\.projectId))
         List(selection: $selection) {
             Section {
-                SidebarRow(title: "Needs you", systemImage: "exclamationmark.circle", iconTint: DS.accent,
+                SidebarRow(title: NeedsYouPresentation.title, systemImage: NeedsYouPresentation.symbol,
+                           iconTint: NeedsYouPresentation.color,
                            count: counts.needsYou, countTint: DS.accent)
                     .attentionPulse(serial: model.sectionPulses[.needsYou], at: nil, tint: AttentionKind.needsYou.pulseTint)
                     .tag(AppModel.SidebarItem.needsYou)

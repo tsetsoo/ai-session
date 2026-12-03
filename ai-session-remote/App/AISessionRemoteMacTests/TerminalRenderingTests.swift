@@ -6,6 +6,40 @@ import XCTest
 
 @MainActor
 final class TerminalRenderingTests: XCTestCase {
+    func testFocusObservationFollowsTheWindowsFirstResponder() async {
+        let terminal = TerminalView(frame: .zero)
+        let gate = TerminalClickGate(terminalView: terminal)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = gate
+        let search = NSSearchField(frame: .zero)
+        gate.addSubview(search)
+        defer { window.contentView = nil }
+
+        // Drain the initial callback from attaching the gate to the window.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        let enteredTerminal = expectation(description: "Terminal took focus")
+        gate.onKeyboardFocusChanged = {
+            XCTAssertTrue(window.firstResponder === terminal)
+            enteredTerminal.fulfill()
+            gate.onKeyboardFocusChanged = nil
+        }
+        XCTAssertTrue(window.makeFirstResponder(terminal))
+        await fulfillment(of: [enteredTerminal], timeout: 1)
+        // AppKit gives a search field's keyboard focus to its field editor.
+        let leftTerminal = expectation(description: "Search field took focus")
+        gate.onKeyboardFocusChanged = {
+            XCTAssertTrue(window.firstResponder is NSTextView)
+            XCTAssertFalse(window.firstResponder === terminal)
+            leftTerminal.fulfill()
+            gate.onKeyboardFocusChanged = nil
+        }
+        XCTAssertTrue(window.makeFirstResponder(search))
+        await fulfillment(of: [leftTerminal], timeout: 1)
+    }
+
     func testQueuedOutputIsDrainedAtTheOldWidthBeforeShowing() async {
         let view = LocalClipboardTerminalView(frame: .zero)
         let gate = TerminalClickGate(terminalView: view)

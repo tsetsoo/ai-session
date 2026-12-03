@@ -1,6 +1,12 @@
 import AISessionCore
 import SwiftUI
 
+enum NeedsYouPresentation {
+    static let symbol = "hand.raised.fill"
+    static let title = ConversationDisplayStatus.needsYou.label
+    static var color: Color { DS.attention }
+}
+
 /// Conversation status as a pill (indicator + label) or a bare dot for dense rows.
 struct StatusBadge: View {
     enum Style { case pill, dot }
@@ -25,14 +31,17 @@ struct StatusBadge: View {
     @ViewBuilder private var content: some View {
         switch (status, style) {
         case (.needsYou, .pill):
-            Text(status.label)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(DS.onAccent)
-                .padding(.horizontal, DS.spacing.s)
-                .padding(.vertical, DS.spacing.xs)
-                .background(DS.accent, in: Capsule())
+            HStack(spacing: DS.spacing.xs) {
+                Image(systemName: NeedsYouPresentation.symbol)
+                Text(NeedsYouPresentation.title)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(NeedsYouPresentation.color)
+            .fixedSize(horizontal: true, vertical: false)
         case (.needsYou, .dot):
-            Circle().fill(DS.accent).frame(width: 8, height: 8)
+            Image(systemName: NeedsYouPresentation.symbol)
+                .font(.caption)
+                .foregroundStyle(NeedsYouPresentation.color)
         case (.working, .pill):
             HStack(spacing: DS.spacing.xs + 2) {
                 WorkingDots()
