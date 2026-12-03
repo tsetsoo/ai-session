@@ -79,7 +79,8 @@ struct UsageLimitsBar: View {
         }
         if let date = limits?.measuredAt {
             let time = date.formatted(date: .abbreviated, time: .shortened)
-            details += details.isEmpty ? "Measured (time)." : " Measured (time)."
+            if !details.isEmpty { details += " " }
+            details += "Read at " + time + "."
         }
         return details
     }
