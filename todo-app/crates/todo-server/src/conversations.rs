@@ -1747,13 +1747,27 @@ fn review_conversation(conn: &Connection, id: &str, revision: i64) -> Result<Con
 pub async fn review_conversation_by_id(
     pool: web::Data<DbPool>, path: web::Path<String>,
     body: web::Json<todo_shared::ReviewConversationRequest>, broadcaster: web::Data<Broadcaster>,
+    scope: RequestScope,
 ) -> HttpResponse {
     let conn = match pool.get() {
         Ok(c) => c,
         Err(e) => return server_error(e),
     };
-    match review_conversation(&conn, &path.into_inner(), body.status_revision) {
+    let id = path.into_inner();
+    let reviewed = (|| -> Result<Conversation, OpenError> {
+        if let Some(scope) = scope {
+            let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+            authorize_conversation_id(&tx, &scope.resolve_projects(&tx)?, &id)?;
+            let conversation = review_conversation(&tx, &id, body.status_revision)?;
+            tx.commit()?;
+            Ok(conversation)
+        } else {
+            review_conversation(&conn, &id, body.status_revision)
+        }
+    })();
+    match reviewed {
         Ok(c) => { broadcaster.send(); HttpResponse::Ok().json(c) }
+        Err(OpenError::TodoNotFound) => not_found("Conversation not found"),
         Err(e) => open_error(e),
     }
 }
