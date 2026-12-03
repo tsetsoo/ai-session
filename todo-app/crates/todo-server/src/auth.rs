@@ -482,6 +482,38 @@ mod tests {
 
         {
             let conn = pool.get().unwrap();
+            conn.execute_batch(
+                "INSERT INTO todos (id, title, project_id) VALUES
+                     ('failed-local', 'Failed local job', 'allowed'),
+                     ('failed-remote', 'Failed remote job', 'allowed'),
+                     ('running-local', 'Running local job', 'allowed');
+                 INSERT INTO conversations (id, todo_id, computer_id, cwd, tool, tmux_name, session_id)
+                     VALUES ('failed-chat', 'failed-local', 'mac', '/tmp', 'claude', 'failed-chat', 'failed-session');
+                 INSERT INTO jobs (id, name, trigger, action) VALUES ('job', 'Job', '{}', '{}');
+                 INSERT INTO job_runs (id, job_id, due_at, state, computer_id, todo_id, result) VALUES
+                     ('local-run', 'job', '2026-12-03', 'failed', 'mac', 'failed-local', 'launch failed'),
+                     ('remote-run', 'job', '2026-12-03', 'failed', 'contoso', 'failed-remote', 'launch failed'),
+                     ('active-run', 'job', '2026-12-03', 'running', 'mac', 'running-local', NULL);
+                 INSERT INTO push_muted_todos (todo_id) VALUES ('failed-local');"
+            ).unwrap();
+        }
+        for (id, status) in [("failed-local", 200), ("failed-remote", 403), ("running-local", 403)] {
+            let path = format!("/api/todos/{id}");
+            assert_eq!(test::call_service(
+                &app, write(Method::DELETE, &path, serde_json::Value::Null),
+            ).await.status(), status, "{path}");
+        }
+        {
+            let conn = pool.get().unwrap();
+            let run: (Option<String>, String) = conn.query_row(
+                "SELECT todo_id, result FROM job_runs WHERE id = 'local-run'", [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).unwrap();
+            assert_eq!(run, (None, "launch failed".to_owned()));
+        }
+
+        {
+            let conn = pool.get().unwrap();
             conn.execute("UPDATE projects SET computer_id = 'contoso' WHERE computer_id = 'spread'", []).unwrap();
             conn.execute("INSERT INTO projects (id, name, computer_id, folder) VALUES ('new', 'New', (SELECT id FROM computers WHERE id = 'mac'), '~/new')", []).unwrap();
         }

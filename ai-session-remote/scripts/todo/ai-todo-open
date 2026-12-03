@@ -123,7 +123,8 @@ usage() {
 # BACKEND_TARGET (where Codex really puts that socket: BACKEND is a symlink to
 # /private/tmp/codex-daemon-<uid>/<sha256 of BACKEND>), HOME, HUB_CONF (this run's hub config
 # beside its launch marker) and, for fix, GITDIR, WTGITDIR (the worktree's own git dir) and
-# BRANCH (its branch), all real paths. Rules are
+# WORKTREE_ROOT (where git discovers a worktree from a subfolder) and BRANCH (its branch),
+# all real paths. Rules are
 # last-match-wins, so the denials come after the allows.
 # read-only: writes only the CLI's transcripts, logs, history, the state Codex needs to
 # start, and RUNTIME. Never anything another, unsandboxed session loads or runs: config,
@@ -294,6 +295,10 @@ PROFILE
 (allow file-read-metadata (subpath (param "HOME")))
 (allow file-read*
   (subpath (param "WORKTREE"))
+  ; A launch from a monorepo component needs the root directory for getcwd and its gitfile
+  ; for Claude's repository trust lookup.
+  (literal (param "WORKTREE_ROOT"))
+  (literal (string-append (param "WORKTREE_ROOT") "/.git"))
   (subpath (param "GITDIR"))
   (subpath (param "AGENT"))
   ; Claude's settings file beside its folder (onboarding, folder trust); never writable.
@@ -1299,7 +1304,9 @@ if [ "$worker_mode" = fix ]; then
   if [ "$tool" = codex ]; then
     set -- "$@" -c 'sandbox_mode="danger-full-access"'
   else
-    set -- "$@" --settings '{"sandbox":{"enabled":false}}'
+    # Claude discovers the main checkout's private local settings from a worktree. The
+    # outer sandbox keeps those files unreadable to the worker.
+    set -- "$@" --setting-sources user,project --settings '{"sandbox":{"enabled":false}}'
   fi
 elif [ "$read_only_worker" = 1 ]; then
   # Seatbelt cannot nest. Use the outer policy for both the CLI and its child tools.
@@ -1417,6 +1424,9 @@ if [ -n "$worker_mode" ]; then
   worker_temp_checked "$worker_key" >/dev/null ||
     { echo "The $worker_label's temp folder is not where it should be: $worker_temp" >&2; exit 90; }
   worker_profile=$(worker_profile "$worker_mode") || exit $?
+  # tmux carries the profile with the launch arguments. Strip comment and blank lines
+  # so a guarded launch with a prompt file fits within tmux's command size limit.
+  worker_profile=$(printf '%s\n' "$worker_profile" | sed '/^[[:space:]]*;/d; /^[[:space:]]*$/d')
   # The profile hides ~/.ai-remote/todo-hub.conf. The worker's helpers (ai-todo-watch,
   # ai-todo-hook, which sources it) read a copy for this session: the URL, the computer id
   # and one token. It sits beside the launch marker, which workers can read but not write
@@ -1483,7 +1493,7 @@ if [ -n "$worker_mode" ]; then
   # commits go; never its hooks or config. read-only doesn't use it.
   # WTGITDIR: this worktree's own git dir (GITDIR/worktrees/<name>); BRANCH: its branch, the
   # only one the worker may move.
-  worker_gitdir=$worker_cwd worker_wtgitdir=$worker_cwd worker_branch=-
+  worker_gitdir=$worker_cwd worker_wtgitdir=$worker_cwd worker_root=$worker_cwd worker_branch=-
   if [ "$worker_mode" = fix ]; then
     worker_gitdir=$(git -C "$worker_cwd" rev-parse --git-common-dir 2>/dev/null) && [ -n "$worker_gitdir" ] ||
       { echo "A guarded worker needs a git worktree: $cwd" >&2; exit 93; }
@@ -1496,6 +1506,8 @@ if [ -n "$worker_mode" ]; then
       "$worker_gitdir"/worktrees/*) ;;
       *) echo "A guarded worker needs a linked git worktree (git worktree add): $cwd" >&2; exit 93 ;;
     esac
+    worker_root=$(git -C "$worker_cwd" rev-parse --show-toplevel 2>/dev/null) && [ -n "$worker_root" ] || exit 93
+    worker_root=$(cd "$worker_root" && pwd -P) || exit 93
     worker_branch=$(git -C "$worker_cwd" symbolic-ref --short -q HEAD) && [ -n "$worker_branch" ] ||
       { echo "A guarded worker's worktree must be on a branch: $cwd" >&2; exit 93; }
   fi
@@ -1503,6 +1515,7 @@ if [ -n "$worker_mode" ]; then
     -D "AGENT=$worker_agent_home" -D "RUNTIME=$worker_runtime_real" \
     -D "RUNTIME_KEY=$worker_key" -D "SESSION=$sid" -D "PROJECT=$worker_project" \
     -D "WORKTREE=$worker_cwd" -D "GITDIR=$worker_gitdir" -D "WTGITDIR=$worker_wtgitdir" \
+    -D "WORKTREE_ROOT=$worker_root" \
     -D "BRANCH=$worker_branch" -D "BACKEND=$worker_socket" \
     -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
     -D "HUB_CONF=$(cd "$worker_policy_dir" && pwd -P)/${worker_hub_conf##*/}" \
@@ -1638,6 +1651,17 @@ if [ -n "$worker_mode" ]; then
       transcript=$(find "${CLAUDE_CONFIG_DIR:-"$HOME/.claude"}/projects" -maxdepth 2 -name "$sid.jsonl" -print 2>/dev/null | head -n 1)
       if [ -n "$transcript" ] && grep -Eq '"type"[[:space:]]*:[[:space:]]*"user"' "$transcript"; then
         break
+      fi
+      if [ "$worker_mode" = fix ]; then
+        # A new worktree can need Claude's folder approval. Leave the guarded pane and
+        # its pending prompt available to the user rather than timing out and killing it.
+        worker_screen=$(tmux_cmd capture-pane -p -t "=$name:" 2>/dev/null || true)
+        case "$worker_screen" in
+          *"Quick safety check: Is this a project you created or one you trust?"*"Yes, I trust this folder"*)
+            mode=awaiting-trust
+            break
+            ;;
+        esac
       fi
     fi
     if [ "$(date +%s)" -ge "$startup_deadline" ]; then

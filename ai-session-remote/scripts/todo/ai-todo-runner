@@ -794,13 +794,21 @@ def start_run(hub, computer_id, due, folders):
             # Only the hub knows which watch runs are read-only (scrape-health), so every run
             # offered as one gets claude.
             body["tool"] = choose_tool(read_only_worker=bool(body.get("read_only_worker")))
-        started = hub.request("POST", "/api/runs/%s/start" % run["id"], body=body)
+        try:
+            started = hub.request("POST", "/api/runs/%s/start" % run["id"], body=body)
+        except HubError as error:
+            # The hub may have created the conversation before the reply was lost.
+            keep_worktree = transient_hub_error(error)
+            raise
+        # The conversation now points here. Let the usual sweep decide when the worktree
+        # is no longer needed, even if the agent fails to start.
+        keep_worktree = True
+        if not isinstance(started, dict) or not started.get("tmux_name"):
+            raise RuntimeError("the hub's start answer is empty")
         ensure_state()
         fd, prompt_file = tempfile.mkstemp(dir=STATE_DIR, prefix="prompt.")
         with os.fdopen(fd, "w") as f:
             f.write(started.get("prompt") or "")
-        if not isinstance(started, dict) or not started.get("tmux_name"):
-            raise RuntimeError("the hub's start answer is empty")
         sid = started.get("session_id") or "-"
         launch_tool = started.get("tool") or body.get("tool") or action.get("tool") or "claude"
         # Auto-approve only inside a scheduled git worktree, never in a folder used in place.
@@ -819,7 +827,6 @@ def start_run(hub, computer_id, due, folders):
             p = subprocess.run(argv, capture_output=True, text=True, timeout=OPEN_TIMEOUT, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             if launch_tool == "antigravity":
-                keep_worktree = True
                 raise RuntimeError(ANTIGRAVITY_NEEDS_RECONCILIATION +
                                    " The launch timed out. Check its pane before trying again.")
             # The conversation may be running in the worktree already: keep it. A research
@@ -828,13 +835,11 @@ def start_run(hub, computer_id, due, folders):
             if due.get("group"):
                 return "started %s in %s (ai-todo-open timed out; it may still be starting)" % (
                     started.get("tool") or action.get("tool"), tilde(path))
-            keep_worktree = True
             raise RuntimeError("ai-todo-open timed out; the worktree is kept")
         finally:
             if os.path.exists(prompt_file):
                 os.remove(prompt_file)
         if p.returncode == 98:
-            keep_worktree = True
             detail = (p.stderr or "").strip()
             raise RuntimeError(ANTIGRAVITY_NEEDS_RECONCILIATION + " " +
                                (detail or "Check the pane before trying again."))
@@ -855,7 +860,6 @@ def start_run(hub, computer_id, due, folders):
             except HubError as e:
                 log("session_report_failed", run=run["id"], error=e)
                 if launch_tool == "antigravity":
-                    keep_worktree = True
                     if transient_hub_error(e):
                         try:
                             queue_session_link(hub, computer_id, run["id"], route, words[1])
@@ -864,13 +868,14 @@ def start_run(hub, computer_id, due, folders):
                     raise RuntimeError(ANTIGRAVITY_NEEDS_RECONCILIATION +
                                        " The pane started, but Todo Hub did not confirm its session link.") from e
         elif launch_tool == "antigravity" and sid == "-":
-            keep_worktree = True
             raise RuntimeError(ANTIGRAVITY_NEEDS_RECONCILIATION +
                                " The host did not return a session link.")
-    except Exception as e:
-        if is_git and not keep_worktree and "timed out" not in str(e):
+    except Exception:
+        if is_git and not keep_worktree:
             workspace.remove({"folder": folder, "path": root, "branch": branch})
         raise
+    if started.get("guarded") and words == ["awaiting-trust"]:
+        return "Claude is waiting for folder approval in %s. Open the todo to review it." % tilde(path)
     return "started %s in %s" % (started.get("tool") or action.get("tool"), tilde(path))
 
 
