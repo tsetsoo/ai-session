@@ -5998,32 +5998,54 @@ unset AI_TODO_LIMITS_CACHE AI_TODO_LIMITS_RETRY_AFTER AI_TODO_HUB_CONF
 rm -f "$LCACHE" "${HOME}/.claude.json"
 pass "limits_shared_per_account: reuses the hub's reading, fetches only with the lease, reports windows and 429s, never sends the account id or a token"
 
-SID="11111111-2222-4333-8444-555555555555"
-OTHER="99999999-8888-4777-8666-000000000000"
-mkdir -p "${HOME}/.codex/sessions/2026/10/15" "${HOME}/.codex/sessions/2026/10/16"
-cat >"${HOME}/.codex/sessions/2026/10/15/rollout-2026-10-15T10-00-00-${SID}.jsonl" <<'EOF'
-{"timestamp":"2026-10-15T10:00:13.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1}},"rate_limits":{"primary":{"used_percent":10,"window_minutes":300,"resets_at":1791495755},"secondary":{"used_percent":50,"window_minutes":1440,"resets_at":1791495755}}}}
-{"timestamp":"2026-10-15T10:00:20.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":null}}
-EOF
-cat >"${HOME}/.codex/sessions/2026/10/16/rollout-2026-10-16T10-00-00-${OTHER}.jsonl" <<'EOF'
-{"timestamp":"2026-10-16T10:00:13.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":99,"window_minutes":10080,"resets_at":1791833135}}}}
-EOF
-"$LIMITS" --tool codex >"${SANDBOX}/limits-codex.out" 2>"${SANDBOX}/limits-codex.err" || fail "codex limits failed"
-python3 - "${SANDBOX}/limits-codex.out" <<'PY' || fail "newest codex snapshot: $(cat "${SANDBOX}/limits-codex.out")"
-import json, sys
-data = json.load(open(sys.argv[1]))
-kinds = [(w["kind"], w["used_percent"], w.get("resets_at")) for w in data["windows"]]
-assert kinds == [("weekly", 99.0, "2026-10-12T19:25:35Z")], kinds
+# No daemon or conversation is needed for an account reading.
+FAKE_QUOTA_CODEX="${SANDBOX}/bin/quota-codex"
+mkdir -p "${SANDBOX}/bin"
+cat >"$FAKE_QUOTA_CODEX" <<'PY'
+#!/usr/bin/env python3
+import json, os, sys, time
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli 0.163.0")
+    sys.exit(0)
+assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["method"] == "initialize":
+        print(json.dumps({"id": request["id"], "result": {}}), flush=True)
+    elif request["method"] == "account/rateLimits/read":
+        if os.environ.get("TEST_QUOTA_FAIL") == "1":
+            print(json.dumps({"id": request["id"], "error": {"code": -1}}), flush=True)
+            continue
+        print(json.dumps({"id": request["id"], "result": {
+            "rateLimits": {"limitId": "codex_other"},
+            "rateLimitsByLimitId": {"codex": {
+                "primary": {"usedPercent": 37, "windowDurationMins": 300, "resetsAt": int(time.time()) + 600},
+                "secondary": {"usedPercent": 22, "windowDurationMins": 10080, "resetsAt": int(time.time()) - 1},
+                "individualLimit": {"usedPercent": 9}
+            }}
+        }}), flush=True)
 PY
-"$LIMITS" --tool codex --session "$SID" >"${SANDBOX}/limits-codex-sid.out" 2>"${SANDBOX}/limits-codex-sid.err" \
-  || fail "codex session limits failed: $(cat "${SANDBOX}/limits-codex-sid.err")"
-python3 - "${SANDBOX}/limits-codex-sid.out" <<'PY' || fail "session codex snapshot: $(cat "${SANDBOX}/limits-codex-sid.out")"
+chmod +x "$FAKE_QUOTA_CODEX"
+codex_quota() {
+  AI_TODO_LIMITS_OFFLINE=0 AI_TODO_CODEX_BIN="$FAKE_QUOTA_CODEX" \
+    AI_TODO_CODEX_SOCKET="${SANDBOX}/missing-quota.sock" "$LIMITS" --tool codex "$@"
+}
+codex_quota --session no-rollout >"${SANDBOX}/limits-codex-live.out" || fail "Codex stdio quota failed"
+TEST_QUOTA_FAIL=1 codex_quota >"${SANDBOX}/limits-codex-cached.out" || fail "Codex account cache failed"
+python3 - "${SANDBOX}/limits-codex-live.out" "${SANDBOX}/limits-codex-cached.out" <<'PY' || fail "Codex quota and cache"
 import json, sys
-data = json.load(open(sys.argv[1]))
-kinds = [(w["kind"], w["used_percent"], w.get("resets_at")) for w in data["windows"]]
-assert kinds == [("5h", 10.0, "2026-10-08T21:42:35Z")], kinds
+live = json.load(open(sys.argv[1]))
+cached = json.load(open(sys.argv[2]))
+assert live["source"] == "account", live
+assert cached["source"] == "account_cache", cached
+assert cached["measured_at"] == live["measured_at"], (live, cached)
+assert cached["windows"] == live["windows"], (live, cached)
+assert [(w["kind"], w["used_percent"]) for w in live["windows"]] == [("5h", 37), ("monthly", 9)], live
 PY
-pass "limits_codex_windows_by_length: newest snapshot, session id wins, a 24h window is left out"
+status=0
+CODEX_HOME="${SANDBOX}/other-codex-home" TEST_QUOTA_FAIL=1 codex_quota >/dev/null 2>&1 || status=$?
+[[ $status -eq 75 ]] || fail "Codex used another home's account cache"
+pass "limits_codex_uses_account_rpc_over_stdio_and_falls_back_to_its_own_cache"
 
 mkdir -p "${HOME}/.cursor"
 printf '%s\n' "{\"accessToken\":\"${CURSOR_TOKEN}\",\"refreshToken\":\"cursor-refresh-should-not-leak\"}" >"${HOME}/.cursor/auth.json"

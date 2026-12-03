@@ -27,14 +27,22 @@ struct UsageLimitsBar: View {
     @Query(sort: \HostEntity.displayName) private var hosts: [HostEntity]
     @State private var limits: UsageLimits?
     @State private var unavailable = false
+    @State private var checkedAt = Date()
 
     var body: some View {
         VStack(spacing: 0) {
             if shows {
                 strip {
-                    if let windows = limits?.windows, !windows.isEmpty {
-                        chips(windows)
-                    } else if limits == nil, unavailable {
+                    if !visibleWindows.isEmpty {
+                        chips(visibleWindows)
+                        if unavailable || (tool == "codex" && limits?.source != "account") {
+                            Label("Last known", systemImage: "clock")
+                                .labelStyle(.iconOnly)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel(readingHelp)
+                                .help(readingHelp)
+                        }
+                    } else if unavailable {
                         Text("Limits unavailable")
                             .foregroundStyle(.secondary)
                             .help("Couldn't read this tool's usage limits on \(computer.name).")
@@ -58,8 +66,35 @@ struct UsageLimitsBar: View {
         return usage
     }
 
+    private var readingHelp: String {
+        var details = ""
+        if unavailable {
+            details = "The latest refresh failed."
+        } else if tool == "codex" {
+            switch limits?.source {
+            case "account": details = "Live Codex account quota."
+            case "account_cache": details = "Last successful Codex account reading."
+            default: details = "Last known quota from Codex conversation logs."
+            }
+        }
+        if let date = limits?.measuredAt {
+            let time = date.formatted(date: .abbreviated, time: .shortened)
+            details += details.isEmpty ? "Measured (time)." : " Measured (time)."
+        }
+        return details
+    }
+
+    private var visibleWindows: [UsageLimitWindow] {
+        guard let limits else { return [] }
+        if tool == "codex", unavailable, let measuredAt = limits.measuredAt,
+           checkedAt.timeIntervalSince(measuredAt) >= 3600 {
+            return []
+        }
+        return limits.activeWindows(at: checkedAt)
+    }
+
     private var shows: Bool {
-        !(limits?.windows.isEmpty ?? true) || (limits == nil && unavailable) || shownUsage != nil
+        !visibleWindows.isEmpty || unavailable || shownUsage != nil
     }
 
     /// Reloads when the chat's computer, tool, saved host, or polling gate changes.
@@ -70,11 +105,12 @@ struct UsageLimitsBar: View {
 
     private func chips(_ windows: [UsageLimitWindow]) -> some View {
         ForEach(windows) { window in
+            let help = [window.accessibilityText, readingHelp].filter { !$0.isEmpty }.joined(separator: ". ")
             Text("\(window.title) \(window.percentText)")
                 .foregroundStyle(window.isElevated ? DS.accent : Color.secondary)
                 .fontWeight(window.isHigh ? .semibold : .regular)
-                .help(window.accessibilityText)
-                .accessibilityLabel(window.accessibilityText)
+                .help(help)
+                .accessibilityLabel(help)
         }
     }
 
@@ -115,11 +151,13 @@ struct UsageLimitsBar: View {
             let config = try HostLookup.config(for: computer, in: hosts)
             let next = try await RemoteLimits.fetch(config: config, tool: tool, sessionId: sessionId)
             guard !Task.isCancelled else { return }
+            checkedAt = Date()
             limits = next
             unavailable = false
         } catch {
             // Keep the last reading. A dropped SSH call should not blank the strip.
             guard !Task.isCancelled else { return }
+            checkedAt = Date()
             unavailable = true
         }
     }

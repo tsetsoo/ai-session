@@ -5,10 +5,21 @@ import Foundation
 public struct UsageLimits: Equatable, Sendable {
     public var tool: String
     public var windows: [UsageLimitWindow]
+    public var source: String?
+    public var measuredAt: Date?
 
-    public init(tool: String, windows: [UsageLimitWindow]) {
+    public init(tool: String, windows: [UsageLimitWindow], source: String? = nil, measuredAt: Date? = nil) {
         self.tool = tool
         self.windows = windows
+        self.source = source
+        self.measuredAt = measuredAt
+    }
+
+    /// A reported percentage stops describing the current window at its reset.
+    public func activeWindows(at date: Date) -> [UsageLimitWindow] {
+        windows.filter { window in
+            window.resetsAt.map { $0 > date } ?? true
+        }
     }
 
     /// Decodes the script's JSON. Unknown window kinds are dropped. A body
@@ -26,7 +37,10 @@ public struct UsageLimits: Equatable, Sendable {
                 scope: window.scope.flatMap { $0.isEmpty ? nil : $0 }
             )
         }
-        return UsageLimits(tool: decoded.tool, windows: windows)
+        return UsageLimits(
+            tool: decoded.tool, windows: windows, source: decoded.source,
+            measuredAt: HubDates.date(from: decoded.measuredAt)
+        )
     }
 
     private static let allowedKinds: Set<String> = ["5h", "weekly", "monthly"]
@@ -34,6 +48,8 @@ public struct UsageLimits: Equatable, Sendable {
     private struct Payload: Decodable {
         var tool: String
         var windows: [Window]
+        var source: String?
+        var measuredAt: String?
 
         struct Window: Decodable {
             var kind: String

@@ -1210,6 +1210,7 @@ struct ConversationFrame: View {
                 polls: isFrontmost,
                 usage: todoUsage
             )
+            .id("\(target.computer.id)|\(target.computer.hostname)|\(target.computer.port)|\(target.computer.username)|\(target.tool)|\(target.sessionId ?? "")")
             .task(id: "\(todo.id)|\(isFrontmost)") {
                 guard isFrontmost else { return }
                 await pollTodoUsage()

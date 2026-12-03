@@ -27,6 +27,25 @@ final class UsageLimitsTests: XCTestCase {
         XCTAssertEqual(limits.windows[2].accessibilityText, "weekly opus limit, 90 percent used")
     }
 
+    func testActiveWindowsDropReadingsAtTheirReset() {
+        let reset = Date(timeIntervalSince1970: 100)
+        let hourly = UsageLimitWindow(kind: "5h", usedPercent: 99, resetsAt: reset)
+        let weekly = UsageLimitWindow(kind: "weekly", usedPercent: 35)
+        let limits = UsageLimits(tool: "codex", windows: [hourly, weekly])
+
+        XCTAssertEqual(limits.activeWindows(at: reset.addingTimeInterval(-1)), [hourly, weekly])
+        XCTAssertEqual(limits.activeWindows(at: reset), [weekly])
+    }
+
+    func testCodexReadingSourceIsOptionalForOlderHelpers() throws {
+        let reading = try UsageLimits.parse(
+            #"{"tool":"codex","windows":[],"source":"account","measured_at":"1970-01-01T00:01:40Z"}"#
+        )
+        XCTAssertEqual(reading.source, "account")
+        XCTAssertEqual(reading.measuredAt, Date(timeIntervalSince1970: 100))
+        XCTAssertNil(try UsageLimits.parse(#"{"tool":"codex","windows":[]}"#).source)
+    }
+
     func testParseRejectsABodyThatIsNotLimits() {
         XCTAssertThrowsError(try UsageLimits.parse("[]"))
     }
