@@ -1086,10 +1086,16 @@ fn set_status_for_computer(
     });
     let fresh = pause.filter(|_| !repeat);
     let prompt_id = req.prompt_id.as_deref().filter(|id| !id.is_empty() && id.len() <= 128);
+    // `reviewed` means the user has seen this turn's result. A change within the same turn
+    // (Claude compacting an idle conversation on its own, a resumed tool reporting unknown)
+    // isn't a new result; a new turn or a question for the user is. Without turn identity
+    // every change counts, as before.
     tx.execute(
         "UPDATE conversations SET
          status_revision = status_revision + CASE WHEN status != ?1 OR (?1 = 'waiting' AND (status_message IS NOT ?2 OR status_prompt_id IS NOT ?12)) OR ?7 THEN 1 ELSE 0 END,
-         reviewed = CASE WHEN status != ?1 OR ?7 THEN 0 ELSE reviewed END,
+         reviewed = CASE WHEN ?7 THEN 0 WHEN status = ?1 THEN reviewed
+                         WHEN ?1 != 'waiting' AND ?6 IS NOT NULL AND status_turn_ns = ?6 THEN reviewed
+                         ELSE 0 END,
          status_updated_at = CASE WHEN status != ?1 OR status_message IS NOT ?2 OR ?7 THEN datetime('now') ELSE status_updated_at END,
          status_prompt_id = CASE WHEN ?1 = 'waiting' THEN ?12 ELSE NULL END,
          status = ?1, status_message = ?2, status_event_ns = COALESCE(?5, status_event_ns),
@@ -3365,6 +3371,48 @@ mod tests {
             let repeated = load_conversation_by_id(&conn, &conv.id).unwrap().unwrap();
             assert!(repeated.reviewed);
             assert_eq!(repeated.status_revision, next.status_revision);
+        }
+    }
+
+    #[test]
+    fn a_status_blip_within_the_reviewed_turn_keeps_it_reviewed() {
+        // Claude compacts an idle conversation on its own about an hour after the turn
+        // (busy, then idle, no new prompt); a resumed tool reports unknown, then idle.
+        // Neither is a new result, so neither puts it back in To review.
+        for tool in ["claude", "codex"] {
+            for blip in [ConversationStatus::Busy, ConversationStatus::Unknown] {
+                let (_db, pool) = pool();
+                let conn = pool.get().unwrap();
+                seed(&conn);
+                let conv = open_conversation_db(&conn, TODO, tool, None, false).unwrap();
+                set_session_on(&conn, &conv.id, "blip", None, None).unwrap();
+                let event = |status, at, turn| ConversationStatusRequest {
+                    status, event_timestamp_ns: Some(at), turn_started_ns: Some(turn), ..Default::default()
+                };
+                set_status_db(&conn, tool, "blip", &event(ConversationStatus::Busy, 100, 100)).unwrap();
+                set_status_db(&conn, tool, "blip", &event(ConversationStatus::Idle, 200, 100)).unwrap();
+                let done = load_conversation_by_id(&conn, &conv.id).unwrap().unwrap();
+                assert!(review_conversation(&conn, &conv.id, done.status_revision).unwrap().reviewed);
+
+                set_status_db(&conn, tool, "blip", &event(blip, 300, 100)).unwrap();
+                set_status_db(&conn, tool, "blip", &event(ConversationStatus::Idle, 400, 100)).unwrap();
+                let after = load_conversation_by_id(&conn, &conv.id).unwrap().unwrap();
+                assert!(after.reviewed, "{tool} {blip:?} within the same turn must stay reviewed");
+                assert_eq!(after.status, ConversationStatus::Idle);
+                assert_eq!(after.status_revision, done.status_revision + 2);
+
+                // A question for the user in that turn is something new to look at.
+                set_status_db(&conn, tool, "blip", &event(ConversationStatus::Waiting, 500, 100)).unwrap();
+                set_status_db(&conn, tool, "blip", &event(ConversationStatus::Idle, 600, 100)).unwrap();
+                let asked = load_conversation_by_id(&conn, &conv.id).unwrap().unwrap();
+                assert!(!asked.reviewed, "{tool}: waiting re-arms review");
+                assert!(review_conversation(&conn, &conv.id, asked.status_revision).unwrap().reviewed);
+
+                // The next prompt is a new result.
+                set_status_db(&conn, tool, "blip", &event(ConversationStatus::Busy, 700, 700)).unwrap();
+                set_status_db(&conn, tool, "blip", &event(ConversationStatus::Idle, 800, 700)).unwrap();
+                assert!(!load_conversation_by_id(&conn, &conv.id).unwrap().unwrap().reviewed, "{tool}: a new turn re-arms review");
+            }
         }
     }
 
