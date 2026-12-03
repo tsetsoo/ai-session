@@ -48,6 +48,13 @@ for revision in "$@"; do
   for source in TodoHub/TodoHubModels.swift TodoHub/ProjectModels.swift TodoHub/MCPServers.swift Push/ApsEnvironment.swift; do
     git -C "$root" show "$revision:$prefix/$source" > "$scratch/${source##*/}"
   done
+  # Helpers the models use in newer clients (SafeLink: links checked before they open).
+  rm -f "$scratch/SafeLink.swift"
+  for source in Board/SafeLink.swift; do
+    if git -C "$root" cat-file -e "$revision:$prefix/$source" 2>/dev/null; then
+      git -C "$root" show "$revision:$prefix/$source" > "$scratch/${source##*/}"
+    fi
+  done
   swiftc -module-cache-path "$scratch/modules" "$scratch/"*.swift -o "$scratch/check"
   "$scratch/check" "$scratch/responses"
   echo "Hub responses match the Mac app at $revision"
