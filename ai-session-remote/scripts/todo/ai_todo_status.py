@@ -867,15 +867,25 @@ PRUNE_SETTLED_NS = 7 * 24 * 3600 * 1_000_000_000
 def retry_pending(budget=None, respect_backoff=False):
     result = {"delivered": 0, "pending": 0}
     deadline = time.monotonic() + budget if budget is not None else float("inf")
-    for path in sorted(root().glob("*.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True):
-        if time.monotonic() >= deadline:
-            break
+    queue = []
+    for path in root().glob("*.json"):
         if path.name in ("runtime.json", "health.json", "delivery.json", "claude-runtime.json", "claude-health.json"):
             continue
+        preview = read_json(path, {}).get("body", {})
+        if not isinstance(preview, dict):
+            preview = {}
+        # A burst of periodic idle reports must not use the whole delivery budget
+        # before a question or approval gets its first attempt.
+        try:
+            queue.append((preview.get("status") == "waiting", path.stat().st_mtime_ns, path, preview))
+        except FileNotFoundError:
+            continue
+    for _, _, path, preview in sorted(queue, reverse=True):
+        if time.monotonic() >= deadline:
+            break
         try:
             # Codex's existing filenames stay compatible; Claude gets its own namespace.
-            preview = read_json(path, {}).get("body", {})
-            tool = preview.get("tool", "codex") if isinstance(preview, dict) else "codex"
+            tool = preview.get("tool", "codex")
             sid = path.stem.removeprefix(tool + ".") if tool in ("claude", "antigravity") else path.stem
             with session_lock(sid, blocking=False, tool=tool) as locked:
                 record = read_json(path, {})
@@ -1012,6 +1022,7 @@ class RuntimeSocket:
         self.loaded = list(loaded)
         result = {}
         self.approvals_reviewers = {}
+        self.automatic_approvals = set()
         configs = {}
         for sid in loaded:
             try:
@@ -1041,6 +1052,9 @@ class RuntimeSocket:
             state = runtime_status(raw_status, reviewer)
             if state:
                 result[sid] = state
+                if (state[0] == "busy" and reviewer in ("auto_review", "guardian_subagent")
+                        and "waitingOnApproval" in raw_status.get("activeFlags", [])):
+                    self.automatic_approvals.add(sid)
         return result
 
 
@@ -1608,6 +1622,23 @@ def terminal(name, cwd, args):
     os.execv(client_args[0], client_args)
 
 
+def codex_terminal_approval(name):
+    """Confirm a human-facing Codex approval in the visible pane, without sending keys."""
+    from ai_todo_resume import capture, question_card, styled
+
+    screen = capture(name)
+    if not screen:
+        return False
+    lines = [styled(line)[0] for line in screen]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    footer = "press enter to confirm or esc to cancel"
+    for rows in range(1, min(3, len(lines)) + 1):
+        if " ".join(" ".join(lines[-rows:]).lower().split()) == footer:
+            return question_card(lines[:-rows] + [footer])
+    return False
+
+
 class RuntimePool:
     """Observe the shared daemon plus app terminals with their own MCP settings."""
     def __init__(self):
@@ -1645,19 +1676,33 @@ class RuntimePool:
         result = {}
         self.approvals_reviewers = {}
         connected = 0
-        for path in sorted(paths):
+        terminals = None
+        # A terminal backend and the shared runtime can both know a thread. Prefer the
+        # terminal backend when both are active, and never replace live work with idle.
+        for path in sorted(paths, key=lambda path: (path != socket_path(), path)):
             try:
                 if path not in self.clients:
                     self.clients[path] = RuntimeSocket(path)
-                states = self.clients[path].states()
+                client = self.clients[path]
+                states = client.states()
                 if path != socket_path():
-                    self.keep_auto_review(path, getattr(self.clients[path], "loaded", []))
-                # If multiple runtimes know a thread, its routing must match the
-                # same runtime whose state wins, including unknown routing.
-                for sid in states:
-                    self.approvals_reviewers.pop(sid, None)
-                result.update(states)
-                self.approvals_reviewers.update(getattr(self.clients[path], "approvals_reviewers", {}))
+                    self.keep_auto_review(path, getattr(client, "loaded", []))
+                    active = [sid for sid, state in states.items() if state[0] != "idle"]
+                    if len(active) == 1 and active[0] in getattr(client, "automatic_approvals", ()):
+                        if terminals is None:
+                            terminals = {terminal_socket(name): name for name in tmux_sessions() or ()}
+                        name = terminals.get(path)
+                        if name and codex_terminal_approval(name):
+                            states[active[0]] = ("waiting", "Codex needs approval")
+                reviewers = getattr(client, "approvals_reviewers", {})
+                for sid, state in states.items():
+                    if state[0] == "idle" and result.get(sid, ("idle",))[0] != "idle":
+                        continue
+                    result[sid] = state
+                    if sid in reviewers:
+                        self.approvals_reviewers[sid] = reviewers[sid]
+                    else:
+                        self.approvals_reviewers.pop(sid, None)
                 connected += 1
             except (OSError, ValueError, EOFError, TimeoutError):
                 client = self.clients.pop(path, None)

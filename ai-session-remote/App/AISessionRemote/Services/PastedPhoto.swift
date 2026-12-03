@@ -1,6 +1,6 @@
-#if os(iOS)
 import AISessionCore
 import Observation
+#if os(iOS)
 import UIKit
 
 /// A photo from an item provider, read, scaled and encoded away from the main thread, then copied
@@ -14,7 +14,7 @@ struct PastedPhoto: @unchecked Sendable {
     /// The clipboard's photo, if it has one. With `textWins` a clipboard that also holds text
     /// gives nil, so the text pastes: the terminal's choice, where text is the usual paste.
     /// The chat lets the photo win (Safari's Copy Image adds the link as text).
-    static func fromClipboard(textWins: Bool) -> PastedPhoto? {
+    static func fromClipboard(textWins: Bool = true) -> PastedPhoto? {
         let board = UIPasteboard.general
         guard board.hasImages, !(textWins && board.hasStrings) else { return nil }
         guard let provider = board.itemProviders.first(where: { $0.canLoadObject(ofClass: UIImage.self) }) else {
@@ -60,6 +60,33 @@ struct PastedPhoto: @unchecked Sendable {
         return resized.jpegData(compressionQuality: 0.85)
     }
 }
+#else
+import AppKit
+
+struct PastedPhoto: Sendable {
+    enum Unreadable: Error { case photo }
+
+    private let data: Data
+    private let type: NSPasteboard.PasteboardType
+
+    static func fromClipboard(board: NSPasteboard = .general) -> PastedPhoto? {
+        guard let type = board.availableType(from: [.png, .tiff]), let data = board.data(forType: type) else {
+            return nil
+        }
+        return PastedPhoto(data: data, type: type)
+    }
+
+    func upload(config: HostConnectionConfig) async throws -> String {
+        let png = await Task.detached(priority: .userInitiated) { () -> Data? in
+            if type == .png { return data }
+            return NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+        }.value
+        guard let png else { throw Unreadable.photo }
+        let name = "\(UUID().uuidString.lowercased()).png"
+        return try await PhotoUpload.upload(png, name: name, config: config, ssh: NIOSSHClient())
+    }
+}
+#endif
 
 /// Pasted photos on their way to one computer, and what to show about them. Several can upload
 /// at once. A failure shows for a few seconds, ahead of "Uploading…", so it is never hidden by
@@ -133,4 +160,3 @@ final class PhotoUploads {
         }
     }
 }
-#endif

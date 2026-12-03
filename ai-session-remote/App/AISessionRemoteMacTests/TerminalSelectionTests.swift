@@ -41,6 +41,30 @@ final class TerminalSelectionTests: XCTestCase {
                        TerminalPaste.start + Array(command.utf8) + TerminalPaste.end)
     }
 
+    func testTerminalPasteRecognizesClipboardImageWithAccompanyingText() throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("ai-photo-paste-\(UUID())"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("https://example.com/image.png", forType: .string)
+        XCTAssertNil(PastedPhoto.fromClipboard(board: board))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        bitmap.setColor(.red, atX: 0, y: 0)
+        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+            let format: NSBitmapImageRep.FileType = type == .png ? .png : .tiff
+            let data = try XCTUnwrap(bitmap.representation(using: format, properties: [:]))
+            let item = NSPasteboardItem()
+            item.setData(data, forType: type)
+            item.setString("https://example.com/image.png", forType: .string)
+            board.clearContents()
+            XCTAssertTrue(board.writeObjects([item]))
+            XCTAssertNotNil(PastedPhoto.fromClipboard(board: board))
+        }
+    }
+
     func testClaudeRenderedCommandCopiesSavedSourceWithNoLayoutNewlines() throws {
         let view = LocalClipboardTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
         let command = "printf '%s' 'hello  world'"
