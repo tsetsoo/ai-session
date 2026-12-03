@@ -815,37 +815,61 @@ verify_codex_session() {
   check_codex_session "$actual"
 }
 
-# The todo's own Codex window can move to another thread: Codex's agent command center
-# (Left on an empty prompt), /new, /resume or /fork. Opening the todo then showed that
-# thread, or stopped with exit 97. When the window is a Codex TUI on this session's backend
-# (`--remote`), stop it so the todo's thread is resumed below in a new window. The other
-# thread stays in Codex's history, and the backend keeps running a turn it is in.
-# Prints the other thread's id when the window was replaced.
-replace_drifted_codex_window() {
+# The todo's own Codex window can move to another thread: /clear and /new start one, /resume
+# and the agent command center switch to one. The thread it shows is the one in use, so the
+# todo follows it: the hub link moves to that thread and nothing is stopped. The window's
+# thread is the one its process holds the lock of (a direct launch), else the one its footer
+# names (`ai-todo-status shown`). Unknown (an approval prompt hides the footer, a new thread
+# has no name yet): nothing changes. The hub refuses a thread linked to another todo.
+show_client_notice() { # <message>: 8 s in the session's tmux client once one attaches (10 s at most)
+  message=$(printf '%s' "$1" | sed 's/#/##/g')
+  (
+    set +eu
+    tries=0
+    while [ "$tries" -lt 50 ]; do
+      client=$(tmux_cmd list-clients -t "=$name" -F '#{client_name}' 2>/dev/null | head -n 1)
+      if [ -n "$client" ]; then
+        tmux_cmd display-message -c "$client" -d 8000 "$message" || tmux_cmd display-message -c "$client" "$message"
+        exit 0
+      fi
+      tries=$((tries + 1))
+      sleep 0.2
+    done
+  ) </dev/null >/dev/null 2>&1 &
+}
+hub_relink() { # <from id> <to id>: 0 when the hub moved this conversation's link
+  conf=${AI_TODO_HUB_CONF:-$HOME/.ai-remote/todo-hub.conf}
+  [ -r "$conf" ] || return 1
+  (
+    set +eu
+    TODO_HUB_URL= TODO_API_TOKEN= TODO_HELPER_API_TOKEN=
+    # shellcheck source=/dev/null
+    . "$conf" 2>/dev/null || exit 1
+    token=${TODO_HELPER_API_TOKEN:-$TODO_API_TOKEN}
+    [ -n "$TODO_HUB_URL" ] && [ -n "$token" ] || exit 1
+    hub() { # <method> <path> <body>: the token through curl's config on stdin, never in ps
+      printf 'header = "Authorization: Bearer %s"\n' "$token" \
+        | curl -s --connect-timeout 2 --max-time 4 -K - -X "$1" -H 'Content-Type: application/json' \
+          --data-binary "$3" -w '\n%{http_code}' "${TODO_HUB_URL%/}$2"
+    }
+    found=$(hub POST /api/conversations/resume "$(printf '{"tool":"codex","session_id":"%s","action":"state"}' "$1")")
+    [ "$(printf '%s\n' "$found" | tail -n 1)" = 200 ] || exit 1
+    id=$(printf '%s\n' "$found" | sed -n 's/.*"conversation_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p' | head -n 1)
+    [ -n "$id" ] || exit 1
+    moved=$(hub PUT "/api/conversations/$id/session" \
+      "$(printf '{"session_id":"%s","expected_session_id":"%s"}' "$2" "$1")" | tail -n 1)
+    [ "$moved" = 204 ] || [ "$moved" = 200 ]
+  ) </dev/null >/dev/null 2>&1
+}
+follow_moved_codex_window() {
   [ "$tool" = codex ] || return 1
-  shown=$(pane_lock_id)
-  if [ -z "$shown" ] && [ -x "$launch_bin" ]; then
-    shown=$("$launch_bin" loaded "$name" 2>/dev/null | LC_ALL=C grep -Ex "$uuid_re" | LC_ALL=C sort -u)
+  current=$(pane_lock_id)
+  if [ -z "$current" ] && [ -x "$launch_bin" ]; then
+    current=$("$launch_bin" shown "$name" 2>/dev/null | LC_ALL=C grep -Ex "$uuid_re" | head -n 1) || current=
   fi
-  [ -n "$shown" ] || return 1
-  # The todo's thread is loaded (maybe beside others): nothing shows it moved away.
-  printf '%s\n' "$shown" | LC_ALL=C grep -qxF "$sid" && return 1
-  pane_pid=$(tmux_cmd list-panes -t "=$name:" -F '#{pane_pid}' 2>/dev/null | head -n 1)
-  case "$pane_pid" in ""|*[!0-9]*) return 1 ;; esac
-  pane_command=$(ps -p "$pane_pid" -o command= 2>/dev/null) || return 1
-  case "$pane_command" in
-    *codex" "*"--remote unix://"*) ;;
-    *) return 1 ;;  # an older direct launch: its own turn would die with it
-  esac
-  # A Codex TUI ignores SIGTERM and SIGHUP (0.173); its backend is a separate process.
-  kill -KILL "$pane_pid" 2>/dev/null || true
-  tries=0
-  while kill -0 "$pane_pid" 2>/dev/null && [ "$tries" -lt 30 ]; do
-    tries=$((tries + 1))
-    sleep 0.1
-  done
-  tmux_cmd kill-session -t "=$name" 2>/dev/null || true
-  printf '%s\n' "$shown" | head -n 1
+  [ -n "$current" ] && [ "$current" != "$sid" ] || return 1
+  hub_relink "$sid" "$current" || return 1
+  printf '%s\n' "$current"
 }
 
 check_codex_session() {
@@ -895,7 +919,6 @@ save_launch() { # <session id>
   "$launch_bin" "$@" </dev/null >/dev/null 2>&1 || true
 }
 resume_words=
-drift_notice=
 
 # The threads this session's own ai-todo-status backend has loaded that were not in
 # $loaded_before, one per line. A fresh TUI's thread is loaded there at startup.
@@ -1013,8 +1036,10 @@ if { [ "$tool" != antigravity ] || [ "$fresh" = 0 ]; } && tmux_cmd has-session -
   # attach, and every later open would do the same. Replace it.
   if [ "$fresh" = 1 ]; then
     tmux_cmd kill-session -t "=$name" 2>/dev/null || true
-  elif other_thread=$(replace_drifted_codex_window); then
-    drift_notice="This window had moved to another Codex conversation ($other_thread). This todo's conversation is open again; the other one is still in Codex's history."
+  elif followed=$(follow_moved_codex_window); then
+    show_client_notice "This todo now follows the Codex conversation open in its window ($followed, after /clear, /new or a switch). The earlier one is still in Codex's history."
+    sid=$followed
+    attach attach
   else
     verify_codex_session
     if [ "$tool" = antigravity ]; then
@@ -1332,8 +1357,8 @@ report_mcp() { # <session id>
 # session's tmux client for 8 s too: in the background, once a client is attached (10 s at
 # most), and a failure is ignored. `#` is doubled so tmux doesn't read it as a format.
 show_mcp_warnings() {
-  [ -n "$mcp_warnings$drift_notice" ] || return 0
-  message=$(printf '%s' "${drift_notice}${drift_notice:+${mcp_warnings:+ }}$mcp_warnings" | sed 's/#/##/g')
+  [ -n "$mcp_warnings" ] || return 0
+  message=$(printf '%s' "$mcp_warnings" | sed 's/#/##/g')
   (
     set +eu
     tries=0

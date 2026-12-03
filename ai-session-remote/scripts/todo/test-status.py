@@ -669,6 +669,57 @@ class StatusTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "could not verify"):
             decide(True, False, False, False)
 
+    def test_shown_thread_is_matched_from_the_wrapped_footer(self):
+        names = {"t-model": "Model and effort selection", "t-mac": "Fix MacBook Pro todo removal",
+                 "t-new": None}
+        class Client:
+            def __init__(self, path, timeout=2, experimental=False):
+                pass
+            def call(self, method, params):
+                if method == "thread/loaded/list":
+                    return {"data": list(names)}
+                return {"thread": {"name": names[params["threadId"]]}}
+            def close(self):
+                pass
+        footer = ["› Ask Codex to do anything",
+                  "GPT-6.2-Sol low · /Users/me/.ai-remote/worktrees/89fdb36c-131c-",
+                  "4bbb-ac83/28bda458 · Model and effort",
+                  "selection",
+                  "← for agents · ? for shortcuts      ⚠ 2 warnings · f2 to view"]
+        with patch.object(status, "RuntimeSocket", Client):
+            self.assertEqual(status.shown_thread("s", footer), "t-model")
+            names["t-model"] = "Fix MacBook Pro todo removal"  # two threads, one name
+            self.assertIsNone(status.shown_thread("s", footer[:2] + ["4bbb · Fix MacBook Pro todo removal", footer[-1]]))
+            names["t-model"] = "Model and effort selection"
+            # An approval prompt hides the footer.
+            self.assertIsNone(status.shown_thread("s", ["› 1. Yes, proceed (y)", "Press enter to confirm or esc to cancel"]))
+            # A new thread with no name yet.
+            self.assertIsNone(status.shown_thread("s", ["GPT-6.2-Sol low · /w", "← for agents · ? for shortcuts"]))
+
+    def test_threads_without_turns_in_a_conversation_backend_get_auto_review_once(self):
+        calls = []
+        own = status.root() / "r" / "own.json"
+        worker = status.root() / "r" / "worker.json"
+        status.atomic_json(own, {"pid": 1})
+        status.atomic_json(worker, {"pid": 2, "read_only_worker": True})
+        class Client:
+            def __init__(self, path, timeout=2, experimental=False):
+                self.path, self.experimental = path, experimental
+            def call(self, method, params):
+                calls.append((self.path.stem, self.experimental, method, params))
+                return {}
+            def close(self):
+                pass
+        reviewers = {"new-thread": None, "used-thread": "user"}
+        pool = status.RuntimePool()
+        with patch.object(status, "RuntimeSocket", Client), \
+                patch.object(status, "codex_approvals_reviewer", side_effect=reviewers.get):
+            pool.keep_auto_review(own.with_suffix(".sock"), ["new-thread", "used-thread"])
+            pool.keep_auto_review(own.with_suffix(".sock"), ["new-thread", "used-thread"])
+            pool.keep_auto_review(worker.with_suffix(".sock"), ["new-thread"])
+        self.assertEqual(calls, [("own", True, "thread/settings/update",
+                                  {"threadId": "new-thread", "approvalsReviewer": "auto_review"})])
+
     def test_terminal_opens_on_a_busy_backend_but_never_crosses_worker_modes(self):
         name, cwd = "ai/codex/todo-busy", str(self.home)
         class Busy:

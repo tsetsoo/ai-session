@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Maintain Claude/Codex status: watch | publish [--time NS] | retry | codex-path | claude-path | ensure-runtime | doctor | report | launch save|resume-args|show … | restart NAME ID TOOL [--force] [--chrome on|off|default] [--search on|off] [--reopen CWD [--mcp NAMES] [--worktree FOLDER BRANCH]] | close-unused [--dry-run] | upgrade claude|codex|cursor|antigravity | writer NAME ID | reap | loaded NAME | resume TOOL ID.
+"""Maintain Claude/Codex status: watch | publish [--time NS] | retry | codex-path | claude-path | ensure-runtime | doctor | report | launch save|resume-args|show … | restart NAME ID TOOL [--force] [--chrome on|off|default] [--search on|off] [--reopen CWD [--mcp NAMES] [--worktree FOLDER BRANCH]] | close-unused [--dry-run] | upgrade claude|codex|cursor|antigravity | writer NAME ID | reap | loaded NAME | shown NAME | resume TOOL ID.
 
 resume TOOL ID  the app's one-tap Resume for a conversation paused by a usage limit: check it
                 (no question card, nothing typed, the limit has reset), take the hub's lease
                 and type the resume message into its tmux session. Prints JSON; exit 0 when
                 typed, 75 when not now ({"resumed": false, "reason": ...}).
+
+shown NAME      the thread the session's Codex window shows, matched from its footer; exit 1
+                when it can't be told (ai-todo-open moves the todo's link to it).
 
 takeover NAME ID  explicitly confirmed Codex takeover: stop other Codex backends holding
                   this conversation and retry its read-only terminal. May interrupt other
@@ -16,7 +19,7 @@ import subprocess
 import sys
 import time
 
-from ai_todo_status import find_codex, find_claude, ClaudeRuntime, publish, read_json, retry_pending, root, RuntimeSocket, RuntimePool, socket_path, terminal, watch, writer_conflict, reap_backends, terminal_threads
+from ai_todo_status import find_codex, find_claude, ClaudeRuntime, publish, read_json, retry_pending, root, RuntimeSocket, RuntimePool, socket_path, terminal, watch, writer_conflict, reap_backends, terminal_threads, shown_thread
 
 
 def main(args):
@@ -33,6 +36,12 @@ def main(args):
     elif args[:1] == ["loaded"] and len(args) == 2:
         for sid in terminal_threads(args[1]):
             print(sid)
+    elif args[:1] == ["shown"] and len(args) == 2:
+        # The thread a session's Codex window shows (ai-todo-open follows it); 1 when unknown.
+        shown = shown_thread(args[1])
+        if not shown:
+            return 1
+        print(shown)
     elif args[:1] == ["resume"] and len(args) == 3 and args[1] in ("claude", "codex"):
         import ai_todo_resume
         code, result = ai_todo_resume.resume_now(args[1], args[2])

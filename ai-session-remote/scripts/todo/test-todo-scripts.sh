@@ -751,51 +751,71 @@ out="$(env -u AI_TODO_CODEX_BIN AI_TODO_STATUS_BIN="${SANDBOX}/fake-backend-stat
 tmux -L "$SOCK" kill-session -t "=ai/codex/todo-own" 2>/dev/null || true
 pass "a fresh Codex with its own backend is the thread that backend loaded, not another Codex's new one"
 
-# The todo's own window moved to another thread (Codex's agent command center, /new):
-# opening the todo replaces that window and resumes the todo's thread. A Codex TUI ignores
-# SIGTERM and SIGHUP, so the fake does too.
+# The todo's own window moved to another thread (/clear, /new, a switch): opening the todo
+# follows it. The hub link moves to the thread the window shows and nothing is stopped.
 DRIFT_OTHER=01a1dddd-0000-7000-8000-00000000d0d0
 DRIFT_DIR="${SANDBOX}/drift"
-mkdir -p "$DRIFT_DIR/old" "$DRIFT_DIR/new"
-cat >"$DRIFT_DIR/old/codex" <<'EOF'
-#!/bin/sh
-trap '' TERM HUP
-while :; do sleep 1; done
-EOF
-cat >"$DRIFT_DIR/new/codex" <<EOF
-#!/bin/sh
-printf '%s\n' "\$*" >"$DRIFT_DIR/new.args"
-exec sleep 300
-EOF
+mkdir -p "$DRIFT_DIR"
+DRIFT_HUB_LOG="${DRIFT_DIR}/hub.log"
+DRIFT_HUB_PORT="${DRIFT_DIR}/hub.port"
+python3 - "$DRIFT_HUB_PORT" "$DRIFT_HUB_LOG" "$X_RUN" <<'PY' &
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port_path, log_path, linked = sys.argv[1:4]
+class Hub(BaseHTTPRequestHandler):
+    def answer(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        with open(log_path, "a") as log:
+            log.write("%s %s %s %s\n" % (self.command, self.path, self.headers.get("Authorization"), body))
+        if self.path == "/api/conversations/resume" and json.loads(body).get("session_id") == linked:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"conversation_id": "conv-drift", "tmux_name": "x"}).encode())
+        elif self.path == "/api/conversations/conv-drift/session":
+            self.send_response(204)
+            self.end_headers()
+        else:
+            self.send_response(404)
+            self.end_headers()
+    do_POST = do_PUT = answer
+    def log_message(self, *args):
+        pass
+server = HTTPServer(("127.0.0.1", 0), Hub)
+open(port_path, "w").write(str(server.server_port))
+server.serve_forever()
+PY
+EXTRA_PIDS="$EXTRA_PIDS $!"
+for _ in $(seq 1 50); do [[ -s "$DRIFT_HUB_PORT" ]] && break; sleep 0.1; done
+DRIFT_CONF="${DRIFT_DIR}/hub.conf"
+printf "TODO_HUB_URL='http://127.0.0.1:%s'\nTODO_HELPER_API_TOKEN='helper-secret'\n" "$(cat "$DRIFT_HUB_PORT")" >"$DRIFT_CONF"
 cat >"${SANDBOX}/fake-drift-status" <<EOF
 #!/bin/sh
 case "\$1" in
-  codex-path) echo "$DRIFT_DIR/new/codex" ;;
-  terminal) shift 3; exec "\$@" ;;
-  loaded) [ -e "$DRIFT_DIR/new.args" ] && echo "$X_RUN" || echo "$DRIFT_OTHER" ;;
+  shown) [ -e "$DRIFT_DIR/unknown" ] && exit 1; echo "$DRIFT_OTHER" ;;
+  loaded) echo "$DRIFT_OTHER" ;;
 esac
 EOF
-chmod +x "$DRIFT_DIR/old/codex" "$DRIFT_DIR/new/codex" "${SANDBOX}/fake-drift-status"
-tmux -L "$SOCK" new-session -d -s ai/codex/todo-drift -- "$DRIFT_DIR/old/codex" --remote unix:///drift.sock --cd /w
-sleep 0.3
-drift_pid=$(tmux -L "$SOCK" list-panes -t "=ai/codex/todo-drift:" -F '#{pane_pid}')
-out="$(env -u AI_TODO_CODEX_BIN AI_TODO_STATUS_BIN="${SANDBOX}/fake-drift-status" AI_TODO_OPEN_DETACH=1 \
-  "$OPEN" "ai/codex/todo-drift" '~/programming' "$X_RUN" codex 2>"$DRIFT_DIR/err")" || fail "opening a drifted window failed: $(cat "$DRIFT_DIR/err")"
-[[ "$out" == resumed ]] || fail "a drifted window printed '$out'"
-kill -0 "$drift_pid" 2>/dev/null && fail "the window showing another thread was not stopped"
-for _ in $(seq 1 30); do [[ -e "$DRIFT_DIR/new.args" ]] && break; sleep 0.1; done
-grep -q -- "resume $X_RUN" "$DRIFT_DIR/new.args" 2>/dev/null || fail "the todo's thread was not resumed: $(cat "$DRIFT_DIR/new.args" 2>/dev/null)"
-tmux -L "$SOCK" kill-session -t "=ai/codex/todo-drift" 2>/dev/null || true
-# Not a Codex window on the backend (an older direct launch): left alone, exit 97 as before.
+chmod +x "${SANDBOX}/fake-drift-status"
 tmux -L "$SOCK" new-session -d -s ai/codex/todo-drift -- sleep 300
-rm -f "$DRIFT_DIR/new.args"
+drift_pid=$(tmux -L "$SOCK" list-panes -t "=ai/codex/todo-drift:" -F '#{pane_pid}')
+out="$(AI_TODO_HUB_CONF="$DRIFT_CONF" AI_TODO_STATUS_BIN="${SANDBOX}/fake-drift-status" AI_TODO_OPEN_DETACH=1 \
+  "$OPEN" "ai/codex/todo-drift" '~/programming' "$X_RUN" codex 2>"$DRIFT_DIR/err")" || fail "opening a moved window failed: $(cat "$DRIFT_DIR/err")"
+[[ "$out" == attach ]] || fail "a moved window printed '$out'"
+kill -0 "$drift_pid" 2>/dev/null || fail "following the window stopped it"
+grep -q "^PUT /api/conversations/conv-drift/session Bearer helper-secret {\"session_id\":\"$DRIFT_OTHER\",\"expected_session_id\":\"$X_RUN\"}" "$DRIFT_HUB_LOG" \
+  || fail "the todo's link did not move to the shown thread: $(cat "$DRIFT_HUB_LOG")"
+ps -ax -o command= | grep -q "helper-secret" && fail "the hub token showed up in ps"
+# Shown thread unknown (an approval prompt hides the footer): nothing moves, exit 97 as before.
+: >"$DRIFT_DIR/unknown"
+: >"$DRIFT_HUB_LOG"
 status=0
-env -u AI_TODO_CODEX_BIN AI_TODO_STATUS_BIN="${SANDBOX}/fake-drift-status" AI_TODO_OPEN_DETACH=1 \
+AI_TODO_HUB_CONF="$DRIFT_CONF" AI_TODO_STATUS_BIN="${SANDBOX}/fake-drift-status" AI_TODO_OPEN_DETACH=1 \
   "$OPEN" "ai/codex/todo-drift" '~/programming' "$X_RUN" codex >/dev/null 2>&1 || status=$?
-[[ "$status" == 97 ]] || fail "a drifted direct launch should still exit 97, got $status"
-tmux -L "$SOCK" has-session -t "=ai/codex/todo-drift" 2>/dev/null || fail "a direct launch's window was stopped"
+[[ "$status" == 97 ]] || fail "an unknown shown thread should keep exit 97, got $status"
+[[ ! -s "$DRIFT_HUB_LOG" ]] || fail "an unknown shown thread still moved the link: $(cat "$DRIFT_HUB_LOG")"
+kill -0 "$drift_pid" 2>/dev/null || fail "an unknown shown thread stopped the window"
 tmux -L "$SOCK" kill-session -t "=ai/codex/todo-drift" 2>/dev/null || true
-pass "ai-todo-open codex: a todo window that moved to another thread is replaced and the todo's thread resumed; direct launches are left alone"
+pass "ai-todo-open codex: a todo window on another thread (/clear, /new) moves the todo's link to it and stops nothing; unknown: unchanged"
 
 # A Codex that writes both for one thread is still one new conversation.
 BOTH_CODEX="${SANDBOX}/bin/codex-both"
