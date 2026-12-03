@@ -1009,6 +1009,7 @@ class RuntimeSocket:
 
     def states(self):
         loaded = self.call("thread/loaded/list", {}).get("data", [])
+        self.loaded = list(loaded)
         result = {}
         self.approvals_reviewers = {}
         configs = {}
@@ -1125,6 +1126,68 @@ def terminal_threads(name):
         return client.call("thread/loaded/list", {}).get("data", [])
     finally:
         client.close()
+
+
+def shown_thread(name, footer_lines=None):
+    """The thread the Codex window of tmux session `name` shows, else None: the one loaded
+    thread of its backend whose name ends the window's footer ("model effort · folder ·
+    name"). After /clear, /new or a switch the window shows a thread the todo isn't linked to.
+    None while the footer is hidden (an approval prompt) or the name is missing or shared."""
+    if footer_lines is None:
+        tmux = next((c for c in [shutil.which("tmux"), "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux",
+                                 "/home/linuxbrew/.linuxbrew/bin/tmux"] if c and os.path.isfile(c)), None)
+        if not tmux:
+            return None
+        socket_name = os.environ.get("AI_TODO_TMUX_SOCKET")
+        try:
+            # -J joins lines the terminal wrapped, so a long folder or name is one line.
+            screen = subprocess.run([tmux] + (["-L", socket_name] if socket_name else [])
+                                    + ["capture-pane", "-p", "-J", "-t", "=" + name + ":"],
+                                    capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if screen.returncode:
+            return None
+        footer_lines = [line.strip() for line in screen.stdout.splitlines() if line.strip()][-6:]
+    try:
+        client = RuntimeSocket(terminal_socket(name))
+    except (OSError, ValueError, EOFError):
+        return None
+    try:
+        names = {}
+        for sid in client.call("thread/loaded/list", {}).get("data", []):
+            try:
+                thread_name = client.call("thread/read", {"threadId": sid, "includeTurns": False}).get("thread", {}).get("name")
+            except RuntimeRPCError:
+                continue
+            if isinstance(thread_name, str) and thread_name.strip():
+                names[sid] = " ".join(thread_name.split())
+    except (OSError, ValueError, EOFError, TimeoutError):
+        return None
+    finally:
+        client.close()
+    # Codex wraps the footer itself (hard line breaks, at spaces or inside a long folder):
+    # join from its first line (the one with " · ") up to the shortcut hints under it.
+    lines = [" ".join(line.split()) for line in footer_lines]
+    lines = [line for line in lines if line]
+    end = len(lines)
+    for index in range(len(lines) - 1, -1, -1):
+        if "for agents" in lines[index] or "for shortcuts" in lines[index]:
+            end = index
+            break
+    start = next((index for index in range(end - 1, -1, -1) if " · " in lines[index]
+                  and (index == 0 or " · " not in lines[index - 1])), None)
+    if start is None:
+        return None
+    footers = {" ".join(lines[start:end]), "".join(lines[start:end])}
+    matches = {sid for sid, thread_name in names.items()
+               if any(footer.endswith(" · " + thread_name) or footer.endswith("·" + thread_name)
+                      for footer in footers)}
+    if len(matches) != 1:
+        return None
+    match = matches.pop()
+    # Another loaded thread with the same name: can't tell which one is shown.
+    return match if list(names.values()).count(names[match]) == 1 else None
 
 
 def file_holders(path):
@@ -1492,6 +1555,30 @@ class RuntimePool:
     """Observe the shared daemon plus app terminals with their own MCP settings."""
     def __init__(self):
         self.clients = {}
+        self.auto_reviewed = set()
+
+    def keep_auto_review(self, path, loaded):
+        """A thread that /clear or /new starts in a conversation's own backend asks for the
+        TUI's default reviewer (`user`: every approval waits for a person), not the backend's
+        auto_review, and a resumed TUI can't be told otherwise (checked with Codex 0.173).
+        Give each thread there that hasn't run a turn yet the backend's reviewer, once.
+        Threads with turns keep what they have, including a choice made in the TUI."""
+        if read_json(path.with_suffix(".json"), {}).get("read_only_worker"):
+            return
+        fresh = [sid for sid in loaded
+                 if sid not in self.auto_reviewed and codex_approvals_reviewer(sid) is None]
+        if not fresh:
+            return
+        client = RuntimeSocket(path, experimental=True)  # thread/settings/update needs it
+        try:
+            for sid in fresh:
+                try:
+                    client.call("thread/settings/update", {"threadId": sid, "approvalsReviewer": "auto_review"})
+                except RuntimeRPCError:
+                    pass  # unloaded meanwhile, or an older Codex: leave it
+                self.auto_reviewed.add(sid)
+        finally:
+            client.close()
 
     def states(self):
         paths = {socket_path()}
@@ -1506,6 +1593,8 @@ class RuntimePool:
                 if path not in self.clients:
                     self.clients[path] = RuntimeSocket(path)
                 states = self.clients[path].states()
+                if path != socket_path():
+                    self.keep_auto_review(path, getattr(self.clients[path], "loaded", []))
                 # If multiple runtimes know a thread, its routing must match the
                 # same runtime whose state wins, including unknown routing.
                 for sid in states:
