@@ -559,6 +559,45 @@ class StatusTests(unittest.TestCase):
             self.assertNotIn(path.with_suffix(".sock"), pool.clients)
             pool.close()
 
+    def test_terminal_approval_wins_over_auto_review_and_an_idle_runtime_copy(self):
+        name = "ai/codex/thread-1"
+        terminal = status.terminal_socket(name)
+        status.atomic_json(terminal.with_suffix(".json"), {"pid": 123})
+        screen = [
+            "  Would you like to run the following command?",
+            "",
+            "› 1. Yes, proceed (y)",
+            "  2. No, and tell Codex what to do differently (esc)",
+            "",
+            "  Press enter to confirm or esc to",
+            "  cancel",
+            "",
+        ]
+
+        class Client:
+            def __init__(self, path):
+                self.path = path
+                self.approvals_reviewers = {"thread-1": "auto_review"}
+                self.automatic_approvals = {"thread-1"} if path == terminal else set()
+
+            def states(self):
+                return {"thread-1": ("busy" if self.path == terminal else "idle", None)}
+
+            def close(self):
+                pass
+
+        with patch.object(status, "RuntimeSocket", Client), patch.object(status, "tmux_sessions", return_value={name}), \
+                patch("ai_todo_resume.capture", side_effect=lambda _: screen):
+            pool = status.RuntimePool()
+            previous = {}
+            status.poll_runtime(pool, previous)
+            self.assertEqual(self.requests[-1]["status"], "waiting")
+            self.assertEqual(self.requests[-1]["message"], "Codex needs approval")
+            screen[:] = ["• Reviewing the command", "", "› Ask Codex to do anything"]
+            status.poll_runtime(pool, previous)
+            self.assertEqual(self.requests[-1]["status"], "busy")
+            pool.close()
+
     def test_pruning_records_keeps_the_shared_lock_inode(self):
         now = time.time_ns()
         status.publish(self.body("idle"), now - status.PRUNE_SETTLED_NS - 10**9, try_send=False)
@@ -834,6 +873,12 @@ class StatusTests(unittest.TestCase):
         self.assertFalse(self.record("thread-old")["pending"])
         self.assertTrue(self.record("thread-new")["pending"])
         self.assertEqual(status.retry_pending()["pending"], 1)
+
+    def test_pending_user_prompts_are_delivered_before_newer_idle_reports(self):
+        status.publish(self.body("waiting", "prompt"), 100, try_send=False)
+        status.publish(self.body("idle", "idle"), 200, try_send=False)
+        status.retry_pending()
+        self.assertEqual([body["session_id"] for body in self.requests], ["prompt", "idle"])
 
     def test_settled_records_are_removed_after_a_week(self):
         week = status.PRUNE_SETTLED_NS

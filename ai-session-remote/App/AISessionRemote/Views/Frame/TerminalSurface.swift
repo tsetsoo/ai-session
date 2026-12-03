@@ -35,6 +35,7 @@ final class LocalClipboardTerminalView: TerminalView {
     var tool: String?
     var clipboardCode: [String] = []
     var onDropFiles: (([URL]) -> Bool)?
+    var onPastePhoto: (() -> Bool)?
     var canDropFiles = false
 
     override init(frame: NSRect) {
@@ -115,6 +116,11 @@ final class LocalClipboardTerminalView: TerminalView {
         copySelection(to: .general)
     }
 
+    override func paste(_ sender: Any) {
+        if onPastePhoto?() == true { return }
+        super.paste(sender)
+    }
+
     func copySelection(to clipboard: NSPasteboard) {
         guard selectionActive else { return }
         let text = clipboardSelectionText()
@@ -137,8 +143,13 @@ final class LocalClipboardTerminalView: TerminalView {
         keyMonitor = nil
         guard window != nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.window, self.window?.firstResponder === self,
-                  let bytes = Self.bytes(for: event, tool: self.tool ?? "claude") else { return event }
+            guard let self, event.window === self.window, self.window?.firstResponder === self else { return event }
+            let flags = event.modifierFlags.intersection([.shift, .command, .control, .option])
+            if self.tool == "codex", flags == .control, event.charactersIgnoringModifiers == "v",
+               self.onPastePhoto?() == true {
+                return nil
+            }
+            guard let bytes = Self.bytes(for: event, tool: self.tool ?? "claude") else { return event }
             self.send(bytes)
             return nil
         }
@@ -308,6 +319,7 @@ private struct TerminalContainerView: NSViewRepresentable {
             view.tool = tool
             view.canDropFiles = canDropFiles
             view.onDropFiles = onDropFiles
+            view.onPastePhoto = { [weak coordinator] in coordinator?.pastePhotoFromClipboard() ?? false }
         }
         coordinator.attach(to: view)
         let gate = TerminalClickGate(terminalView: view)
@@ -665,7 +677,6 @@ struct TerminalSurface: View {
         ZStack {
             terminalGrid
                 .skinnedTerminalFrame()
-            #if os(iOS)
             // "Uploading photo…" over the top of the terminal while a pasted photo is on its way.
             if let photoStatus = coordinator.photoUploads.status {
                 VStack {
@@ -680,7 +691,6 @@ struct TerminalSurface: View {
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
-            #endif
             if showConnectingOverlay && (connectionState == .connecting || connectionState == .idle) {
                 connectingOverlay
             }
@@ -718,9 +728,7 @@ struct TerminalSurface: View {
             return true
         }
         #endif
-        #if os(iOS)
         .animation(.easeInOut(duration: 0.2), value: coordinator.photoUploads.status)
-        #endif
         .onAppear {
             coordinator.setShown(shown)
             coordinator.onStateChange = { state in
