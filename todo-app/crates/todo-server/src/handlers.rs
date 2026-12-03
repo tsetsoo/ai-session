@@ -371,9 +371,7 @@ pub async fn delete_todo(pool: web::Data<DbPool>, path: web::Path<String>, broad
         }
         let linked: rusqlite::Result<bool> = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM memories WHERE todo_id = ?1)
-                 OR EXISTS(SELECT 1 FROM job_runs WHERE todo_id = ?1)
-                 OR EXISTS(SELECT 1 FROM ideas WHERE todo_id = ?1)
-                 OR EXISTS(SELECT 1 FROM push_muted_todos WHERE todo_id = ?1)",
+                 OR EXISTS(SELECT 1 FROM ideas WHERE todo_id = ?1)",
             [&id], |row| row.get(0),
         );
         match linked {
@@ -381,9 +379,29 @@ pub async fn delete_todo(pool: web::Data<DbPool>, path: web::Path<String>, broad
             Ok(true) => return forbidden("Deleting a todo with linked records requires a full-access token"),
             Err(err) => return crate::conversations::server_error(err),
         }
+        // A failed standalone run can lose its todo link without losing its scheduler
+        // history. A push mute belongs to the todo and is deleted with it.
+        let run_computers = (|| -> rusqlite::Result<Vec<Option<String>>> {
+            let mut stmt = conn.prepare(
+                "SELECT CASE WHEN state = 'failed' AND group_id IS NULL THEN computer_id END
+                 FROM job_runs WHERE todo_id = ?1",
+            )?;
+            let rows = stmt.query_map([&id], |row| row.get(0))?;
+            rows.collect()
+        })();
+        match run_computers {
+            Ok(computers) if computers.iter().all(|computer| {
+                computer.as_ref().is_some_and(|id| scope.computer_ids.contains(id))
+            }) => {}
+            Ok(_) => return forbidden("Deleting this todo would unlink a job run outside your grants or one that is not a failed standalone run"),
+            Err(err) => return crate::conversations::server_error(err),
+        }
     }
 
-    let affected = conn.execute("DELETE FROM todos WHERE id = ?1", params![id]).unwrap_or(0);
+    let affected = match conn.execute("DELETE FROM todos WHERE id = ?1", params![id]) {
+        Ok(affected) => affected,
+        Err(err) => return crate::conversations::server_error(err),
+    };
 
     if affected == 0 {
         HttpResponse::NotFound().json(serde_json::json!({"error": "Todo not found"}))

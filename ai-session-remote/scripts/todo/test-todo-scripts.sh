@@ -3316,7 +3316,9 @@ while [ "\$#" -gt 0 ]; do
   shift
 done
 [ -n "\${FAKE_OPEN_SLEEP:-}" ] && sleep "\$FAKE_OPEN_SLEEP"
-[ "\${FAKE_OPEN_EXIT:-0}" = 0 ] && echo "created\${FAKE_OPEN_ID:+ \$FAKE_OPEN_ID}"
+if [ "\${FAKE_OPEN_EXIT:-0}" = 0 ]; then
+  echo "\${FAKE_OPEN_OUTPUT:-created\${FAKE_OPEN_ID:+ \$FAKE_OPEN_ID}}"
+fi
 exit "\${FAKE_OPEN_EXIT:-0}"
 FAKE
 R_LIMITS="${SANDBOX}/bin/fake-limits"
@@ -3445,9 +3447,18 @@ runs_reset
 due_run r-fail0001 proj-app '{"mode":"always"}'
 FAKE_OPEN_EXIT=94 runner tick || fail "tick failed"
 posts_to finish | grep '"id": "r-fail0001"' | grep -q '"state": "failed"' || fail "a failed start was not reported: $(posts_to finish)"
-[[ ! -e "${R_TREES}/proj-app/r-fail0001" ]] || fail "the worktree of a failed start was kept"
-! git -C "$R_REPO" branch --list 'scheduled/*' | grep -q r-fail00 || fail "the branch of a failed start was kept"
-pass "runner_start_failure_reports_and_cleans_worktree"
+git -C "${R_TREES}/proj-app/r-fail0001" branch --show-current | grep -q r-fail00 || fail "a failed launch removed the conversation's worktree or branch"
+pass "runner_launch_failure_reports_and_keeps_conversation_worktree"
+
+runs_reset
+due_run r-deny0001 proj-app '{"mode":"always"}'
+hub_edit "s['fail'] = {'POST /api/runs/r-deny0001/start': 400}"
+runner tick || fail "tick failed"
+hub_edit "s.pop('fail', None)"
+posts_to finish | grep '"id": "r-deny0001"' | grep -q '"state": "failed"' || fail "a rejected start was not reported"
+[[ ! -e "${R_TREES}/proj-app/r-deny0001" ]] || fail "a rejected start kept its unused worktree"
+[[ -z "$(git -C "$R_REPO" branch --list 'scheduled/*r-deny00')" ]] || fail "a rejected start kept its unused branch"
+pass "runner_rejected_start_cleans_unused_worktree"
 
 R_MONO="${HOME}/work/mono"
 if [[ ! -d "${R_MONO}/.git" ]]; then
@@ -3470,9 +3481,8 @@ runs_reset
 due_run r-sbf00002 proj-mono '{"mode":"always"}' 0 claude '~/work/mono/backend'
 FAKE_OPEN_EXIT=94 runner tick || fail "tick failed"
 posts_to finish | grep '"id": "r-sbf00002"' | grep -q '"state": "failed"' || fail "the failed subfolder start was not reported: $(posts_to finish)"
-[[ ! -e "${R_TREES}/proj-mono/r-sbf00002" ]] || fail "the worktree of a failed subfolder start was kept"
-! git -C "$R_MONO" branch --list 'scheduled/*' | grep -q r-sbf000 || fail "the branch of a failed subfolder start was kept"
-pass "runner_subfolder_opens_inside_worktree (registry and cleanup keep the root)"
+[[ -d "${R_TREES}/proj-mono/r-sbf00002/backend" ]] || fail "the failed subfolder launch removed the conversation's folder"
+pass "runner_subfolder_opens_inside_worktree (registry keeps the root, failed launches keep the subfolder)"
 
 runs_reset
 due_run r-nr000001 proj-plain "$WAIT_DEFAULT" 2
@@ -4080,6 +4090,11 @@ rows = [json.loads(l) for l in sys.stdin]
 assert len(rows) == 1 and rows[0]["body"].get("guarded_worker") is True, rows
 ' || fail "a debugging run's start did not say the runner can start guarded workers: $(posts_to start)"
 ! grep -qx -- "--read-only-worker" "$R_OPEN_LOG" || fail "a guarded start also passed --read-only-worker: $(cat "$R_OPEN_LOG")"
+runs_reset
+due_run rg-trust01 proj-app '{"mode":"always"}'
+hub_edit "s['start_response'] = {'todo_id': 't-g', 'tmux_name': 'ai/claude/todo-g1', 'session_id': 'aaaaaaaa-0000-4000-8000-0000000000e1', 'tool': 'claude', 'prompt': 'P', 'guarded': True}"
+FAKE_OPEN_OUTPUT=awaiting-trust runner tick || fail "tick failed"
+posts_to finish | grep -q 'Claude is waiting for folder approval' || fail "the runner did not report the pending folder approval"
 runs_reset
 due_run rg-plain01 proj-app '{"mode":"always"}'
 runner tick || fail "tick failed"
@@ -6808,6 +6823,7 @@ PY
   fx_profile() { fx_rules="$(HOME="$FXH" "$OPEN" --print-worker-profile fix)" || fail "--print-worker-profile fix failed"; }
   fx_run() { # <command>
     /usr/bin/sandbox-exec -p "$fx_rules" -D "AGENT=$FX_AGENT" -D "RUNTIME=$FX_RUNTIME" -D "WORKTREE=$FX_TREE" \
+      -D "WORKTREE_ROOT=$FX_TREE" \
       -D "GITDIR=$FX_GITDIR" -D "WTGITDIR=$FX_WTGITDIR" -D "BRANCH=$FX_BRANCH" -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" -D "PROJECT=$FX_PROJECT" \
       -D "BACKEND=${FX}/b.sock" -D "BACKEND_TARGET=${FX}/t.sock" -D "HOME=$FXH" \
       -D "HUB_CONF=${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf" \
@@ -7222,6 +7238,7 @@ SH
   for _ in $(seq 1 50); do [[ -e "$GW_OUT" ]] && break; sleep 0.1; done
   GW_HUB="${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude.hub.conf"
   grep -qx 'arg=--permission-mode' "$GW_OUT" && grep -qx 'arg=auto' "$GW_OUT" \
+    && grep -qx 'arg=--setting-sources' "$GW_OUT" && grep -qx 'arg=user,project' "$GW_OUT" \
     && grep -qx 'arg=--settings' "$GW_OUT" && grep -qxF 'arg={"sandbox":{"enabled":false}}' "$GW_OUT" \
     && grep -qx 'ssh=unset' "$GW_OUT" && grep -qx 'per-run readable' "$GW_OUT" && grep -qx 'worktree writable' "$GW_OUT" \
     && ! grep -q 'mac conf readable\|zshrc writable' "$GW_OUT" \
@@ -7300,6 +7317,27 @@ SH
   ! tmux -L "$SOCK" has-session -t "=$GW_NAME" 2>/dev/null || fail "a bad sandbox-allow.conf still started the worker"
   rm -f "${HOME}/.ai-remote/sandbox-allow.conf" "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude"
   pass "guarded_worker_starts_in_the_fix_profile (Claude sandbox off, auto mode, no SSH agent, per-run hub.conf and caches, no symlink followed by sweep or start, marker persists, bad allow file exit 64)"
+
+  GW_TRUST="ai/claude/todo-gwtrust"
+  mkdir -p "$GW_TREE/webapp"
+  cat >"${WP}/gw-trust" <<'SH'
+#!/bin/sh
+cat ../.git >/dev/null || exit 1
+git rev-parse --git-common-dir >/dev/null || exit 1
+if (echo changed >../unexpected-root-write) 2>/dev/null; then exit 1; fi
+printf '%s\n' 'Quick safety check: Is this a project you created or one you trust?' \
+  'No, exit' 'Yes, I trust this folder and its repository'
+exec sleep 300
+SH
+  chmod +x "${WP}/gw-trust"
+  printf '%s\n' 'First message' >"${WP}/gw-prompt"
+  out="$(AI_TODO_CLAUDE_BIN="${WP}/gw-trust" AI_TODO_HUB_CONF="$WP_CONF" \
+    "$OPEN" --detached --guarded-worker --prompt-file "${WP}/gw-prompt" "$GW_TRUST" "$GW_TREE/webapp" \
+    aaaaaaaa-0000-4000-8000-0000000000f4 2>"${WP}/gw-trust.err")" || fail "guarded trust start: $(cat "${WP}/gw-trust.err")"
+  [[ "$out" == awaiting-trust ]] || fail "guarded worker hid the trust prompt: '$out'"
+  tmux -L "$SOCK" has-session -t "=$GW_TRUST" || fail "guarded worker killed the pane waiting for trust"
+  tmux -L "$SOCK" kill-session -t "=$GW_TRUST"
+  pass "guarded_worker_reads_worktree_gitfile_from_subfolder_and_preserves_trust_prompt"
 
   # Codex guarded workers are refused like read-only ones: Codex writes shared state at startup.
   GWC_NAME="ai/codex/todo-gwcodex"
