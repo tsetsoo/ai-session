@@ -7054,6 +7054,7 @@ PLIST
   WP_OUT="${HOME}/.ai-remote/status-state/scrape-worker-tmp/$(printf '%s' "$WP_NAME" | shasum -a 256 | cut -c1-12)/worker-profile.out"
   cat >"$WP_CLAUDE" <<'SH'
 #!/bin/sh
+printf 'arg=%s\n' "$@" >"$TMPDIR/worker-args.out"
 {
   echo "conf=${AI_TODO_HUB_CONF:-}"
   cat "$AI_TODO_HUB_CONF" >/dev/null 2>&1 && echo "per-run readable"
@@ -7083,6 +7084,10 @@ SH
   WP_HUB="${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude.hub.conf"
   [[ "$(cat "$WP_OUT" 2>/dev/null)" == "conf=${WP_HUB}"$'\n'"per-run readable"$'\n'"project writable" ]] \
     || fail "worker hub config inside the sandbox: $(cat "$WP_OUT" 2>/dev/null)"
+  # Not the main checkout's .claude/settings.local.json, which the profile can't read.
+  WP_ARGS="${WP_OUT%/*}/worker-args.out"
+  grep -qx 'arg=--setting-sources' "$WP_ARGS" && grep -qx 'arg=user,project' "$WP_ARGS" \
+    || fail "read-only worker should skip local settings: $(cat "$WP_ARGS" 2>/dev/null)"
   [[ "$(stat -f '%Lp' "$WP_HUB")" == 600 ]] || fail "per-run hub.conf is not mode 600"
   [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] || fail "per-run hub.conf should hold exactly one token line"
   [[ "$(cat "$WP_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_COMPUTER_ID='c1'"$'\n'"TODO_HELPER_API_TOKEN='helper-token'" ]] \
