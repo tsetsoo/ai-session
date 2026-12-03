@@ -219,6 +219,11 @@ public struct TodoHubClient: Sendable {
         )
     }
 
+    /// Every session the conversation has been linked to, the current one first.
+    public func conversationSessions(id: String) async throws -> [ConversationSession] {
+        try await decode([ConversationSession].self, send("GET", "/api/conversations/\(escape(id))/sessions"))
+    }
+
     public struct ApproveConversationResponse: Decodable, Sendable {
         public let id: String?
         public let todoId: String?

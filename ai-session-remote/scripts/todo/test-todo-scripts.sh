@@ -1320,6 +1320,33 @@ printf '{"session_id":"%s"}' "$SID" | AI_TODO_TMUX_SESSION="$NAME" "$HOOK" seed
 [[ $(wc -l <"$HUB_LOG") -eq 2 ]] || fail "hook posted for bad input or a bad status"
 pass "hook ignores invalid JSON, unknown statuses and seed without an id"
 
+# SessionStart (`start`): only /clear in a todo window asks ai-todo-status to follow it,
+# and nothing is printed (SessionStart output becomes the model's context).
+CLEARED_LOG="${SANDBOX}/cleared.log"
+cat >"${SANDBOX}/fake-cleared-status" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >>"$CLEARED_LOG"
+echo moved
+EOF
+chmod +x "${SANDBOX}/fake-cleared-status"
+start_out=$(
+  printf '{"session_id":"01a238f3-e72e-7023","hook_event_name":"SessionStart","source":"clear"}' \
+    | AI_TODO_STATUS_BIN="${SANDBOX}/fake-cleared-status" AI_TODO_TMUX_SESSION="ai/codex/todo-c8db9f90" "$HOOK" --codex start
+  printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"clear"}' "$SID" \
+    | AI_TODO_STATUS_BIN="${SANDBOX}/fake-cleared-status" AI_TODO_TMUX_SESSION="$NAME" "$HOOK" start
+  printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"startup"}' "$SID" \
+    | AI_TODO_STATUS_BIN="${SANDBOX}/fake-cleared-status" AI_TODO_TMUX_SESSION="$NAME" "$HOOK" start
+  printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"clear"}' "$SID" \
+    | AI_TODO_STATUS_BIN="${SANDBOX}/fake-cleared-status" AI_TODO_TMUX_SESSION="ai/claude/globex-revenue" "$HOOK" start
+  printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"clear"}' "$SID" \
+    | AI_TODO_STATUS_BIN="${SANDBOX}/fake-cleared-status" AI_TODO_TMUX_SESSION="ai/codex/todo-c8db9f90" "$HOOK" start
+)
+[[ -z "$start_out" ]] || fail "SessionStart hook printed: $start_out"
+[[ "$(cat "$CLEARED_LOG")" == "cleared codex ai/codex/todo-c8db9f90 01a238f3-e72e-7023
+cleared claude $NAME $SID" ]] || fail "SessionStart hook calls wrong: $(cat "$CLEARED_LOG")"
+[[ $(wc -l <"$HUB_LOG") -eq 2 ]] || fail "SessionStart hook posted a status"
+pass "hook start: /clear in a todo window follows the new session; startup, other windows and tools don't"
+
 # Turns of a background job (`claude attach`) run their hooks outside the todo's tmux
 # session: report them by id anyway, unattended unless a todo pane shows the conversation.
 OUTSIDE_SID="4bb0448b-c814-41b3-a216-32cc0d398499"
@@ -5454,7 +5481,7 @@ for event, status in {"PermissionRequest":"waiting", "PostToolUseFailure":"tool"
                       "StopFailure":"waiting", "Elicitation":"waiting", "ElicitationResult":"tool",
                       "SubagentStart":"busy", "SubagentStop":"busy"}.items():
     assert commands(event) == [f"{bin_dir}/ai-todo-hook {status}"], (event, commands(event))
-assert commands("SessionStart") == [f"{bin_dir}/ai-todo-memory session-start"], commands("SessionStart")
+assert commands("SessionStart") == [f"{bin_dir}/ai-todo-hook start", f"{bin_dir}/ai-todo-memory session-start"], commands("SessionStart")
 assert hooks["PreToolUse"][0]["matcher"] == "Bash"
 assert s["projectInstructions"] == "claude-md-and-agents-md", s.get("projectInstructions")
 assert s["model"] == "opus"
@@ -5635,9 +5662,9 @@ m = b.replace("ai-todo-hook", "ai-todo-memory")
 assert cmds == {"Stop": ["say done", f"{b} --codex idle"], "UserPromptSubmit": [f"{b} --codex busy"],
                 "PermissionRequest": [f"{b} --codex waiting"], "PostToolUse": [f"{b} --codex tool"],
                 "PreToolUse": [f"{b} --codex tool"], "Interrupt": [f"{b} --codex idle"],
-                "SessionEnd": [f"{b} --codex idle"], "SessionStart": [f"{m} session-start --codex"]}, cmds
+                "SessionEnd": [f"{b} --codex idle"], "SessionStart": [f"{b} --codex start", f"{m} session-start --codex"]}, cmds
 PY
-grep -q "codex hooks: trusted 8" <<<"$out" || fail "install did not report trusting the codex hooks: $out"
+grep -q "codex hooks: trusted 9" <<<"$out" || fail "install did not report trusting the codex hooks: $out"
 python3 - "$CODEX_TRUST_LOG" "${CX}/hooks.json" <<'PY' || fail "codex trust writes wrong: $(cat "$CODEX_TRUST_LOG")"
 import json, sys
 writes = [json.loads(l) for l in open(sys.argv[1])]
@@ -5645,7 +5672,7 @@ assert len(writes) == 1, writes  # the re-run found them trusted already
 edit = writes[0]["edits"][0]
 assert edit["keyPath"] == "hooks.state" and edit["mergeStrategy"] == "upsert", edit
 keys = sorted(edit["value"])
-assert keys == sorted(f"{sys.argv[2]}:{e}" for e in ["PermissionRequest:0:0", "PostToolUse:0:0", "PreToolUse:0:0", "Interrupt:0:0", "SessionEnd:0:0", "SessionStart:0:0", "Stop:1:0", "UserPromptSubmit:0:0"]), keys
+assert keys == sorted(f"{sys.argv[2]}:{e}" for e in ["PermissionRequest:0:0", "PostToolUse:0:0", "PreToolUse:0:0", "Interrupt:0:0", "SessionEnd:0:0", "SessionStart:0:0", "SessionStart:1:0", "Stop:1:0", "UserPromptSubmit:0:0"]), keys
 assert all(v["trusted_hash"].startswith("sha256:") for v in edit["value"].values())
 PY
 CODEX_HOME="$CX" "$INSTALL" --uninstall >/dev/null

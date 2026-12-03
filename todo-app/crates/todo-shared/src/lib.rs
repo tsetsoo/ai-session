@@ -348,6 +348,24 @@ pub struct DuplicateConversationRequest {
     pub base_sha: Option<String>,
 }
 
+/// One session a conversation has been linked to (`GET /api/conversations/{id}/sessions`):
+/// /clear and /new start a new one in the same window and the todo follows it; the earlier
+/// ones stay in the tool's history and can be switched back to with the session PUT.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ConversationSession {
+    pub session_id: String,
+    /// The session's title as its computer last reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_activity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity: Option<String>,
+    /// The session the conversation is linked to now.
+    #[serde(default)]
+    pub current: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SetConversationSessionRequest {
     pub session_id: String,

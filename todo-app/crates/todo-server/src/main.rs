@@ -107,6 +107,7 @@ pub(crate) fn api_routes(cfg: &mut web::ServiceConfig) {
         .route("/api/conversations/{id}/reopen", web::post().to(conversations::reopen_conversation))
         .route("/api/conversations/{id}/review", web::post().to(conversations::review_conversation_by_id))
         .route("/api/conversations/{id}/session", web::put().to(conversations::set_conversation_session_by_id))
+        .route("/api/conversations/{id}/sessions", web::get().to(conversations::conversation_sessions))
         .route("/api/conversations/{id}", web::delete().to(conversations::delete_conversation_by_id))
         .route("/api/todos/{id}/approve", web::post().to(conversations::approve_todo_conversation))
         .route("/api/todos/{id}/conversation", web::get().to(conversations::get_conversation))

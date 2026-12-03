@@ -187,6 +187,7 @@ fn scoped_route(method: &actix_web::http::Method, path: &str) -> bool {
         | (&Method::POST, ["", "api", "todos", id, "toggle" | "conversation" | "conversations" | "approve"])
         | (&Method::POST, ["", "api", "conversations", id, "continue" | "reopen" | "close" | "approve" | "permission-decision"])
         | (&Method::PUT, ["", "api", "conversations", id, "session"])
+        | (&Method::GET, ["", "api", "conversations", id, "sessions"])
         | (&Method::DELETE, ["", "api", "conversations", id]) => !id.is_empty(),
         _ => false,
     }
@@ -456,6 +457,10 @@ mod tests {
                 "session_id": "new-codex-id", "expected_session_id": ""
             }));
             assert_eq!(test::call_service(&app, request).await.status(), status, "{path}");
+        }
+        for (id, status) in [("other-computer", 404), ("other-todo", 404), (chat_id, 200)] {
+            let path = format!("/api/conversations/{id}/sessions");
+            assert_eq!(test::call_service(&app, get(&path)).await.status(), status, "{path}");
         }
         for (id, status) in [("other-computer", 404), ("other-todo", 404), (chat_id, 200)] {
             let path = format!("/api/conversations/{id}");

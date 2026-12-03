@@ -167,6 +167,7 @@ fn base_description() -> Value {
             {"method": "POST", "path": "/api/todos/{id}/conversations", "description": "Copy one conversation of this todo onto the same computer and folder. Body is {source_id, tool, label}. Claude stores a new session id. 400 for an empty label or unknown tool. 404 when source_id is not a conversation of this todo"},
             {"method": "POST", "path": "/api/conversations/{id}/close", "description": "Mark one conversation closed; it stays resumable"},
             {"method": "PUT", "path": "/api/conversations/{id}/session", "description": "Store the tool session id on one conversation"},
+            {"method": "GET", "path": "/api/conversations/{id}/sessions", "description": "Every session one conversation has been linked to (after /clear or /new), the current one first"},
             {"method": "DELETE", "path": "/api/conversations/{id}", "description": "Forget one conversation link. The conversation itself stays on the computer"},
             {
                 "method": "POST",
