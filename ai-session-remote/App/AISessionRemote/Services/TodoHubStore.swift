@@ -1,6 +1,7 @@
 import AISessionCore
 import Foundation
 import Observation
+import os
 
 /// App-side state for the Todos tab: what the hub returned last, whether we're showing the
 /// offline cache, and the mutations the UI performs. All work hops through `TodoHubClient`;
@@ -1082,17 +1083,24 @@ final class TodoHubStore {
 
     /// Opening an idle result acknowledges only that result. A response racing with a
     /// new busy/idle turn must not overwrite the newer status already received by the app.
+    /// Why a result on screen was or wasn't acknowledged: `log stream --predicate 'category == "Review"'`.
+    nonisolated static let reviewLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AISessionRemote", category: "Review")
+
     @discardableResult
     func review(_ conversation: Conversation) async -> Bool {
         #if DEBUG
         if DemoFixtures.isEnabled { return true }
         #endif
         // A paused conversation isn't a result yet: looking at it must not stop its resume.
+        let key = Self.storageKey(conversation)
         guard conversation.status == .idle, conversation.paused == nil, !conversation.reviewed,
-              !conversation.id.isEmpty, !isOffline, let client = hubClient() else { return conversation.reviewed }
+              !conversation.id.isEmpty, !isOffline, let client = hubClient() else {
+            Self.reviewLog.notice("skip \(key, privacy: .public): \(conversation.status.rawValue, privacy: .public) paused=\(conversation.paused != nil) reviewed=\(conversation.reviewed) offline=\(self.isOffline)")
+            return conversation.reviewed
+        }
         do {
             let updated = try await client.reviewConversation(id: conversation.id, statusRevision: conversation.statusRevision)
-            let key = Self.storageKey(conversation)
+            Self.reviewLog.notice("sent \(key, privacy: .public) rev \(conversation.statusRevision): hub reviewed=\(updated.reviewed) \(updated.status.rawValue, privacy: .public) rev \(updated.statusRevision)")
             if let current = conversations[key], current.statusRevision == updated.statusRevision,
                current.status == updated.status {
                 localChanges += 1
@@ -1101,6 +1109,7 @@ final class TodoHubStore {
             refreshSoon()
             return updated.reviewed && updated.status == .idle && updated.statusRevision == conversation.statusRevision
         } catch {
+            Self.reviewLog.notice("failed \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
             // An older/offline hub leaves the result unacknowledged; it must never vanish
             // from review only on this device while the write hasn't succeeded.
             return false

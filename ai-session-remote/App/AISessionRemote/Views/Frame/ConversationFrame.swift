@@ -492,10 +492,15 @@ struct ConversationFrame: View {
             .id(open.surfaceID)
             #else
             let result = terminalReviewResult(for: open)
+            let blocker = isFrontmost ? reviewBlocker(for: open) : ""
             liveTerminal(open)
                 .task(id: result?.statusRevision) {
                     guard let result else { return }
                     await reviewTerminalResult(result)
+                }
+                .task(id: blocker) {
+                    guard isFrontmost else { return }
+                    TodoHubStore.reviewLog.notice("frame \(open.id, privacy: .public) eligible=\(result != nil): \(blocker, privacy: .public)")
                 }
                 .id(open.surfaceID)
                 .task(id: clipboardSourceID) {
@@ -1270,6 +1275,19 @@ struct ConversationFrame: View {
               !current.id.isEmpty, current.status == .idle, !current.reviewed,
               current.paused == nil else { return nil }
         return current
+    }
+
+    /// For the log: what keeps the terminal on screen from acknowledging its result.
+    private func reviewBlocker(for open: OpenTodoConversation) -> String {
+        let current = store.conversation(withKey: open.id)
+        return [
+            isFrontmost ? nil : "not frontmost",
+            terminal.isConnected ? nil : "terminal \(terminal.connectionState)",
+            store.isOffline ? "offline" : nil,
+            conversation?.listKey == open.id ? nil : "frame shows \(conversation?.listKey ?? "none")",
+            current == nil ? "not in store" : nil,
+            current.map { "\($0.status.rawValue) rev \($0.statusRevision) reviewed=\($0.reviewed) paused=\($0.paused != nil)" },
+        ].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func reviewTerminalResult(_ result: Conversation) async {
