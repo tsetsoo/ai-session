@@ -14,7 +14,8 @@
 # exit 0.
 #
 # Tokens stay in this process. They are never written to stdout, stderr, or a
-# file. Codex is read from the local rollout, so it makes no request.
+# file. Codex reads account limits from the running or short-lived app server,
+# with the last successful account reading as a fallback.
 #
 # Exit codes: 64 bad arguments, 75 the login is present but the usage request
 #             failed (the app keeps the reading it already has).
@@ -63,11 +64,11 @@ export AI_TODO_LIMITS_BIN_DIR
 exec python3 - "$@" <<'PY'
 import base64
 import datetime
-import glob
 import hashlib
 import json
 import os
 import re
+import selectors
 import ssl
 import subprocess
 import sys
@@ -432,52 +433,32 @@ def cursor_windows():
     return windows
 
 
-def last_rate_limits(path):
+def has_not_reset(item, now):
+    reset = item.get("resets_at")
+    if not reset:
+        return True
     try:
-        size = os.path.getsize(path)
-        with open(path, "rb") as handle:
-            if size > 524288:
-                handle.seek(size - 524288)
-            raw = handle.read()
-    except OSError:
-        return None
-    text = raw.decode("utf-8", "replace")
-    if size > 524288:
-        newline = text.find("\n")
-        if newline != -1:
-            text = text[newline + 1 :]
-    last = None
-    for line in text.splitlines():
-        if '"token_count"' not in line:
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        payload = obj.get("payload") if isinstance(obj, dict) else None
-        if not isinstance(payload, dict) or payload.get("type") != "token_count":
-            continue
-        limits = payload.get("rate_limits")
-        if isinstance(limits, dict):
-            last = limits
-    return last
+        deadline = datetime.datetime.fromisoformat(reset.replace("Z", "+00:00"))
+        return deadline.tzinfo is None or deadline.timestamp() > now
+    except (ValueError, OverflowError, OSError):
+        return True
 
 
 def codex_window(node, default_kind=None):
     if not isinstance(node, dict):
         return None
-    used = as_number(node.get("used_percent"))
-    minutes = node.get("window_minutes")
+    used = as_number(node.get("used_percent", node.get("usedPercent")))
+    minutes = node.get("window_minutes", node.get("windowDurationMins"))
     try:
         minutes = int(minutes) if minutes is not None and not isinstance(minutes, bool) else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         minutes = None
     kind = kind_for_minutes(minutes) or (default_kind if minutes is None else None)
     if kind is None:
         return None
     resets = node.get("resets_at")
     if resets is None:
-        resets = node.get("reset_at")
+        resets = node.get("reset_at", node.get("resetsAt"))
     return window(kind, used, iso_timestamp(resets))
 
 
@@ -487,7 +468,7 @@ def codex_windows(limits):
         item = codex_window(limits.get(slot))
         if item:
             found.append(item)
-    individual = codex_window(limits.get("individual_limit"), default_kind="monthly")
+    individual = codex_window(limits.get("individual_limit", limits.get("individualLimit")), default_kind="monthly")
     if individual:
         found.append(individual)
     # Two snapshots of the same window: keep the fuller one.
@@ -501,60 +482,118 @@ def codex_windows(limits):
     return sorted(best.values(), key=lambda item: (order.get(item["kind"], 9), item.get("scope") or ""))
 
 
-def codex_candidates(session_id):
-    root = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
-    sessions = os.path.join(root, "sessions")
-    if not os.path.isdir(sessions):
-        return []
-    if session_id:
-        pattern = os.path.join(sessions, "*", "*", "*", "rollout-*" + session_id + "*.jsonl")
-        return glob.glob(pattern)
-    days = []
-    try:
-        years = os.listdir(sessions)
-    except OSError:
-        return []
-    for year in years:
-        year_path = os.path.join(sessions, year)
-        if not (len(year) == 4 and year.isdigit() and os.path.isdir(year_path)):
-            continue
+def codex_account_windows(result):
+    if not isinstance(result, dict):
+        return None
+    buckets = result.get("rateLimitsByLimitId")
+    account = buckets.get("codex") if isinstance(buckets, dict) else None
+    if not isinstance(account, dict):
+        account = result.get("rateLimits")
+    if not isinstance(account, dict) or account.get("limitId") not in (None, "codex"):
+        return None
+    now = time.time()
+    return [item for item in codex_windows(account) if has_not_reset(item, now)]
+
+
+def codex_stdio_limits(binary):
+    # Keep stdin open until the reply. Closing it after writing the requests
+    # tells the app server to exit, even if the quota request is still in flight.
+    with subprocess.Popen([binary, "app-server", "--listen", "stdio://"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as process:
         try:
-            months = os.listdir(year_path)
-        except OSError:
-            continue
-        for month in months:
-            month_path = os.path.join(year_path, month)
-            if not os.path.isdir(month_path):
-                continue
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                deadline = time.monotonic() + 8
+                pending = bytearray()
+
+                def send(message):
+                    process.stdin.write(json.dumps(message).encode() + b"\n")
+                    process.stdin.flush()
+
+                send({"id": 1, "method": "initialize",
+                      "params": {"clientInfo": {"name": "ai-remote-quota", "version": "1"}}})
+                while time.monotonic() < deadline and selector.select(max(0, deadline - time.monotonic())):
+                    chunk = os.read(process.stdout.fileno(), 8192)
+                    if not chunk:
+                        return None
+                    pending.extend(chunk)
+                    if len(pending) > 1024 * 1024:
+                        return None
+                    while (end := pending.find(b"\n")) >= 0:
+                        line = pending[:end]
+                        del pending[:end + 1]
+                        try:
+                            reply = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(reply, dict):
+                            continue
+                        if reply.get("id") == 1:
+                            if "result" not in reply:
+                                return None
+                            send({"method": "initialized"})
+                            send({"id": 2, "method": "account/rateLimits/read"})
+                        elif reply.get("id") == 2:
+                            return codex_account_windows(reply.get("result"))
+        finally:
+            # This process is ours alone. Give it a chance to exit on EOF.
+            process.stdin.close()
             try:
-                day_names = os.listdir(month_path)
-            except OSError:
-                continue
-            for day in day_names:
-                day_path = os.path.join(month_path, day)
-                if os.path.isdir(day_path):
-                    days.append((year + month.zfill(2) + day.zfill(2), day_path))
-    days.sort(reverse=True)
-    found = []
-    for _, day_path in days[:14]:
-        found.extend(glob.glob(os.path.join(day_path, "rollout-*.jsonl")))
-    return found
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+    return None
 
 
-def codex_limits(session_id):
-    paths = codex_candidates(session_id)
+def live_codex_limits():
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.environ["AI_TODO_LIMITS_BIN_DIR"])
     try:
-        paths.sort(key=lambda path: os.path.getmtime(path), reverse=True)
-    except OSError:
-        return []
-    for path in paths[:40]:
-        limits = last_rate_limits(path)
-        if not limits:
-            continue
-        windows = codex_windows(limits)
-        if windows:
+        from ai_todo_status import RuntimeSocket, find_codex, socket_path
+    except ImportError:
+        return None
+    try:
+        client = RuntimeSocket(socket_path(), timeout=6)
+        try:
+            windows = codex_account_windows(client.call("account/rateLimits/read", None))
+        finally:
+            client.close()
+        if windows is not None:
             return windows
-    return []
+    except (OSError, EOFError, ValueError):
+        pass
+    try:
+        return codex_stdio_limits(find_codex())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def codex_limits():
+    if os.environ.get("AI_TODO_LIMITS_OFFLINE") == "1":
+        return [], None, None
+    home = os.path.realpath(os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex"))
+    # Scope the cache to the Codex home and discard it after a file-based login
+    # changes. The cache contains only windows and a time, never credentials.
+    try:
+        auth = os.stat(os.path.join(home, "auth.json"))
+        namespace = "%s:%s:%s" % (home, auth.st_ino, auth.st_mtime_ns)
+    except OSError:
+        namespace = home
+    key = "codex-" + hashlib.sha256(namespace.encode()).hexdigest()[:32]
+    windows = live_codex_limits()
+    now = time.time()
+    if windows is not None:
+        write_cache(key, {"at": now, "windows": windows})
+        return windows, "account", iso_timestamp(now)
+    cache = read_cache(key)
+    windows = cached_windows(cache, CACHE_STALE_SECONDS, now)
+    if windows is None:
+        raise RequestFailed()
+    current = [item for item in windows if isinstance(item, dict) and has_not_reset(item, now)]
+    if not current:
+        raise RequestFailed()
+    return current, "account_cache", iso_timestamp(cache.get("at"))
 
 
 def cache_enabled():
@@ -736,8 +775,13 @@ def antigravity_windows():
     raise RequestFailed()
 
 
-def emit(tool, windows):
-    json.dump({"tool": tool, "windows": windows}, sys.stdout, separators=(",", ":"))
+def emit(tool, windows, source=None, measured_at=None):
+    payload = {"tool": tool, "windows": windows}
+    if source:
+        payload["source"] = source
+    if measured_at:
+        payload["measured_at"] = measured_at
+    json.dump(payload, sys.stdout, separators=(",", ":"))
     sys.stdout.write("\n")
 
 
@@ -764,18 +808,20 @@ def main(argv):
         die(USAGE, 64)
     if session is not None and not SESSION_RE.fullmatch(session):
         die("session id must be a single id, not a path", 64)
+    source = None
+    measured_at = None
     try:
         if tool == "claude":
             windows = fetch_with_cache(tool, claude_windows)
         elif tool == "codex":
-            windows = codex_limits(session)
+            windows, source, measured_at = codex_limits()
         elif tool == "cursor":
             windows = fetch_with_cache(tool, cursor_windows)
         else:
             windows = antigravity_windows()
     except RequestFailed:
         die("usage request failed", 75)
-    emit(tool, windows)
+    emit(tool, windows, source, measured_at)
     return 0
 
 

@@ -12,7 +12,7 @@ enum RemoteLimits {
         tool: String,
         sessionId: String?
     ) async throws -> UsageLimits {
-        let result = try await NIOSSHClient(execTimeoutSeconds: 15).exec(
+        let result = try await NIOSSHClient(execTimeoutSeconds: 30).exec(
             config,
             command: TmuxCommandBuilder.usageLimits(tool: tool, sessionId: sessionId)
         )
@@ -20,6 +20,8 @@ enum RemoteLimits {
             return UsageLimits(tool: tool, windows: [])
         }
         guard result.exitCode == 0 else { throw Unavailable() }
-        return try UsageLimits.parse(result.stdout)
+        let limits = try UsageLimits.parse(result.stdout)
+        guard limits.tool == tool else { throw Unavailable() }
+        return limits
     }
 }
