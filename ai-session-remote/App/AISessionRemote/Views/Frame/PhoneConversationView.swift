@@ -12,6 +12,7 @@ struct PhoneConversationView<TerminalContent: View>: View {
     let config: HostConnectionConfig
     let store: TodoHubStore
     let terminal: TerminalHandle
+    let inputDestination: String
     let isFrontmost: Bool
     let status: ConversationStatus?
     @Binding var showsChat: Bool
@@ -246,6 +247,9 @@ struct PhoneConversationView<TerminalContent: View>: View {
             }
             .padding(.horizontal)
             FileAttachmentStatus(attachments: fileAttachments)
+            InputDestinationLabel(destination: inputDestination)
+                .padding(.horizontal)
+                .padding(.vertical, 4)
             ChatComposer(
                 draft: $draft, focused: $composing, mode: $composerMode, editor: draftEditor,
                 connected: terminal.isConnected, promptShowing: prompt != nil || showsFallback,

@@ -190,7 +190,7 @@ struct TodoListView: View {
             }
         )
         .tag(todo.id)
-        .skinnedRow(selected: selection?.wrappedValue == todo.id)
+        .listRowBackground(selection == nil ? DS.rowBackground(selected: false) : nil)
         .rowTap(selection == nil ? { onOpen(todo) } : nil)
         // Offline, the swipes are left out: a disabled full swipe can still fire.
         .swipeActions(edge: .leading, allowsFullSwipe: true) {

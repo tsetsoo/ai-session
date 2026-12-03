@@ -221,6 +221,7 @@ targets:
     sources:
       - path: App/AISessionRemoteMacTests
       - path: App/AISessionRemoteTests/SSHConnectionPoolTests.swift
+      - path: App/AISessionRemoteTests/TerminalAppearanceTests.swift
     settings:
       GENERATE_INFOPLIST_FILE: YES
       # Removes preference keys a test run adds (the test window's saved frames).

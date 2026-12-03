@@ -4,9 +4,8 @@ import AppKit
 #endif
 
 extension AttentionKind {
-    /// Pulse colour: the app's accent for Needs you, the system accent for To review.
     var pulseTint: Color {
-        self == .needsYou ? DS.accent : Color.accentColor
+        self == .needsYou ? NeedsYouPresentation.color : Color.accentColor
     }
 }
 

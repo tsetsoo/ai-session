@@ -29,6 +29,7 @@ struct AppearanceSettingsView: View {
 
 /// Settings → Terminal: text size and the terminal's own light/dark theme.
 struct TerminalSettingsView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(TextSizeShortcuts.fontSizeKey) private var fontSize = TerminalAppearance.defaultFontSize
     @AppStorage("terminal.theme") private var themeRaw = TerminalTheme.system.rawValue
 
@@ -53,6 +54,15 @@ struct TerminalSettingsView: View {
                     Text("The \(SkinStore.shared.skin.displayName) theme sets the terminal colours. Set Claude's theme to dark with /theme.")
                 }
             }
+            Section("Preview") {
+                TerminalPalettePreview(
+                    palette: TerminalAppearance.palette(
+                        theme: TerminalTheme(rawValue: themeRaw) ?? .system,
+                        colorScheme: colorScheme, skin: SkinStore.shared.skin
+                    ),
+                    fontSize: fontSize
+                )
+            }
         }
         .skinnedList()
         .formStyle(.grouped)
@@ -66,6 +76,29 @@ struct TerminalSettingsView: View {
         case .light: "Light"
         case .dark: "Dark"
         }
+    }
+}
+
+private struct TerminalPalettePreview: View {
+    let palette: TerminalPalette
+    let fontSize: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Press ? for help")
+                .foregroundStyle(Color(palette.ansi[TerminalPalette.hintIndex]))
+            Text("+ Run all tests")
+                .foregroundStyle(Color(palette.ansi[2]))
+            Text("- Skip tests")
+                .foregroundStyle(Color(palette.ansi[1]))
+            Text("Selected text")
+                .background(Color(palette.selection))
+        }
+        .font(.system(size: TerminalAppearance.clamped(fontSize), design: .monospaced))
+        .foregroundStyle(Color(palette.foreground))
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(palette.background), in: RoundedRectangle(cornerRadius: DS.radius(6)))
     }
 }
 

@@ -19,6 +19,9 @@ struct TerminalPalette: Equatable {
     /// The 16 ANSI colours: 8 normal, then 8 bright.
     let ansi: [PlatformNativeColor]
 
+    /// ANSI bright black (SGR 90), used for terminal hints.
+    static let hintIndex = 8
+
     private static func hexes(_ values: [UInt32]) -> [PlatformNativeColor] {
         values.map { PlatformNativeColor(hex: $0) }
     }
@@ -29,7 +32,7 @@ struct TerminalPalette: Equatable {
         cursor: PlatformNativeColor(hex: 0xB4532E),
         selection: PlatformNativeColor(hex: 0xB4532E).withAlphaComponent(0.25),
         ansi: hexes([
-            0x1F1E1C, 0xB3261E, 0x2E7D32, 0x8A6100, 0x1F5FBF, 0x8E3B9E, 0x0F7580, 0x9A9890,
+            0x1F1E1C, 0xB3261E, 0x2E7D32, 0x8A6100, 0x1F5FBF, 0x8E3B9E, 0x0F7580, 0x706E67,
             0x5C5B57, 0xD32F2F, 0x388E3C, 0xA66F00, 0x2F6FDB, 0xA64DB8, 0x12909E, 0x6B6A66,
         ])
     )
@@ -41,7 +44,7 @@ struct TerminalPalette: Equatable {
         selection: PlatformNativeColor(hex: 0xE8916F).withAlphaComponent(0.30),
         ansi: hexes([
             0x3A3A38, 0xF2766B, 0x7FCB83, 0xE5B95C, 0x6FA8F0, 0xC792EA, 0x5CC8D6, 0xC8C6C0,
-            0x6B6A66, 0xFF9C92, 0xA3E0A6, 0xF2D084, 0x9CC5F7, 0xDDB4F2, 0x8EDDE8, 0xF5F3EE,
+            0x888781, 0xFF9C92, 0xA3E0A6, 0xF2D084, 0x9CC5F7, 0xDDB4F2, 0x8EDDE8, 0xF5F3EE,
         ])
     )
 
@@ -146,16 +149,17 @@ enum TerminalAppearance {
         view.nativeForegroundColor = palette.foreground
         view.caretColor = palette.cursor
         view.selectedTextBackgroundColor = palette.selection
+        view.selectedTextForegroundColor = palette.foreground
         let font = PlatformNativeFont.monospacedSystemFont(ofSize: CGFloat(clamped(fontSize)), weight: .regular)
         if view.font.pointSize != font.pointSize {
             view.font = font
         }
         #if os(iOS)
-        // SwiftTerm's setup clears `nativeBackgroundColor` onto the layer then
-        // sets the property to `.clear`. Re-paint both so unused glyph gaps and
-        // safe-area bleed match the terminal chrome (no mismatched bars).
-        view.layer.backgroundColor = palette.background.cgColor
         view.backgroundColor = palette.background
+        view.layer.backgroundColor = palette.background.cgColor
+        // UIKit marks the layer opaque when setting an opaque view background.
+        // SwiftTerm clears the drawing surface to reveal the layer background.
+        view.layer.isOpaque = false
         #endif
     }
 

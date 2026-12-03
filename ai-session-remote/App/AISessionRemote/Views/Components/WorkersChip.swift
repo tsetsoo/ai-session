@@ -10,7 +10,7 @@ struct WorkersChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: DS.spacing.xs) {
-                Image(systemName: tally.needsYou > 0 ? "hand.raised.fill" : "person.2")
+                Image(systemName: tally.needsYou > 0 ? NeedsYouPresentation.symbol : "person.2")
                     .foregroundStyle(tally.needsYou > 0 ? WorkerStateLabel.needsYouColor : Color.secondary)
                 Text(label)
                     .font(.caption)

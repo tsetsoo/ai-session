@@ -49,10 +49,10 @@ struct ConversationSwitcherBar: View {
                         Text(ResearchAgents.stateText(attempt) ?? "Failed")
                         Button("Retry", systemImage: "arrow.clockwise") { onRetry(attempt) }
                     } label: {
-                        Label("\(ResearchAgents.label(attempt)) · didn't start", systemImage: "exclamationmark.triangle")
+                        Label("\(ResearchAgents.label(attempt)) · Failed", systemImage: "exclamationmark.triangle.fill")
                     }
                     .fixedSize()
-                    .foregroundStyle(DS.warning)
+                    .foregroundStyle(DS.destructive)
                     .help("This agent didn't start")
                 }
                 Spacer(minLength: 0)

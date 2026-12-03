@@ -28,8 +28,14 @@ struct ConversationRow: View {
             ToolIcon(tool: conversation.tool)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: DS.spacing.s) {
-                    StatusBadge(status, style: .dot)
-                        .frame(width: Self.dotColumn)
+                    Group {
+                        if status == .needsYou {
+                            Color.clear.accessibilityHidden(true)
+                        } else {
+                            StatusBadge(status, style: .dot)
+                        }
+                    }
+                    .frame(width: Self.dotColumn, height: 12)
                     Text(title)
                         .font(.body.weight(.semibold))
                         .lineLimit(1)
@@ -58,6 +64,7 @@ struct ConversationRow: View {
                     }
                 }
                 HStack(spacing: DS.spacing.s) {
+                    if status == .needsYou { StatusBadge(status) }
                     Text(conversation.computer.name)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let review {
@@ -154,7 +161,7 @@ private struct ConversationMessageLabel: View {
     var body: some View {
         TimelineView(.everyMinute) { context in
             Text(RowText.conversationMessage(conversation, status: status, now: context.date))
-                .foregroundStyle(status == .needsYou ? DS.accent : Color.secondary)
+                .foregroundStyle(.secondary)
         }
     }
 }

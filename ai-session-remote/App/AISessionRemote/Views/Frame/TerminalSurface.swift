@@ -167,6 +167,8 @@ final class TerminalClickGate: NSView {
     /// A key, click, drag or scroll for this terminal's window (see `TerminalClipboard`).
     var onUserInput: (() -> Void)?
     private var inputMonitor: Any?
+    var onKeyboardFocusChanged: (() -> Void)?
+    private var firstResponderObservation: NSKeyValueObservation?
     private var coverView: NSView?
     private var passesThrough = false
 
@@ -188,6 +190,10 @@ final class TerminalClickGate: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        firstResponderObservation = window?.observe(\.firstResponder) { [weak self] _, _ in
+            self?.scheduleFocusUpdate()
+        }
+        scheduleFocusUpdate()
         if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
         inputMonitor = nil
         guard window != nil else { return }
@@ -204,6 +210,10 @@ final class TerminalClickGate: NSView {
             }
             return event
         }
+    }
+
+    private func scheduleFocusUpdate() {
+        DispatchQueue.main.async { [weak self] in self?.onKeyboardFocusChanged?() }
     }
 
     func apply(_ target: TerminalHitTarget, cover: NSView? = nil) {
@@ -281,6 +291,7 @@ private struct TerminalContainerView: NSViewRepresentable {
     let selectsTextOnDrag: Bool
     let canDropFiles: Bool
     let onDropFiles: ([URL]) -> Bool
+    let onKeyboardFocusChanged: () -> Void
 
     func makeCoordinator() -> CoverHost { CoverHost() }
 
@@ -300,6 +311,7 @@ private struct TerminalContainerView: NSViewRepresentable {
         }
         coordinator.attach(to: view)
         let gate = TerminalClickGate(terminalView: view)
+        gate.onKeyboardFocusChanged = onKeyboardFocusChanged
         gate.beforeGridResize = { [weak coordinator] in coordinator?.flushHeldOutput() }
         gate.onUserInput = { [weak coordinator] in coordinator?.noteUserInputEvent() }
         updateCover(gate, context: context)
@@ -314,6 +326,7 @@ private struct TerminalContainerView: NSViewRepresentable {
             view.canDropFiles = canDropFiles
             view.onDropFiles = onDropFiles
         }
+        gate.onKeyboardFocusChanged = onKeyboardFocusChanged
         coordinator.attach(to: gate.terminalView)
         updateCover(gate, context: context)
     }
@@ -441,6 +454,7 @@ struct TerminalSurface: View {
     let config: HostConnectionConfig
     let mode: TerminalMode
     private let hostName: String?
+    private let inputDestination: String
     private let focusOnConnect: Bool
     private let handle: TerminalHandle?
     private let onDetach: (() -> Void)?
@@ -480,6 +494,9 @@ struct TerminalSurface: View {
     #if os(iOS)
     @State private var ctrlArmed = false
     @State private var keyboardVisible = false
+    #else
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @State private var hasKeyboardFocus = false
     #endif
 
     /// - Parameters:
@@ -498,6 +515,7 @@ struct TerminalSurface: View {
         config: HostConnectionConfig,
         mode: TerminalMode,
         hostName: String? = nil,
+        inputDestination: String? = nil,
         focusOnConnect: Bool = true,
         handle: TerminalHandle? = nil,
         onDetach: (() -> Void)? = nil,
@@ -518,6 +536,7 @@ struct TerminalSurface: View {
         self.config = config
         self.mode = mode
         self.hostName = hostName
+        self.inputDestination = inputDestination ?? hostName ?? config.host
         self.focusOnConnect = focusOnConnect
         self.handle = handle
         self.onDetach = onDetach
@@ -543,7 +562,12 @@ struct TerminalSurface: View {
     var body: some View {
         #if os(iOS)
         surface
-            .safeAreaInset(edge: .bottom, spacing: 0) { keyBar }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    destinationBar
+                    keyBar
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardVisible = true
             }
@@ -560,9 +584,48 @@ struct TerminalSurface: View {
                 coordinator.controlModifier = armed
             }
         #else
-        surface
+        VStack(spacing: 0) {
+            destinationBar
+            surface
+        }
+        .overlay {
+            if shown, hasKeyboardFocus, hitTarget == .grid {
+                let outline = RoundedRectangle(cornerRadius: DS.radius(6))
+                outline
+                    .strokeBorder(Color(palette.background), lineWidth: colorSchemeContrast == .increased ? 5 : 4)
+                    .overlay {
+                        outline.inset(by: 1)
+                            .strokeBorder(Color(palette.foreground), lineWidth: colorSchemeContrast == .increased ? 3 : 2)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            updateKeyboardFocus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            updateKeyboardFocus()
+        }
         #endif
     }
+
+    private var destinationBar: some View {
+        InputDestinationLabel(destination: inputDestination)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(.regularMaterial)
+    }
+
+    #if os(macOS)
+    private func updateKeyboardFocus() {
+        guard let view = coordinator.terminalView, let window = view.window else {
+            hasKeyboardFocus = false
+            return
+        }
+        hasKeyboardFocus = window.isKeyWindow && window.firstResponder === view
+    }
+    #endif
 
     #if os(iOS)
     /// Docked under the terminal, so the terminal resizes (through SwiftTerm's normal resize)
@@ -782,7 +845,8 @@ struct TerminalSurface: View {
                 guard connectionState == .connected, hitTarget == .grid else { return false }
                 fileAttachments.upload(urls, config: config) { coordinator.insertAttachment($0) }
                 return true
-            }
+            },
+            onKeyboardFocusChanged: updateKeyboardFocus
         )
         .padding(Self.inset)
         .background(Color(palette.background))
@@ -866,5 +930,22 @@ struct TerminalSurface: View {
         isDisconnected = false
         connectionError = nil
         await coordinator.reconnect()
+    }
+}
+
+/// The host and project bound to the surface or composer that sends input.
+struct InputDestinationLabel: View {
+    let destination: String
+
+    var body: some View {
+        Text(destination)
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Input destination: \(destination)")
+            #if os(macOS)
+            .help(destination)
+            #endif
     }
 }
