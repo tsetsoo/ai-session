@@ -4,15 +4,19 @@ import base64
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
+from typing import NamedTuple
 
 BASE = "main"
 CONFIG_FILE = "sentry-gitlab-publish.json"
+SSH_KEY = "id_ed25519"
 DESCRIPTION_START = "<!-- Sentry fix summary -->"
 DESCRIPTION_END = "<!-- End Sentry fix summary -->"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -20,6 +24,12 @@ SHA = re.compile(r"[0-9a-f]{40}")
 
 class PublishError(Exception):
     pass
+
+
+class PublishingConfig(NamedTuple):
+    project: str
+    token: str
+    transport: str
 
 
 def load_config(path):
@@ -30,11 +40,13 @@ def load_config(path):
                 return None
             settings = json.loads(file.read(4096))
             project, token = settings["project"], settings["token"]
+            transport = settings.get("transport", "https")
             if (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+", project)
-                    or not re.fullmatch(r"[A-Za-z0-9_.-]{16,512}", token)):
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]{16,512}", token)
+                    or transport not in ("https", "ssh")):
                 return None
-            return project, token
-    except (OSError, ValueError, KeyError, TypeError):
+            return PublishingConfig(project, token, transport)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -82,7 +94,21 @@ class GitLab:
             raise PublishError("GitLab could not be reached or returned an invalid response") from None
 
 
-def push(top, sha, branch, web, credential, env, scratch):
+def ssh_command(key):
+    try:
+        info = key.lstat()
+    except OSError:
+        raise PublishError("The host needs the dedicated GitLab SSH key") from None
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PublishError("The dedicated GitLab SSH key must be a private file owned by the runner")
+    return shlex.join([
+        "/usr/bin/ssh", "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+        "-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
+        "-i", str(key),
+    ])
+
+
+def push(top, sha, branch, config, env, scratch):
     # An empty repository borrows only the objects. No worktree Git config, hooks, remote
     # rewrites or credential helpers are involved in the authenticated push.
     objects = git(top, "rev-parse", "--path-format=absolute", "--git-path", "objects", env=env)
@@ -92,18 +118,23 @@ def push(top, sha, branch, web, credential, env, scratch):
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
         if git(directory, "init", "--bare", "--template=", env=env).returncode:
             raise PublishError("Could not initialize a temporary Git repository")
-        basic = base64.b64encode(("oauth2:" + credential).encode()).decode()
-        with open(os.path.join(directory, "config"), "a") as config:
-            config.write("\n[http]\n\textraHeader = Authorization: Basic " + basic + "\n")
         push_env = dict(env, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects.stdout.strip())
+        if config.transport == "ssh":
+            push_env["GIT_SSH_COMMAND"] = ssh_command(Path(scratch) / SSH_KEY)
+            remote = "git@gitlab.com:" + config.project + ".git"
+        else:
+            basic = base64.b64encode(("oauth2:" + config.token).encode()).decode()
+            with open(os.path.join(directory, "config"), "a") as git_config:
+                git_config.write("\n[http]\n\textraHeader = Authorization: Basic " + basic + "\n")
+            remote = "https://gitlab.com/" + config.project + ".git"
         result = git(directory, "-c", "http.followRedirects=false", "push", "--no-verify",
-                     web + ".git", f"{sha}:refs/heads/{branch}", env=push_env, timeout=45)
+                     remote, f"{sha}:refs/heads/{branch}", env=push_env, timeout=45)
         if result.returncode:
-            raise PublishError("GitLab rejected the branch push or it timed out. Check the token and branch permissions")
+            raise PublishError("GitLab rejected the branch push or it timed out. Check Git transport and branch permissions")
 
 
 def publish(entry, request, config, scratch):
-    project_path, credential = config
+    project_path = config.project
     web = "https://gitlab.com/" + project_path
     branch, sha, base = request["branch"], request["sha"], entry.get("base", "")
     top = entry.get("top", "")
@@ -127,7 +158,7 @@ def publish(entry, request, config, scratch):
            ".gitlab-ci.yml", ".gitlab/ci", env=env).returncode:
         raise PublishError("This fix changes GitLab configuration and needs manual publication")
 
-    api = GitLab(project_path, credential)
+    api = GitLab(project_path, config.token)
     project = api.request("GET")
     if project.get("path_with_namespace") != project_path or project.get("default_branch") != BASE:
         raise PublishError("The GitLab project or default branch does not match the configured target")
@@ -141,7 +172,7 @@ def publish(entry, request, config, scratch):
                     or existing.get("target_branch") != BASE or existing.get("state") != "opened"
                     or not existing.get("draft")):
         raise PublishError("This branch already has a merge request that the runner cannot update")
-    push(top, sha, branch, web, credential, env, scratch)
+    push(top, sha, branch, config, env, scratch)
 
     issues = []
     for key, url in request["issues"]:

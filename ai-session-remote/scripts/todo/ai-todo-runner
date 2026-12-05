@@ -827,7 +827,7 @@ def start_run(hub, computer_id, due, folders):
             body["guarded_worker"] = True
             if config := sentry_mr.load_config(SENTRY_MR_CONFIG):
                 try:
-                    body["sentry_merge_requests"] = sentry_mr.matches_project(root, config[0])
+                    body["sentry_merge_requests"] = sentry_mr.matches_project(root, config.project)
                 except sentry_mr.PublishError:
                     pass
         if run.get("attempt_effort"):
