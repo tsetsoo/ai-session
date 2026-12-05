@@ -33,6 +33,8 @@ jobs:
         run: python3 ai-session-remote/scripts/todo/test-launch.py
       - name: Offline restart regressions (skipped without tmux)
         run: python3 ai-session-remote/scripts/todo/test-restart.py
+      - name: Sentry merge request configuration
+        run: python3 ai-session-remote/scripts/todo/test-sentry-merge-request.py
       - name: Shell syntax
         run: |
           bash -n ai-session-remote/scripts/todo/install.sh
