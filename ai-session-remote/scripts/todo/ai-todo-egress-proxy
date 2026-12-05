@@ -18,9 +18,13 @@ Two kinds of request, each bound to the one host it names:
   TLS, a different name or ECH: the tunnel is closed and logged. CONNECT to any other port
   (80, the hub's) is refused: the hub is plain http, reached by absolute-URI requests.
 - Plain-HTTP absolute-URI requests (`GET http://host[:port]/...`) to port 80 or the hub's
-  port: the request line is rewritten to origin-form and Host is rewritten from the URI
-  (the client's own Host line is dropped), so the request can't be routed to another
-  site on the same CDN or virtual host. The body is never read, only relayed.
+  port: the head is checked strictly (no bare CR or LF, no control characters, token
+  method and header names, HTTP/1.0 or HTTP/1.1, no folded lines, no Transfer-Encoding,
+  at most one numeric Content-Length; anything else is 400 and logged) and rebuilt from
+  its parsed parts in origin-form, with Host from the URI (the client's own Host is
+  dropped) and Connection: close, so the request can't be routed to another site on the
+  same CDN or virtual host. Exactly one request goes upstream per connection: the head and
+  Content-Length body bytes (relayed, never inspected); nothing after them is forwarded.
 Anything else gets 403 (400 when malformed) and `time host:port` (plus a reason for a
 refused tunnel) is appended to --log: never paths, headers or bodies.
 
@@ -69,6 +73,15 @@ HELLO_TIMEOUT = 10
 CONNECT_TIMEOUT = 15
 IDLE_TIMEOUT = 600  # a relay with no bytes either way for this long is closed
 MAX_CONNECTIONS = 256
+# RFC 7230: a token (methods, header names), a request target (visible ASCII), a header
+# value (visible ASCII, obs-text, spaces and tabs inside).
+TOKEN = re.compile(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+TARGET = re.compile(rb"[\x21-\x7e]+")
+VALUE = re.compile(rb"[\x21-\x7e\x80-\xff]([\x20-\x7e\x80-\xff\t]*[\x21-\x7e\x80-\xff])?|")
+VERSIONS = (b"HTTP/1.0", b"HTTP/1.1")
+HOP_BY_HOP = {b"host", b"connection", b"keep-alive", b"proxy-connection", b"proxy-authorization",
+              b"proxy-authenticate", b"te", b"trailer", b"upgrade", b"content-length"}
+BODY_TIMEOUT = 60  # per read of a plain request's body
 NAME = re.compile(r"[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*")
 EXT_SERVER_NAME = 0
 EXT_ECH = 0xFE0D
@@ -250,21 +263,31 @@ class Proxy:
         except Exception:  # noqa: BLE001 - a client must never crash or trace the proxy
             pass
 
+    def malformed(self, conn, text="bad request"):
+        """400 for a head the proxy won't pass on, logged without any of its contents."""
+        with self.log_lock:
+            try:
+                os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
+                with open(self.log_path, "a", encoding="utf-8") as handle:
+                    handle.write("%s malformed-request\n" % time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+            except OSError:
+                pass
+        reply(conn, 400, "Bad Request", text + "\n")
+
     def serve(self, conn):
         head, rest = read_head(conn)
         if head is None:
             reply(conn, 400, "Bad Request", "bad request\n")
             return
-        lines = head.split(b"\r\n")
-        try:
-            method, target, version = lines[0].decode("ascii").split(" ")
-        except (UnicodeDecodeError, ValueError):
-            reply(conn, 400, "Bad Request", "bad request\n")
+        parsed = parse_head(head)
+        if parsed is None:
+            self.malformed(conn)
             return
-        if method.upper() == "CONNECT":
+        method, target, version, headers = parsed
+        if method.upper() == b"CONNECT":
             self.tunnel(conn, target, rest)
         else:
-            self.forward(conn, method, target, version, lines[1:], rest)
+            self.forward(conn, method, target, version, headers, rest)
 
     def tunnel(self, conn, target, rest):
         parsed = split_host_port(target)
@@ -317,20 +340,31 @@ class Proxy:
             upstream.sendall(hello)
             relay(conn, upstream)
 
-    def forward(self, conn, method, target, version, header_lines, rest):
+    def forward(self, conn, method, target, version, headers, rest):
+        """Exactly one request: the head rebuilt from its parsed parts (Host from the URI,
+        Connection: close), then exactly Content-Length body bytes. Nothing else the client
+        sends on this connection reaches upstream."""
         url = urllib.parse.urlsplit(target)
-        if url.scheme.lower() != "http" or not url.hostname:
-            reply(conn, 400, "Bad Request", "only absolute http:// URLs and CONNECT\n")
+        if url.scheme.lower() != "http" or not url.hostname or url.username is not None or url.fragment:
+            self.malformed(conn, "only absolute http:// URLs and CONNECT")
             return
         try:
             port = url.port or 80
         except ValueError:
-            reply(conn, 400, "Bad Request", "bad port\n")
+            self.malformed(conn, "bad port")
             return
         host = url.hostname
         if normalize(host) is None:
-            reply(conn, 400, "Bad Request", "bad host\n")
+            self.malformed(conn, "bad host")
             return
+        names = [name.lower() for name, _ in headers]
+        lengths = [value for name, value in headers if name.lower() == b"content-length"]
+        # Transfer-Encoding (chunked or anything else) and more than one, or a non-numeric,
+        # Content-Length: the body's end would be ambiguous.
+        if b"transfer-encoding" in names or len(lengths) > 1 or (lengths and not lengths[0].isdigit()):
+            self.malformed(conn, "Transfer-Encoding or a bad Content-Length")
+            return
+        body_length = int(lengths[0]) if lengths else 0
         if port not in self.http_ports or not host_allowed(host, self.rules):
             self.deny(conn, host, port)
             return
@@ -338,22 +372,89 @@ class Proxy:
         if url.query:
             path += "?" + url.query
         authority = ("[%s]" % host if ":" in host else host) + ("" if port == 80 else ":%d" % port)
-        headers = [("%s %s %s" % (method, path, version)).encode("ascii"),
-                   ("Host: %s" % authority).encode("ascii")]
-        for line in header_lines:
-            name = line.split(b":", 1)[0].strip().lower()
+        out = [b"%s %s %s" % (method, path.encode("ascii"), version), b"Host: " + authority.encode("ascii")]
+        for name, value in headers:
             # The client's Host would route the request to another site on the same IP.
-            if name in (b"host", b"proxy-connection", b"proxy-authorization", b"connection", b"keep-alive"):
-                continue
-            headers.append(line)
+            if name.lower() not in HOP_BY_HOP:
+                out.append(name + b": " + value)
+        if lengths:
+            out.append(b"Content-Length: %d" % body_length)
         # One request per connection: the next one may be for another host.
-        headers.append(b"Connection: close")
+        out.append(b"Connection: close")
         upstream = open_upstream(conn, host, port)
         if upstream is None:
             return
         with upstream:
-            upstream.sendall(b"\r\n".join(headers) + b"\r\n\r\n" + rest)
-            relay(conn, upstream)
+            upstream.sendall(b"\r\n".join(out) + b"\r\n\r\n" + rest[:body_length])
+            left = body_length - min(len(rest), body_length)
+            conn.settimeout(BODY_TIMEOUT)
+            while left > 0:
+                chunk = conn.recv(min(left, 65536))
+                if not chunk:
+                    return
+                upstream.sendall(chunk)
+                left -= len(chunk)
+            conn.settimeout(None)
+            # The upstream write side stays open (a half-close reads as an abort to some
+            # servers, hyper's default among them), but nothing more goes into it.
+            relay_response(conn, upstream)
+
+
+def parse_head(head):
+    """(method, target, version, [(name, value)]) as bytes (target as str), or None for a
+    head the proxy refuses: a bare CR or LF, NUL or another control character (HTAB only
+    inside header values), a method or header name that isn't a token, a version other
+    than HTTP/1.0 or HTTP/1.1, a line folded onto the previous one (obs-fold), or a header
+    line without a colon."""
+    lines = head.split(b"\r\n")
+    if any(b"\r" in line or b"\n" in line for line in lines):
+        return None
+    parts = lines[0].split(b" ")
+    if len(parts) != 3:
+        return None
+    method, target, version = parts
+    if not TOKEN.fullmatch(method) or not TARGET.fullmatch(target) or version not in VERSIONS:
+        return None
+    headers = []
+    for line in lines[1:]:
+        if not line or line[:1] in (b" ", b"\t"):
+            return None
+        name, colon, value = line.partition(b":")
+        if not colon or not TOKEN.fullmatch(name):
+            return None
+        value = value.strip(b" \t")
+        if not VALUE.fullmatch(value):
+            return None
+        headers.append((name, value))
+    return method, target.decode("ascii"), version, headers
+
+
+def relay_response(conn, upstream, idle=None):
+    """Upstream to client only, until upstream closes; what the client sends now is read
+    and dropped (so its close is noticed), never forwarded."""
+    idle = IDLE_TIMEOUT if idle is None else idle
+    with selectors.DefaultSelector() as selector:
+        selector.register(conn, selectors.EVENT_READ)
+        selector.register(upstream, selectors.EVENT_READ)
+        while True:
+            events = selector.select(idle)
+            if not events:
+                return
+            for key, _ in events:
+                try:
+                    data = key.fileobj.recv(65536)
+                except OSError:
+                    return
+                if key.fileobj is conn:
+                    if not data:
+                        return
+                    continue
+                if not data:
+                    return
+                try:
+                    conn.sendall(data)
+                except OSError:
+                    return
 
 
 def read_head(conn):

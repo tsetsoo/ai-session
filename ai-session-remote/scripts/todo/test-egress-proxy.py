@@ -3,6 +3,7 @@
 server and a local TCP echo server. No real network: every allowed host is local, and a
 denied host is never resolved."""
 import http.server
+import json
 import importlib.machinery
 import importlib.util
 import os
@@ -193,6 +194,15 @@ class EchoServer:
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        data = self.rfile.read(size)
+        body = b"posted=" + data
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         hosts = self.headers.get_all("Host") or []
         body = ("path=%s host=%s hosts=%d" % (self.path, ",".join(hosts), len(hosts))).encode()
@@ -203,6 +213,57 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+class RecordingUpstream:
+    """A raw upstream that records every byte of every connection, answers the first request
+    on each with 200, and keeps reading (to catch pipelined bytes) until the client goes
+    quiet for half a second."""
+
+    def __init__(self):
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+        self.connections = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            record = bytearray()
+            self.connections.append(record)
+            threading.Thread(target=self.handle, args=(conn, record), daemon=True).start()
+
+    @staticmethod
+    def handle(conn, record):
+        with conn:
+            conn.settimeout(0.5)
+            answered = False
+            while True:
+                try:
+                    data = conn.recv(4096)
+                except OSError:
+                    return
+                if not data:
+                    return
+                record += data
+                if not answered and b"\r\n\r\n" in record:
+                    answered = True
+                    try:
+                        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                    except OSError:
+                        return
+
+    def received(self):
+        time.sleep(0.8)
+        return [bytes(r) for r in self.connections]
+
+    def close(self):
+        self.sock.close()
 
 
 class QuietServer(http.server.ThreadingHTTPServer):
@@ -221,6 +282,7 @@ class ProxyTests(unittest.TestCase):
         self.port = self.http.server_address[1]
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.echo = EchoServer()
+        self.upstream = RecordingUpstream()
         self.allow = self.dir / "egress-allow.conf"
         self.allow.write_text("# test\n")
         self.log = self.dir / "log" / "egress-denied.log"
@@ -247,6 +309,7 @@ class ProxyTests(unittest.TestCase):
     def tearDown(self):
         self.stop_proxy()
         self.echo.close()
+        self.upstream.close()
         self.http.shutdown()
         self.http.server_close()
         self.tmp.cleanup()
@@ -384,6 +447,96 @@ class ProxyTests(unittest.TestCase):
         self.assertTrue(lines[0].endswith(" other.invalid:%d" % self.port), lines)
         self.assertNotIn("secret", lines[0])
         self.assertNotIn("token", lines[0])
+
+    def bad_head(self, raw):
+        """raw (with UP for the recording upstream's port) gets 400, is logged, and nothing
+        reaches upstream."""
+        if not getattr(self, "hub_is_upstream", False):
+            self.start_proxy(hub="http://localhost:%d" % self.upstream.port)
+            self.hub_is_upstream = True
+        before = len(self.log_lines())
+        data = self.request(raw.replace(b"UP", str(self.upstream.port).encode()))
+        self.assertTrue(data.startswith(b"HTTP/1.1 400"), (raw, data))
+        self.assertEqual(self.upstream.received(), [], raw)
+        lines = self.log_lines()
+        self.assertEqual(len(lines), before + 1, lines)
+        self.assertTrue(lines[-1].endswith(" malformed-request"), lines)
+        self.assertNotIn("evil", lines[-1])
+
+    def test_bare_lf_heads_are_400_and_never_reach_upstream(self):
+        for raw in (b"GET http://localhost:UP/a HTTP/1.1\nHost:evil.example\n\n\r\n\r\n",
+                    b"GET http://localhost:UP/a HTTP/1.1\r\nX: y\nHost: evil.example\r\n\r\n",
+                    b"GET http://localhost:UP/a\nHost:evil.example HTTP/1.1\r\n\r\n"):
+            self.bad_head(raw)
+
+    def test_bare_cr_nul_and_control_characters_are_400(self):
+        for raw in (b"GET http://localhost:UP/a HTTP/1.1\r\nX: a\rHost: evil.example\r\n\r\n",
+                    b"GET http://localhost:UP/a HTTP/1.1\r\nX: a\x00b\r\n\r\n",
+                    b"GET http://localhost:UP/a HTTP/1.1\r\nX: a\x0bb\r\n\r\n",
+                    b"GET http://localhost:UP/a\x7f HTTP/1.1\r\n\r\n"):
+            self.bad_head(raw)
+
+    def test_obs_fold_bad_names_methods_and_versions_are_400(self):
+        for raw in (b"GET http://localhost:UP/a HTTP/1.1\r\nX: a\r\n Host: evil.example\r\n\r\n",
+                    b"GET http://localhost:UP/a HTTP/1.1\r\nX: a\r\n\tHost: evil.example\r\n\r\n",
+                    b"GET http://localhost:UP/a HTTP/1.1\r\nHost : evil.example\r\n\r\n",
+                    b"GET http://localhost:UP/a HTTP/1.1\r\nX(y): z\r\n\r\n",
+                    b"GET http://localhost:UP/a HTTP/1.1\r\nno colon\r\n\r\n",
+                    b"GET http://localhost:UP/a HTTP/1.2\r\n\r\n",
+                    b"GET http://localhost:UP/a HTTP/2.0\r\n\r\n",
+                    b"GET http://localhost:UP/a http/1.1\r\n\r\n",
+                    b"G(T http://localhost:UP/a HTTP/1.1\r\n\r\n",
+                    b"GET  http://localhost:UP/a HTTP/1.1\r\n\r\n"):
+            self.bad_head(raw)
+
+    def test_transfer_encoding_and_bad_content_length_are_400(self):
+        for raw in (b"POST http://localhost:UP/a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                    b"POST http://localhost:UP/a HTTP/1.1\r\ntransfer-encoding: identity\r\nContent-Length: 1\r\n\r\nx",
+                    b"POST http://localhost:UP/a HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx",
+                    b"POST http://localhost:UP/a HTTP/1.1\r\nContent-Length: 1, 1\r\n\r\nx",
+                    b"POST http://localhost:UP/a HTTP/1.1\r\nContent-Length: -1\r\n\r\n"):
+            self.bad_head(raw)
+
+    def test_one_request_per_connection_pipelined_bytes_never_reach_upstream(self):
+        self.start_proxy(hub="http://localhost:%d" % self.upstream.port)
+        up = self.upstream.port
+        smuggled = b"GET http://localhost:%d/b HTTP/1.1\r\nHost: evil.example\r\n\r\n" % up
+        with socket.create_connection(("127.0.0.1", self.proxy_port), timeout=5) as conn:
+            conn.sendall(b"POST http://localhost:%d/a HTTP/1.1\r\nHost: evil.example\r\nX-Keep: 1\r\n"
+                         b"Content-Length: 5\r\n\r\nhel" % up)
+            time.sleep(0.2)
+            conn.sendall(b"lo" + smuggled)
+            time.sleep(0.2)
+            conn.sendall(smuggled)
+            data = read_all(conn)
+        self.assertTrue(data.startswith(b"HTTP/1.1 200"), data)
+        got = self.upstream.received()
+        self.assertEqual(len(got), 1, got)
+        head, _, body = got[0].partition(b"\r\n\r\n")
+        self.assertEqual(body, b"hello")
+        lines = head.split(b"\r\n")
+        self.assertEqual(lines[0], b"POST /a HTTP/1.1")
+        self.assertEqual([l for l in lines if l.lower().startswith(b"host:")], [b"Host: localhost:%d" % up])
+        self.assertIn(b"X-Keep: 1", lines)
+        self.assertIn(b"Content-Length: 5", lines)
+        self.assertIn(b"Connection: close", lines)
+        self.assertNotIn(b"evil", got[0])
+
+    def test_post_with_a_body_is_forwarded_intact(self):
+        payload = json.dumps({"note": "fixed it", "commits": ["abc"], "n": "\u00e9" * 3000}).encode()
+        proxy_url = "http://127.0.0.1:%d" % self.proxy_port
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url}))
+        request = urllib.request.Request("http://localhost:%d/api/watch/runs/r/outcome" % self.port, data=payload,
+                                         headers={"Content-Type": "application/json"}, method="POST")
+        with opener.open(request, timeout=5) as response:
+            self.assertEqual(response.read(), b"posted=" + payload)
+        if shutil.which("curl"):
+            env = dict(os.environ, http_proxy=proxy_url, NO_PROXY="", no_proxy="")
+            out = subprocess.run(["curl", "-s", "-H", "Content-Type: application/json", "--data-binary", "@-",
+                                  "http://localhost:%d/api/conversations/mcp" % self.port],
+                                 input=payload, env=env, capture_output=True, timeout=10).stdout
+            self.assertEqual(out, b"posted=" + payload)
+        self.assertEqual(self.log_lines(), [])
 
     def test_plain_get_to_a_tls_port_is_403(self):
         data = self.request(b"GET http://localhost:443/ HTTP/1.1\r\n\r\n")
