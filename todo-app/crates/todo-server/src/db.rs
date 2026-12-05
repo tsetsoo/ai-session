@@ -217,6 +217,16 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
         conn.execute_batch("ALTER TABLE job_runs ADD COLUMN attempt_effort TEXT;")
             .expect("Failed to add research effort");
     }
+    if target_version >= 48 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sentry_merge_requests (
+                run_id TEXT PRIMARY KEY REFERENCES job_runs(id) ON DELETE CASCADE,
+                sha TEXT NOT NULL, tests TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('queued', 'opened', 'failed')),
+                message TEXT NOT NULL DEFAULT ''
+            );",
+        ).expect("Failed to create the Sentry merge request queue");
+    }
     if version <= target_version {
         conn.pragma_update(None, "user_version", target_version)
             .expect("Failed to record the schema version");
@@ -1240,7 +1250,8 @@ fn table_sql(conn: &Connection, table: &str) -> rusqlite::Result<Option<String>>
 /// - v45: `conversations.pending_approval` for remote/lock-screen approvals (additive).
 /// - v46: Live Activity token registrations and prompt identity.
 /// - v47: `job_runs.attempt_effort` for Research Now (additive).
-pub const SCHEMA_VERSION: i64 = 47;
+/// - v48: Sentry merge request submissions and results.
+pub const SCHEMA_VERSION: i64 = 48;
 
 /// The database's schema version. Databases written before versioning (user_version 0)
 /// are classified once by their table definitions; after startup the number is stored.

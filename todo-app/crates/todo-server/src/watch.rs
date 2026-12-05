@@ -632,8 +632,10 @@ pub(crate) fn list_issues_db(conn: &Connection, which: &str, now: DateTime<Utc>)
     let mut stmt = conn.prepare(&format!(
         "SELECT i.id, i.watcher, i.key, i.job_id, i.project_id, i.title, i.details, i.url, i.folder, i.state, i.taken_run_id,
                 r.todo_id, i.outcome, i.outcome_note, i.resolve_error, i.first_seen, i.last_seen, i.cleared_at, i.updated_at,
-                r.branch, (SELECT c.cwd FROM conversations c WHERE c.todo_id = r.todo_id ORDER BY c.created_at LIMIT 1), i.commits
+                r.branch, (SELECT c.cwd FROM conversations c WHERE c.todo_id = r.todo_id ORDER BY c.created_at LIMIT 1), i.commits,
+                m.state, NULLIF(m.message, '')
          FROM watch_issues i LEFT JOIN job_runs r ON r.id = i.taken_run_id
+         LEFT JOIN sentry_merge_requests m ON m.run_id = r.id AND i.outcome = 'fixed' AND i.watcher = 'sentry'
          WHERE {filter} ORDER BY i.last_seen DESC, i.rowid DESC LIMIT 500"
     ))?;
     let rows = stmt.query_map(params![sql_time(now - Duration::days(7))], |r| {
@@ -660,6 +662,8 @@ pub(crate) fn list_issues_db(conn: &Connection, which: &str, now: DateTime<Utc>)
             branch: r.get(19)?,
             worktree: r.get(20)?,
             commits: r.get::<_, Option<String>>(21)?.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default(),
+            merge_request_state: r.get(22)?,
+            merge_request_message: r.get(23)?,
         })
     })?;
     rows.collect()
@@ -1062,6 +1066,145 @@ pub async fn run_sentry_resolve(
         return respond(e);
     }
     done(sentry_run_issue(&conn, &path, &body.key, true), &broadcaster)
+}
+
+#[derive(serde::Deserialize)]
+pub struct MergeRequestSubmission {
+    sha: Option<String>,
+    tests: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct MergeRequestResult {
+    sha: String,
+    url: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct SentryMergeRequest {
+    run_id: String,
+    branch: String,
+    sha: String,
+    tests: String,
+    issues: Vec<(String, String)>,
+}
+
+pub(crate) fn due_sentry_merge_requests(conn: &Connection, computer_id: &str) -> rusqlite::Result<Vec<SentryMergeRequest>> {
+    let mut queued = conn.prepare(
+        "SELECT m.run_id, r.branch, m.sha, m.tests
+         FROM sentry_merge_requests m JOIN job_runs r ON r.id = m.run_id
+         WHERE r.computer_id = ?1 AND m.state = 'queued' AND r.branch IS NOT NULL
+         ORDER BY m.rowid LIMIT 2",
+    )?;
+    let mut issues = conn.prepare(
+        "SELECT key, url FROM watch_issues WHERE taken_run_id = ?1 AND watcher = 'sentry' AND outcome = 'fixed' ORDER BY key",
+    )?;
+    let mut requests = Vec::new();
+    for row in queued.query_map([computer_id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))? {
+        let (run_id, branch, sha, tests) = row?;
+        let issues = issues.query_map([&run_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        requests.push(SentryMergeRequest { run_id, branch, sha, tests, issues });
+    }
+    Ok(requests)
+}
+
+fn sentry_merge_request_db(
+    conn: &Connection, run_id: &str, body: &MergeRequestSubmission, helper: &RequestHelper,
+) -> Result<serde_json::Value, WatchError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    require_helper_run(&tx, run_id, helper)?;
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM job_runs r JOIN watch_issues i ON i.taken_run_id = r.id
+         WHERE r.id = ?1 AND r.note LIKE 'watch:%' AND r.branch LIKE 'scheduled/%' AND i.watcher = 'sentry')",
+        [run_id], |r| r.get(0),
+    )?;
+    if !exists {
+        return Err(WatchError::NotFound("Sentry fix run not found"));
+    }
+    if let Some(sha) = &body.sha {
+        if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(WatchError::BadRequest("A full commit SHA is required"));
+        }
+        let tests = body.tests.as_deref().unwrap_or("").trim();
+        if tests.is_empty() || tests.chars().count() > 1000 {
+            return Err(WatchError::BadRequest("A test summary of up to 1000 characters is required"));
+        }
+        let fixed: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM watch_issues WHERE taken_run_id = ?1 AND watcher = 'sentry' AND outcome = 'fixed')",
+            [run_id], |r| r.get(0),
+        )?;
+        if !fixed {
+            return Err(WatchError::Conflict("Record a fixed outcome before submitting the merge request"));
+        }
+        let sha = sha.to_ascii_lowercase();
+        tx.execute(
+            "INSERT INTO sentry_merge_requests (run_id, sha, tests, state) VALUES (?1, ?2, ?3, 'queued')
+             ON CONFLICT(run_id) DO UPDATE SET sha = excluded.sha, tests = excluded.tests, state = 'queued', message = ''
+             WHERE state = 'failed' OR (state = 'opened' AND sha <> excluded.sha)",
+            params![run_id, sha, tests],
+        )?;
+    }
+    let request: Option<(String, String, String)> = tx.query_row(
+        "SELECT state, sha, message FROM sentry_merge_requests WHERE run_id = ?1",
+        [run_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    ).optional()?;
+    tx.commit()?;
+    Ok(match request {
+        Some((state, sha, message)) => serde_json::json!({"state": state, "sha": sha, "message": message}),
+        None => serde_json::json!({"state": "not_requested"}),
+    })
+}
+
+pub async fn run_sentry_merge_request(
+    pool: web::Data<DbPool>, path: web::Path<String>, body: web::Json<MergeRequestSubmission>, helper: RequestHelper,
+    broadcaster: web::Data<Broadcaster>,
+) -> HttpResponse {
+    let conn = conn!(pool);
+    match sentry_merge_request_db(&conn, &path, &body, &helper) {
+        Ok(result) => {
+            if body.sha.is_some() {
+                broadcaster.send();
+            }
+            HttpResponse::Ok().json(result)
+        }
+        Err(error) => respond(error),
+    }
+}
+
+pub async fn sentry_merge_request_result(
+    pool: web::Data<DbPool>, path: web::Path<String>, body: web::Json<MergeRequestResult>, helper: RequestHelper,
+    broadcaster: web::Data<Broadcaster>,
+) -> HttpResponse {
+    let conn = conn!(pool);
+    if let Err(error) = require_helper_run(&conn, &path, &helper) {
+        return respond(error);
+    }
+    let (state, message) = match (&body.url, &body.error) {
+        (Some(url), None) if gitlab_merge_request_url(url) => ("opened", url.clone()),
+        (None, Some(error)) => ("failed", error.chars().filter(|c| !c.is_control()).take(300).collect()),
+        _ => return bad_request("Expected a GitLab merge request URL or an error"),
+    };
+    match conn.execute(
+        "UPDATE sentry_merge_requests SET state = ?3, message = ?4 WHERE run_id = ?1 AND sha = ?2 AND state = 'queued'",
+        params![path.as_str(), body.sha, state, message],
+    ) {
+        Ok(1) => {
+            broadcaster.send();
+            HttpResponse::Ok().json(serde_json::json!({"ok": true}))
+        }
+        Ok(_) => conflict("Merge request is no longer queued for this commit"),
+        Err(error) => server_error(error),
+    }
+}
+
+fn gitlab_merge_request_url(url: &str) -> bool {
+    let Some((project, iid)) = url.strip_prefix("https://gitlab.com/")
+        .and_then(|path| path.rsplit_once("/-/merge_requests/")) else { return false };
+    project.contains('/') && project.split('/').all(|segment| {
+        segment.as_bytes().first().is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            && segment.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    }) && !iid.is_empty() && iid.bytes().all(|b| b.is_ascii_digit())
 }
 
 #[derive(serde::Deserialize)]
@@ -1565,6 +1708,50 @@ pub(crate) mod tests {
             params![key, run, outcome],
         )
         .unwrap();
+    }
+
+    #[actix_web::test]
+    async fn sentry_merge_request_is_queued_only_for_a_fixed_run_and_its_computer() {
+        use crate::auth::HelperComputer;
+        use crate::test_support::post;
+        use actix_web::{http::StatusCode, FromRequest, HttpMessage};
+        use serde_json::json;
+
+        let (_db, pool) = pool("watch");
+        let conn = pool.get().unwrap();
+        seed_watch(&conn, Some("claude"));
+        debug_run_with_conversation(&conn, "r1", "busy", true);
+        conn.execute("UPDATE job_runs SET branch = 'scheduled/sentry-r1', computer_id = 'mac' WHERE id = 'r1'", []).unwrap();
+        taken(&conn, "sentry:1", "r1", None);
+
+        let sha = "a".repeat(40);
+        let submission = json!({"sha": sha, "tests": "go test ./... passed"});
+        let path = "/api/watch/runs/r1/merge-request";
+        assert_eq!(post(&pool, path, submission.clone()).await.0, StatusCode::CONFLICT);
+        conn.execute("UPDATE watch_issues SET outcome = 'fixed' WHERE key = 'sentry:1'", []).unwrap();
+
+        let req = actix_web::test::TestRequest::default().to_http_request();
+        req.extensions_mut().insert(HelperComputer("another".into()));
+        let wrong_computer = Some(web::ReqData::<HelperComputer>::extract(&req).await.unwrap());
+        let body = serde_json::from_value(submission.clone()).unwrap();
+        assert!(matches!(sentry_merge_request_db(&conn, "r1", &body, &wrong_computer), Err(WatchError::NotFound(_))));
+        assert_eq!(post(&pool, path, submission.clone()).await.1["state"], "queued");
+        assert!(due_sentry_merge_requests(&conn, "another").unwrap().is_empty());
+        assert_eq!(due_sentry_merge_requests(&conn, "mac").unwrap()[0].sha, sha);
+        assert_eq!(post(&pool, path, json!({"sha": "b".repeat(40), "tests": "passed"})).await.1["sha"], sha);
+
+        let result_path = "/api/watch/runs/r1/merge-request-result";
+        let url = "https://gitlab.com/example/app/-/merge_requests/123";
+        assert_eq!(post(&pool, result_path, json!({"sha": sha, "url": "https://gitlab.com.evil.example/team/app/-/merge_requests/123"})).await.0,
+            StatusCode::BAD_REQUEST);
+        assert_eq!(post(&pool, result_path, json!({"sha": "b".repeat(40), "url": url})).await.0, StatusCode::CONFLICT);
+        assert_eq!(post(&pool, result_path, json!({"sha": sha, "error": "push failed"})).await.0, StatusCode::OK);
+        assert_eq!(post(&pool, path, json!({})).await.1["state"], "failed");
+        assert_eq!(post(&pool, path, submission.clone()).await.1["state"], "queued");
+        assert_eq!(post(&pool, result_path, json!({"sha": sha, "url": url})).await.0, StatusCode::OK);
+        assert_eq!(post(&pool, path, submission).await.1["message"], url);
+        assert!(due_sentry_merge_requests(&conn, "mac").unwrap().is_empty());
+        assert_eq!(list_issues_db(&conn, "open", now()).unwrap()[0].merge_request_message.as_deref(), Some(url));
     }
 
     #[test]
