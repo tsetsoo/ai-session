@@ -122,9 +122,9 @@ usage() {
 # ai-todo-open), WORKTREE, BACKEND (the Codex runtime socket),
 # BACKEND_TARGET (where Codex really puts that socket: BACKEND is a symlink to
 # /private/tmp/codex-daemon-<uid>/<sha256 of BACKEND>), HOME, HUB_CONF (this run's hub config
-# beside its launch marker) and, for fix, GITDIR, WTGITDIR (the worktree's own git dir) and
+# beside its launch marker) and, for fix, GITDIR, WTGITDIR (the worktree's own git dir),
 # WORKTREE_ROOT (where git discovers a worktree from a subfolder) and BRANCH (its branch),
-# all real paths. Rules are
+# all real paths, and PROXY_PORT (the egress proxy's port on 127.0.0.1). Rules are
 # last-match-wins, so the denials come after the allows.
 # read-only: writes only the CLI's transcripts, logs, history, the state Codex needs to
 # start, and RUNTIME. Never anything another, unsandboxed session loads or runs: config,
@@ -135,7 +135,10 @@ usage() {
 # per-user temp folder and its own per-run caches (the shared tool caches are read-only);
 # reads anything outside HOME, but under HOME only what a build needs, plus the
 # rules in ~/.ai-remote/sandbox-allow.conf. No unix socket but DNS (not the SSH agent, not
-# tmux's server: either would run commands outside the sandbox).
+# tmux's server: either would run commands outside the sandbox). No outbound network but
+# localhost: everything else goes through ai-todo-egress-proxy on PROXY_PORT, which lets out
+# only the hosts on its allow list (the model's, the hub, Sentry, package registries and
+# ~/.ai-remote/egress-allow.conf). The read-only profile's network stays open.
 # The Seatbelt rules for ~/.ai-remote/sandbox-allow.conf, on stdout: one rule per line,
 # `read PATH` or `write PATH` (absolute or ~/..., real paths after symlinks), blank lines and
 # lines starting with # ignored. `write` also reads. Exit 64, naming the line, for anything
@@ -302,9 +305,9 @@ PROFILE
   (subpath (param "GITDIR"))
   (subpath (param "AGENT"))
   ; Claude's settings file beside its folder (onboarding, folder trust); never writable.
-  ; Known exposure: it holds MCP servers' env and headers (tokens), and outbound network
-  ; stays open until Task 18. Claude can't be pointed at a filtered copy without moving its
-  ; whole config folder (CLAUDE_CONFIG_DIR: login, projects, settings).
+  ; Known exposure: it holds MCP servers' env and headers (tokens); outbound network goes
+  ; only to the egress proxy's allow list. Claude can't be pointed at a filtered copy without
+  ; moving its whole config folder (CLAUDE_CONFIG_DIR: login, projects, settings).
   (literal (string-append (param "HOME") "/.claude.json"))
   (subpath (param "RUNTIME"))
   (subpath (string-append (param "HOME") "/.ai-remote/bin"))
@@ -384,6 +387,12 @@ PROFILE
   (regex #"^/private/var/folders/[^/]+/[^/]+/C(/|$)"))
 ; Other sessions' Codex daemon sockets, tmux servers and Claude temp files.
 (deny file-write* (regex #"^/private/tmp/(codex-daemon|tmux|claude)-[0-9]+(/|$)"))
+; Outbound network: the egress proxy (started outside this sandbox, the hostname allow list)
+; and local test servers only; nothing else, TCP or UDP. The unix-socket rules below decide
+; sockets (DNS only).
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote tcp (string-append "localhost:" (param "PROXY_PORT"))))
 PROFILE
   fi
   cat <<'PROFILE'
@@ -1529,6 +1538,25 @@ if [ -n "$worker_mode" ]; then
     -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
     -D "HUB_CONF=$(cd "$worker_policy_dir" && pwd -P)/${worker_hub_conf##*/}" \
     -p "$worker_profile" "$@"
+  if [ "$worker_mode" = fix ]; then
+    # The egress proxy: started outside the sandbox by this wrapper, which then execs into
+    # sandbox-exec and the agent, so the proxy is the agent's child (the agent stays the
+    # pane's process) and exits once the agent is gone. Every proxy variable points at it;
+    # NO_PROXY keeps only localhost direct (never the hub, which goes through the proxy).
+    # The port goes into the profile as PROXY_PORT. No port within 5 s: exit 95, which the
+    # startup check below reports.
+    worker_hub_url=$(sed -n "s/^TODO_HUB_URL='\(.*\)'\$/\1/p" "$worker_hub_conf")
+    mkdir -p "$HOME/.ai-remote/log"
+    # shellcheck disable=SC2016
+    set -- sh -c 'f=$6;rm -f "$f";"$1" --port 0 --tool "$2" --hub-url "$3" --allow-file "$4" --log "$5" --port-file "$f" </dev/null >/dev/null 2>&1 &
+i=0;while [ ! -s "$f" ];do i=$((i+1));[ $i -lt 100 ]||exit 95;sleep 0.05;done
+p=$(cat "$f");rm -f "$f";case $p in ""|*[!0-9]*) exit 95;;esac
+x=http://127.0.0.1:$p;n=localhost,127.0.0.1
+export HTTPS_PROXY=$x HTTP_PROXY=$x ALL_PROXY=$x https_proxy=$x http_proxy=$x all_proxy=$x NO_PROXY=$n no_proxy=$n
+shift 6;s=$1;shift;exec "$s" -D "PROXY_PORT=$p" "$@"' ai-todo-egress \
+      "${AI_TODO_EGRESS_PROXY_BIN:-$(cd "$(dirname "$0")" && pwd -P)/ai-todo-egress-proxy}" "$tool" "$worker_hub_url" \
+      "$HOME/.ai-remote/egress-allow.conf" "$HOME/.ai-remote/log/egress-denied.log" "$worker_policy.egress-port" "$@"
+  fi
   # Claude uses its own override for Bash scratch files on macOS.
   set -- "AI_TODO_TMUX_SESSION=$name" "AI_TODO_HUB_CONF=$worker_hub_conf" \
     "TMPDIR=$worker_temp" "CLAUDE_CODE_TMPDIR=$worker_temp" "$@"
