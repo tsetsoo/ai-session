@@ -136,9 +136,11 @@ usage() {
 # reads anything outside HOME, but under HOME only what a build needs, plus the
 # rules in ~/.ai-remote/sandbox-allow.conf. No unix socket but DNS (not the SSH agent, not
 # tmux's server: either would run commands outside the sandbox). No outbound network but
-# localhost: everything else goes through ai-todo-egress-proxy on PROXY_PORT, which lets out
-# only the hosts on its allow list (the model's, the hub, Sentry, package registries and
-# ~/.ai-remote/egress-allow.conf). The read-only profile's network stays open.
+# ai-todo-egress-proxy on localhost:PROXY_PORT, which lets out only the hosts on its allow
+# list (the model's, the hub, Sentry, package registries and ~/.ai-remote/egress-allow.conf),
+# and the local ports in ~/.ai-remote/egress-local-ports.conf (local test servers; none by
+# default). Seatbelt's "localhost" is every address of this Mac (LAN, tailnet), so never
+# localhost:*. The read-only profile's network stays open.
 # The Seatbelt rules for ~/.ai-remote/sandbox-allow.conf, on stdout: one rule per line,
 # `read PATH` or `write PATH` (absolute or ~/..., real paths after symlinks), blank lines and
 # lines starting with # ignored. `write` also reads. Exit 64, naming the line, for anything
@@ -225,10 +227,28 @@ sandbox_allow_rules() {
   done <"$allow_conf"
 }
 
+# The Seatbelt rules for ~/.ai-remote/egress-local-ports.conf, on stdout: one TCP port per
+# line that a guarded worker may reach directly on this Mac (a local test server), `#`
+# comments. Anything but digits 1-65535 is ignored. Default: none.
+egress_local_port_rules() {
+  ports_conf="$HOME/.ai-remote/egress-local-ports.conf"
+  [ -f "$ports_conf" ] || return 0
+  sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' "$ports_conf" | LC_ALL=C grep -Ex '[0-9]{1,5}' |
+    while IFS= read -r port; do
+      port=$(printf '%s' "$port" | sed 's/^0*//')
+      [ -n "$port" ] && [ "$port" -le 65535 ] || continue
+      printf '(allow network-outbound (remote tcp "localhost:%s"))\n' "$port"
+    done
+  return 0
+}
+
 worker_profile() { # <mode>
   case "$1" in
     read-only) ;;
-    fix) worker_allow_rules=$(sandbox_allow_rules) || return $? ;;
+    fix)
+      worker_allow_rules=$(sandbox_allow_rules) || return $?
+      worker_port_rules=$(egress_local_port_rules)
+      ;;
     *)
       echo "ai-todo-open: no worker profile for mode '$1' (read-only or fix)" >&2
       return 64
@@ -388,12 +408,12 @@ PROFILE
 ; Other sessions' Codex daemon sockets, tmux servers and Claude temp files.
 (deny file-write* (regex #"^/private/tmp/(codex-daemon|tmux|claude)-[0-9]+(/|$)"))
 ; Outbound network: the egress proxy (started outside this sandbox, the hostname allow list)
-; and local test servers only; nothing else, TCP or UDP. The unix-socket rules below decide
-; sockets (DNS only).
+; and the local ports the user listed; nothing else, TCP or UDP. "localhost" here is every
+; address of this Mac, so no localhost:*. The unix-socket rules below decide sockets (DNS only).
 (deny network-outbound)
-(allow network-outbound (remote ip "localhost:*"))
 (allow network-outbound (remote tcp (string-append "localhost:" (param "PROXY_PORT"))))
 PROFILE
+    [ -z "$worker_port_rules" ] || printf '%s\n' "$worker_port_rules"
   fi
   cat <<'PROFILE'
 ; The project folder itself can't be made, removed or renamed, and its memory (loaded into
@@ -1541,14 +1561,16 @@ if [ -n "$worker_mode" ]; then
   if [ "$worker_mode" = fix ]; then
     # The egress proxy: started outside the sandbox by this wrapper, which then execs into
     # sandbox-exec and the agent, so the proxy is the agent's child (the agent stays the
-    # pane's process) and exits once the agent is gone. Every proxy variable points at it;
+    # pane's process) and exits once the agent is gone. It runs with an empty environment
+    # and /usr/bin/python3 -I -B: the worker's (PYTHONPYCACHEPREFIX is a folder the worker
+    # writes) would let it plant bytecode the unsandboxed proxy imports. Every proxy variable points at it;
     # NO_PROXY keeps only localhost direct (never the hub, which goes through the proxy).
     # The port goes into the profile as PROXY_PORT. No port within 5 s: exit 95, which the
     # startup check below reports.
     worker_hub_url=$(sed -n "s/^TODO_HUB_URL='\(.*\)'\$/\1/p" "$worker_hub_conf")
     mkdir -p "$HOME/.ai-remote/log"
     # shellcheck disable=SC2016
-    set -- sh -c 'f=$6;rm -f "$f";"$1" --port 0 --tool "$2" --hub-url "$3" --allow-file "$4" --log "$5" --port-file "$f" </dev/null >/dev/null 2>&1 &
+    set -- sh -c 'f=$6;rm -f "$f";/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -B "$1" --port 0 --tool "$2" --hub-url "$3" --allow-file "$4" --log "$5" --port-file "$f" </dev/null >/dev/null 2>&1 &
 i=0;while [ ! -s "$f" ];do i=$((i+1));[ $i -lt 100 ]||exit 95;sleep 0.05;done
 p=$(cat "$f");rm -f "$f";case $p in ""|*[!0-9]*) exit 95;;esac
 x=http://127.0.0.1:$p;n=localhost,127.0.0.1
