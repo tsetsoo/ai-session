@@ -6826,7 +6826,7 @@ PY
       -D "WORKTREE_ROOT=$FX_TREE" \
       -D "GITDIR=$FX_GITDIR" -D "WTGITDIR=$FX_WTGITDIR" -D "BRANCH=$FX_BRANCH" -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" -D "PROJECT=$FX_PROJECT" \
       -D "BACKEND=${FX}/b.sock" -D "BACKEND_TARGET=${FX}/t.sock" -D "HOME=$FXH" \
-      -D "HUB_CONF=${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf" \
+      -D "HUB_CONF=${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf" -D "PROXY_PORT=${FX_PROXY_PORT:-1}" \
       /usr/bin/env HOME="$FXH" /bin/sh -c "$1" >/dev/null 2>&1
   }
   fx_denied() { if fx_run "$1"; then fail "the fix profile allowed: $1"; fi; }
@@ -7012,6 +7012,55 @@ PLIST
   fx_allowed "git -C '${FX_TREE}' commit --allow-empty -m t"
   FX_TREE=$fx_saved_tree FX_GITDIR=$fx_saved_gitdir FX_WTGITDIR=$fx_saved_wt FX_BRANCH=scheduled/fx
   pass "worker_profile_fix (secrets, Documents, shell files, launch agents, git hooks/config unreachable; worktree, commits, temp writable; shared caches and the per-user cache folder read-only, no .pyc plant; no agent socket)"
+
+  # Outbound network: only localhost (the egress proxy on PROXY_PORT and local test servers).
+  # Everything else goes through the proxy, which allows listed hosts only.
+  python3 -u -m http.server 0 --bind 127.0.0.1 >"${FX}/http.out" 2>&1 &
+  EXTRA_PIDS="$EXTRA_PIDS $!"
+  fx_http_port=
+  for _ in $(seq 1 50); do
+    fx_http_port="$(sed -n 's/.*port \([0-9][0-9]*\).*/\1/p' "${FX}/http.out" | head -n 1)"
+    [[ -n "$fx_http_port" ]] && break
+    sleep 0.1
+  done
+  [[ -n "$fx_http_port" ]] || fail "test HTTP server did not start: $(cat "${FX}/http.out")"
+  : >"${FX}/egress-allow.conf"
+  python3 "${SCRIPT_DIR}/ai-todo-egress-proxy" --port 0 --tool claude --hub-url "http://localhost:${fx_http_port}" \
+    --allow-file "${FX}/egress-allow.conf" --log "${FX}/egress-denied.log" --port-file "${FX}/proxy.port" \
+    </dev/null >/dev/null 2>&1 &
+  EXTRA_PIDS="$EXTRA_PIDS $!"
+  for _ in $(seq 1 50); do [[ -s "${FX}/proxy.port" ]] && break; sleep 0.1; done
+  FX_PROXY_PORT="$(cat "${FX}/proxy.port" 2>/dev/null)"
+  [[ -n "$FX_PROXY_PORT" ]] || fail "the egress proxy wrote no port"
+  # Not a direct connection to the outside: the sandbox refuses it (EPERM) before any packet
+  # leaves, so this holds offline too.
+  fx_eperm="import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if sys.argv[3] == 'udp' else socket.SOCK_STREAM)
+s.settimeout(3)
+try:
+    s.sendto(b'x', (sys.argv[1], int(sys.argv[2]))) if sys.argv[3] == 'udp' else s.connect((sys.argv[1], int(sys.argv[2])))
+except PermissionError:
+    sys.exit(0)
+except OSError:
+    sys.exit(2)
+sys.exit(1)"
+  fx_allowed "python3 -c \"$fx_eperm\" 192.0.2.1 443 tcp"
+  fx_allowed "python3 -c \"$fx_eperm\" 1.1.1.1 53 udp"
+  fx_allowed "python3 -c \"$fx_eperm\" 100.64.0.1 8080 tcp"
+  fx_denied "curl -s --max-time 5 --noproxy '*' https://example.com"
+  fx_denied "nc -z -w 3 192.0.2.1 22"
+  # The proxy's port, and a local test server directly.
+  fx_allowed "curl -fs --max-time 5 -x http://127.0.0.1:${FX_PROXY_PORT} http://localhost:${fx_http_port}/"
+  fx_allowed "curl -fs --max-time 5 --noproxy '*' http://127.0.0.1:${fx_http_port}/"
+  # Through the proxy, a host that isn't listed gets 403 and a log line.
+  fx_denied "curl -fs --max-time 5 -x http://127.0.0.1:${FX_PROXY_PORT} http://example.invalid/"
+  grep -q ' example.invalid:80$' "${FX}/egress-denied.log" || fail "the proxy did not log a denied host: $(cat "${FX}/egress-denied.log" 2>/dev/null)"
+  # The read-only profile keeps its open outbound network (out of scope here).
+  fx_ro_rules="$("$OPEN" --print-worker-profile read-only)"
+  [[ "$fx_ro_rules" != *PROXY_PORT* && "$fx_ro_rules" != *"(deny network-outbound)"* ]] \
+    || fail "the read-only profile's network changed"
+  [[ "$fx_rules" == *"(deny network-outbound)"* ]] || fail "the fix profile does not deny outbound network"
+  pass "worker_profile_fix_network (no direct outside connection, TCP or UDP; localhost and the egress proxy only; unlisted hosts 403 and logged)"
 
   # ~/.ai-remote/sandbox-allow.conf adds read or write rules. The secret paths stay denied, a
   # rule can't name HOME, a folder above it or a shell startup file, and anything else that
@@ -7218,13 +7267,19 @@ PY
   { echo x >"$PWD/fixed.txt"; } 2>/dev/null && echo "worktree writable"
   { echo x >"$HOME/.zshrc"; } 2>/dev/null && echo "zshrc writable"
   for v in PYTHONPYCACHEPREFIX npm_config_cache UV_CACHE_DIR XDG_CACHE_HOME COREPACK_HOME CARGO_HOME \
-    GRADLE_USER_HOME CLANG_MODULE_CACHE_PATH DISABLE_AUTOUPDATER; do
+    GRADLE_USER_HOME CLANG_MODULE_CACHE_PATH DISABLE_AUTOUPDATER HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy \
+    http_proxy all_proxy NO_PROXY no_proxy; do
     eval "printf 'env %s=%s\n' $v \"\${$v-unset}\""
   done
   { mkdir -p "$PYTHONPYCACHEPREFIX" && echo x >"$PYTHONPYCACHEPREFIX/a.pyc" && echo x >"$CARGO_HOME/a"; } 2>/dev/null \
     && echo "own caches writable"
   cat "$CARGO_HOME/config.toml" 2>/dev/null
   case ":$PATH:" in *":$HOME/.cargo/bin:"*) echo "cargo bin on PATH" ;; esac
+  # The egress proxy answers inside the sandbox; the outside doesn't.
+  curl -s --max-time 5 -x "$HTTPS_PROXY" -o /dev/null -w 'proxy %{http_code}\n' http://example.invalid/
+  python3 -c 'import socket; socket.create_connection(("192.0.2.1", 443), 3)' 2>&1 | grep -q 'Operation not permitted' \
+    && echo "direct connect denied"
+  echo "agent pid $$"
 } >"$TMPDIR/guarded.out.tmp"
 mv "$TMPDIR/guarded.out.tmp" "$TMPDIR/guarded.out"
 exec sleep 300
@@ -7263,6 +7318,22 @@ SH
     && ! grep -q '# user cargo config' "$GW_OUT" && grep -qx 'cargo bin on PATH' "$GW_OUT" \
     || fail "a guarded worker's caches: $(cat "$GW_OUT")"
   [[ ! -e "${GW_CACHES}/npm/left-over" ]] || fail "a guarded start kept the last run's caches"
+  # Every outside connection goes through the egress proxy, started outside the sandbox as a
+  # child of the agent (the launch wrapper execs into it), on 127.0.0.1.
+  gw_proxy="$(sed -n 's/^env HTTPS_PROXY=//p' "$GW_OUT")"
+  [[ "$gw_proxy" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || fail "a guarded worker's HTTPS_PROXY is '$gw_proxy'"
+  for v in HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy; do
+    grep -qx "env ${v}=${gw_proxy}" "$GW_OUT" || fail "a guarded worker's ${v}: $(grep "^env ${v}=" "$GW_OUT")"
+  done
+  grep -qx 'env NO_PROXY=localhost,127.0.0.1' "$GW_OUT" && grep -qx 'env no_proxy=localhost,127.0.0.1' "$GW_OUT" \
+    || fail "a guarded worker's NO_PROXY: $(grep -i '^env no_proxy=' "$GW_OUT")"
+  grep -qx 'proxy 403' "$GW_OUT" && grep -qx 'direct connect denied' "$GW_OUT" \
+    || fail "a guarded worker's network: $(cat "$GW_OUT")"
+  grep -q ' example.invalid:80$' "${HOME}/.ai-remote/log/egress-denied.log" \
+    || fail "the guarded worker's denied request was not logged: $(cat "${HOME}/.ai-remote/log/egress-denied.log" 2>/dev/null)"
+  gw_agent_pid="$(sed -n 's/^agent pid //p' "$GW_OUT")"
+  gw_proxy_pid="$(pgrep -P "$gw_agent_pid" -f ai-todo-egress-proxy || true)"
+  [[ -n "$gw_proxy_pid" ]] || fail "the egress proxy is not the agent's child: $(ps -o pid,ppid,command -p "$gw_agent_pid")"
   [[ -f "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude" ]] || fail "no guarded launch marker"
   [[ "$(cat "$GW_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_HELPER_API_TOKEN='helper-token'" ]] \
     || fail "the guarded worker's hub.conf should hold the URL and only the helper token"
@@ -7274,6 +7345,8 @@ SH
     || fail "a stale sweep hook was kept: $gw_hooks"
   # Quiet and never failing: tmux shows a hook's output or failure over the attached pane.
   [[ "$gw_hooks" == *'--sweep-worker-confs >/dev/null 2>&1 || true"' ]] || fail "the sweep hook is not silent: $gw_hooks"
+  for _ in $(seq 1 20); do kill -0 "$gw_proxy_pid" 2>/dev/null || break; sleep 0.1; done
+  ! kill -0 "$gw_proxy_pid" 2>/dev/null || fail "the egress proxy outlived its guarded session"
   for _ in $(seq 1 50); do [[ -e "$GW_CACHES" ]] || break; sleep 0.1; done
   [[ ! -e "$GW_CACHES" ]] || fail "the guarded session's caches outlived the session"
   # The unsandboxed sweep and start never follow a symlinked temp or caches folder (as an

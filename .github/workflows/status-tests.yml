@@ -31,6 +31,8 @@ jobs:
         run: python3 ai-session-remote/scripts/todo/test-doctor.py
       - name: Offline launch settings regressions
         run: python3 ai-session-remote/scripts/todo/test-launch.py
+      - name: Offline egress proxy regressions
+        run: python3 ai-session-remote/scripts/todo/test-egress-proxy.py
       - name: Offline restart regressions (skipped without tmux)
         run: python3 ai-session-remote/scripts/todo/test-restart.py
       - name: Sentry merge request configuration

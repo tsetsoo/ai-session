@@ -10,6 +10,9 @@
 #   ~/.ai-remote/bin/ai-todo-memory  memory extraction, session-start index, search, stats push (+ ai_todo_redact.py)
 #   ~/.ai-remote/bin/ai-todo-transcript  one conversation's text, read when duplicating it into another tool
 #   ~/.ai-remote/bin/ai-todo-mcp     lists the MCP servers below and builds claude / codex arguments
+#   ~/.ai-remote/bin/ai-todo-egress-proxy  hostname allow-list proxy for guarded (Sentry fix) runs;
+#                                    extra hosts in ~/.ai-remote/egress-allow.conf, denials in
+#                                    ~/.ai-remote/log/egress-denied.log
 #   ~/.ai-remote/bin/helpers-version.json  commit, mode and time of this install (ai-todo-status doctor)
 #   ~/.ai-remote/mcp/                one <name>.json per MCP server (mode 700); --mcp-link DIR
 #                                    symlinks each DIR/*.json that isn't there yet
@@ -57,7 +60,7 @@ BIN_DIR="${AI_DIR}/bin"
 HUB_CONF="${AI_DIR}/todo-hub.conf"
 TMUX_SNIPPET="${AI_DIR}/tmux.conf"
 # Every helper copied to BIN_DIR, for install and uninstall alike. Programs are 755, modules 644.
-HELPERS=(ai-todo-open ai-todo-review ai-todo-hook ai-todo-sessions ai-todo-limits ai-todo-codex-notify ai-todo-memory ai-todo-transcript ai-todo-mcp ai-todo-status ai-todo-runner ai-todo-idea ai-todo-watch ai-todo-remind ai-todo-updates ai-todo-workspace)
+HELPERS=(ai-todo-open ai-todo-review ai-todo-hook ai-todo-sessions ai-todo-limits ai-todo-codex-notify ai-todo-memory ai-todo-transcript ai-todo-mcp ai-todo-status ai-todo-runner ai-todo-idea ai-todo-watch ai-todo-remind ai-todo-updates ai-todo-workspace ai-todo-egress-proxy)
 MODULES=(ai_todo_redact.py ai_todo_resume.py ai_todo_status.py ai_todo_doctor.py ai_todo_antigravity.py ai_todo_launch.py ai_todo_restart.py ai_todo_upgrade.py ai_todo_updates.py ai_todo_workspace.py ai_todo_sentry_mr.py)
 TMUX_CONF="${HOME}/.tmux.conf"
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
@@ -813,7 +816,7 @@ PY
 do_install_status() {
   run mkdir -p "$BIN_DIR"
   local file
-  for file in ai-todo-open ai-todo-hook ai-todo-codex-notify ai-todo-status; do
+  for file in ai-todo-open ai-todo-egress-proxy ai-todo-hook ai-todo-codex-notify ai-todo-status; do
     run install -m 755 "${SRC_DIR}/${file}" "${BIN_DIR}/${file}"
   done
   for file in ai_todo_status.py ai_todo_doctor.py ai_todo_antigravity.py ai_todo_launch.py ai_todo_restart.py ai_todo_upgrade.py ai_todo_resume.py; do run install -m 644 "${SRC_DIR}/${file}" "${BIN_DIR}/${file}"; done

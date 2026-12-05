@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Hostname allow-list proxy for guarded (Sentry fix) workers.
+
+  ai-todo-egress-proxy --port 0 --tool claude|codex --hub-url URL \
+      --allow-file PATH --log PATH --port-file PATH
+
+ai-todo-open starts it outside the sandbox, just before sandbox-exec, whose profile lets the
+worker reach only localhost: every outside connection goes through here. Listens on
+127.0.0.1 only, writes its port to --port-file and exits once its parent (the agent, which
+the launch wrapper becomes by exec) is gone.
+
+Handles `CONNECT host:port` (passed through as opaque bytes: never terminates TLS) and
+plain-HTTP absolute-URI requests (forwarded to that one host; the request line and headers
+are rewritten, the body is never read, only relayed). A request goes out only when its host
+is on the allow list and its port is 443, 80 or the hub's port; otherwise it gets 403 and
+`time host:port` is appended to --log (never paths, headers or bodies).
+
+Allow list: the model hosts for --tool, the hub's host, Sentry and the package registries
+(BASE below), plus --allow-file (~/.ai-remote/egress-allow.conf): one rule per line, `#`
+comments. A rule `example.com` matches that host only, `*.example.com` its subdomains only,
+an IP literal only itself.
+"""
+import argparse
+import ipaddress
+import os
+import re
+import select
+import socket
+import sys
+import threading
+import time
+import urllib.parse
+
+MODEL_HOSTS = {
+    "claude": ["api.anthropic.com", "claude.ai", "console.anthropic.com", "statsig.anthropic.com"],
+    "codex": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
+}
+# Not github.com or other hosts that accept uploads: add those per Mac in the allow file.
+BASE = ["sentry.io", "*.sentry.io", "crates.io", "*.crates.io", "registry.npmjs.org",
+        "pypi.org", "files.pythonhosted.org"]
+PORTS = {80, 443}
+HEADER_LIMIT = 64 * 1024
+HEADER_TIMEOUT = 30
+CONNECT_TIMEOUT = 15
+NAME = re.compile(r"[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*")
+
+
+def parse_ip(host):
+    try:
+        return ipaddress.ip_address(host[1:-1] if host.startswith("[") and host.endswith("]") else host)
+    except ValueError:
+        return None
+
+
+def normalize(host):
+    """A host name in lower case without a trailing dot, an IP address, or None."""
+    host = host.strip().lower()
+    ip = parse_ip(host)
+    if ip is not None:
+        return ip
+    host = host[:-1] if host.endswith(".") else host
+    return host if host and len(host) <= 253 and NAME.fullmatch(host) else None
+
+
+def host_allowed(host, rules):
+    """True when a rule names this host: `example.com` that host only, `*.example.com` its
+    subdomains only, IP literals only when listed exactly. Case-insensitive."""
+    target = normalize(host)
+    if target is None:
+        return False
+    for rule in rules:
+        rule = rule.strip().lower()
+        if isinstance(target, str) and rule.startswith("*."):
+            suffix = normalize(rule[2:])
+            if isinstance(suffix, str) and target.endswith("." + suffix):
+                return True
+            continue
+        if normalize(rule) == target:
+            return True
+    return False
+
+
+def base_rules(tool, hub_url):
+    """The built-in rules for this tool and hub, and the hub's port (None without a hub)."""
+    rules = list(MODEL_HOSTS.get(tool, []))
+    hub_port = None
+    if hub_url:
+        parsed = urllib.parse.urlsplit(hub_url)
+        if parsed.hostname:
+            rules.append(parsed.hostname)
+            try:
+                hub_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            except ValueError:
+                hub_port = None
+    return rules + BASE, hub_port
+
+
+def load_allow_file(path):
+    rules = []
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                rule = line.split("#", 1)[0].strip()
+                if rule:
+                    rules.append(rule)
+    except FileNotFoundError:
+        pass
+    return rules
+
+
+def split_host_port(target):
+    """`host:port` or `[v6]:port` to (host, port); None when malformed."""
+    if target.startswith("["):
+        end = target.find("]")
+        if end < 0 or target[end + 1:end + 2] != ":":
+            return None
+        host, port = target[1:end], target[end + 2:]
+    else:
+        host, sep, port = target.rpartition(":")
+        if not sep or ":" in host:
+            return None
+    if not host or not port.isdigit() or not 0 < int(port) < 65536:
+        return None
+    if normalize(host) is None:
+        return None
+    return host, int(port)
+
+
+class Proxy:
+    def __init__(self, rules, hub_port, log_path):
+        self.rules = rules
+        self.ports = PORTS | ({hub_port} if hub_port else set())
+        self.log_path = log_path
+        self.log_lock = threading.Lock()
+
+    def allowed(self, host, port):
+        return port in self.ports and host_allowed(host, self.rules)
+
+    def deny(self, conn, host, port):
+        label = "[%s]" % host if ":" in host else host
+        line = "%s %s:%d\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), label.lower(), port)
+        with self.log_lock:
+            try:
+                os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
+                with open(self.log_path, "a", encoding="utf-8") as handle:
+                    handle.write(line)
+            except OSError:
+                pass
+        reply(conn, 403, "Forbidden", "egress denied: %s:%d is not on the allow list\n" % (label, port))
+
+    def handle(self, conn):
+        with conn:
+            try:
+                head, rest = read_head(conn)
+            except OSError:
+                return
+            if head is None:
+                reply(conn, 400, "Bad Request", "bad request\n")
+                return
+            lines = head.split(b"\r\n")
+            try:
+                method, target, version = lines[0].decode("ascii").split(" ")
+            except (UnicodeDecodeError, ValueError):
+                reply(conn, 400, "Bad Request", "bad request\n")
+                return
+            if method.upper() == "CONNECT":
+                parsed = split_host_port(target)
+                if parsed is None:
+                    reply(conn, 400, "Bad Request", "bad CONNECT target\n")
+                    return
+                host, port = parsed
+                if not self.allowed(host, port):
+                    self.deny(conn, host, port)
+                    return
+                upstream = open_upstream(conn, host, port)
+                if upstream is None:
+                    return
+                with upstream:
+                    conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    if rest:
+                        upstream.sendall(rest)
+                    relay(conn, upstream)
+                return
+            url = urllib.parse.urlsplit(target)
+            if url.scheme.lower() != "http" or not url.hostname:
+                reply(conn, 400, "Bad Request", "only absolute http:// URLs and CONNECT\n")
+                return
+            try:
+                port = url.port or 80
+            except ValueError:
+                reply(conn, 400, "Bad Request", "bad port\n")
+                return
+            host = url.hostname
+            if normalize(host) is None:
+                reply(conn, 400, "Bad Request", "bad host\n")
+                return
+            if not self.allowed(host, port):
+                self.deny(conn, host, port)
+                return
+            path = url.path or "/"
+            if url.query:
+                path += "?" + url.query
+            headers = [("%s %s %s" % (method, path, version)).encode("ascii")]
+            for line in lines[1:]:
+                name = line.split(b":", 1)[0].strip().lower()
+                if name in (b"proxy-connection", b"proxy-authorization", b"connection", b"keep-alive"):
+                    continue
+                headers.append(line)
+            # One request per connection: the next one may be for another host.
+            headers.append(b"Connection: close")
+            upstream = open_upstream(conn, host, port)
+            if upstream is None:
+                return
+            with upstream:
+                upstream.sendall(b"\r\n".join(headers) + b"\r\n\r\n" + rest)
+                relay(conn, upstream)
+
+
+def read_head(conn):
+    """The request line and headers (without the blank line) and any bytes after them."""
+    conn.settimeout(HEADER_TIMEOUT)
+    data = b""
+    while b"\r\n\r\n" not in data:
+        if len(data) > HEADER_LIMIT:
+            return None, b""
+        chunk = conn.recv(4096)
+        if not chunk:
+            return None, b""
+        data += chunk
+    conn.settimeout(None)
+    head, rest = data.split(b"\r\n\r\n", 1)
+    return head, rest
+
+
+def reply(conn, code, reason, text):
+    body = text.encode("utf-8")
+    try:
+        conn.sendall(b"HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n"
+                     b"Connection: close\r\n\r\n%s" % (code, reason.encode(), len(body), body))
+    except OSError:
+        pass
+
+
+def open_upstream(conn, host, port):
+    try:
+        upstream = socket.create_connection((host, port), timeout=CONNECT_TIMEOUT)
+    except OSError:
+        reply(conn, 502, "Bad Gateway", "could not reach %s:%d\n" % (host, port))
+        return None
+    upstream.settimeout(None)
+    return upstream
+
+
+def relay(a, b):
+    """Copy bytes both ways until both directions have ended (half-closes passed on)."""
+    peer = {a: b, b: a}
+    open_ = [a, b]
+    while open_:
+        try:
+            readable, _, _ = select.select(open_, [], [])
+        except (OSError, ValueError):
+            return
+        for sock in readable:
+            try:
+                data = sock.recv(65536)
+            except OSError:
+                return
+            if data:
+                try:
+                    peer[sock].sendall(data)
+                except OSError:
+                    return
+            else:
+                open_.remove(sock)
+                try:
+                    peer[sock].shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+
+
+def watch_parent(parent):
+    while os.getppid() == parent:
+        time.sleep(0.2)
+    os._exit(0)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="ai-todo-egress-proxy")
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--tool", default="claude", choices=sorted(MODEL_HOSTS))
+    parser.add_argument("--hub-url", default="")
+    parser.add_argument("--allow-file", required=True)
+    parser.add_argument("--log", required=True)
+    parser.add_argument("--port-file", required=True)
+    args = parser.parse_args(argv)
+    parent = os.getppid()
+    if parent == 1:
+        return 1
+    threading.Thread(target=watch_parent, args=(parent,), daemon=True).start()
+    rules, hub_port = base_rules(args.tool, args.hub_url)
+    proxy = Proxy(rules + load_allow_file(args.allow_file), hub_port, args.log)
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", args.port))
+    server.listen(64)
+    temporary = "%s.tmp-%d" % (args.port_file, os.getpid())
+    with open(temporary, "w") as handle:
+        handle.write("%d\n" % server.getsockname()[1])
+    os.replace(temporary, args.port_file)
+    while True:
+        try:
+            conn, _ = server.accept()
+        except InterruptedError:
+            continue
+        threading.Thread(target=proxy.handle, args=(conn,), daemon=True).start()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
