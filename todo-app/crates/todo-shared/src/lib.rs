@@ -1757,6 +1757,10 @@ pub struct WatchIssue {
     /// The fix's commits, as the agent reported them.
     #[serde(default)]
     pub commits: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_request_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_request_message: Option<String>,
 }
 
 /// A ready-made job plugin (`ai-session-remote/jobs/<name>`), as a computer reported it.

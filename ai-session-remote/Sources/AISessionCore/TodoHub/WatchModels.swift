@@ -63,10 +63,13 @@ public struct WatchIssue: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var worktree: String?
     /// The fix's commits, as the agent reported them; [] on an older hub.
     public var commits: [String]
+    public var mergeRequestState: String?
+    public var mergeRequestMessage: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, watcher, key, jobId, projectId, title, details, url, folder, state, takenRunId, todoId, outcome, outcomeNote
         case resolveError, firstSeen, lastSeen, clearedAt, updatedAt, branch, worktree, commits
+        case mergeRequestState, mergeRequestMessage
     }
 
     public init(from decoder: Decoder) throws {
@@ -93,6 +96,8 @@ public struct WatchIssue: Codable, Equatable, Hashable, Identifiable, Sendable {
         branch = try c.decodeIfPresent(String.self, forKey: .branch)
         worktree = try c.decodeIfPresent(String.self, forKey: .worktree)
         commits = try c.decodeIfPresent([String].self, forKey: .commits) ?? []
+        mergeRequestState = try c.decodeIfPresent(String.self, forKey: .mergeRequestState)
+        mergeRequestMessage = try c.decodeIfPresent(String.self, forKey: .mergeRequestMessage)
     }
 
     /// What became of it, in words.
@@ -116,6 +121,15 @@ public struct WatchIssue: Codable, Equatable, Hashable, Identifiable, Sendable {
         case .fixed:
             let last = resolveLabel.map { "Then press \($0). If the fix didn't hold, press Try Again." }
                 ?? "If the fix didn't hold, press Try Again."
+            if mergeRequestState == "opened" {
+                return ["Review the fix in GitLab.", "Merge the reviewed change and deploy it.", last]
+            }
+            if mergeRequestState == "queued" {
+                return ["Review the fix in the conversation while the runner opens the draft merge request."]
+            }
+            if mergeRequestState == "failed" {
+                return ["Open the conversation to retry publishing the draft merge request."]
+            }
             return ["Review the fix in the conversation.",
                     "Merge the branch and deploy it yourself. Nothing was merged, pushed or deployed.",
                     last]
