@@ -6,9 +6,12 @@ import http.server
 import importlib.machinery
 import importlib.util
 import os
+import resource
 from pathlib import Path
 import shutil
 import socket
+import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,7 +21,29 @@ import unittest
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
-PROXY = HERE / "ai-todo-egress-proxy"
+PROXY = Path(os.environ.get("AI_TODO_EGRESS_PROXY_UNDER_TEST") or HERE / "ai-todo-egress-proxy")
+
+
+def read_all(conn):
+    data = b""
+    while True:
+        try:
+            chunk = conn.recv(4096)
+        except (ConnectionResetError, socket.timeout):
+            return data
+        if not chunk:
+            return data
+        data += chunk
+
+
+def read_n(conn, n):
+    data = b""
+    while len(data) < n:
+        chunk = conn.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+    return data
 
 
 def load_proxy():
@@ -80,14 +105,67 @@ class HostAllowedTests(unittest.TestCase):
             self.assertEqual(self.proxy.load_allow_file(str(Path(tmp) / "missing")), [])
 
 
+def client_hello(server_name):
+    """The first TLS record a real client (Python's ssl) sends for this name."""
+    context = ssl.create_default_context()
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    tls = context.wrap_bio(incoming, outgoing, server_hostname=server_name)
+    if server_name is None:
+        context.check_hostname = False
+        tls = context.wrap_bio(incoming, outgoing, server_hostname=None)
+    try:
+        tls.do_handshake()
+    except ssl.SSLWantReadError:
+        pass
+    return outgoing.read()
+
+
+def with_extension(hello, kind, payload=b""):
+    """The same ClientHello with one more extension, every length fixed up."""
+    record = bytearray(hello)
+    body_start = 5 + 4
+    p = body_start + 2 + 32
+    p += 1 + record[p]
+    p += 2 + struct.unpack(">H", record[p:p + 2])[0]
+    p += 1 + record[p]
+    ext_len = struct.unpack(">H", record[p:p + 2])[0]
+    extra = struct.pack(">HH", kind, len(payload)) + payload
+    record[p:p + 2] = struct.pack(">H", ext_len + len(extra))
+    insert_at = p + 2 + ext_len
+    record[insert_at:insert_at] = extra
+    record[3:5] = struct.pack(">H", struct.unpack(">H", record[3:5])[0] + len(extra))
+    hs_len = int.from_bytes(record[6:9], "big") + len(extra)
+    record[6:9] = hs_len.to_bytes(3, "big")
+    return bytes(record)
+
+
+class ClientHelloTests(unittest.TestCase):
+    def setUp(self):
+        self.proxy = load_proxy()
+
+    def test_reads_sni_and_waits_for_more(self):
+        hello = client_hello("api.anthropic.com")
+        self.assertEqual(self.proxy.client_hello_sni(hello), (True, "api.anthropic.com", False))
+        self.assertEqual(self.proxy.client_hello_sni(hello[:3])[0], False)
+        self.assertEqual(self.proxy.client_hello_sni(hello[:40])[0], False)
+
+    def test_no_sni_ech_and_not_tls(self):
+        self.assertEqual(self.proxy.client_hello_sni(client_hello(None))[1], None)
+        self.assertTrue(self.proxy.client_hello_sni(with_extension(client_hello("a.example"), 0xFE0D, b"x"))[2])
+        for junk in (b"GET / HTTP/1.1\r\n\r\n", b"\x16\x03\x01\x00\x05\x02\x00\x00\x01\x00"):
+            with self.assertRaises(ValueError):
+                self.proxy.client_hello_sni(junk)
+
+
 class EchoServer:
-    """A local TCP echo server (no TLS)."""
+    """A local TCP echo server (no TLS) that counts the bytes it got."""
 
     def __init__(self):
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(8)
         self.port = self.sock.getsockname()[1]
+        self.received = 0
         threading.Thread(target=self.serve, daemon=True).start()
 
     def serve(self):
@@ -98,13 +176,16 @@ class EchoServer:
                 return
             threading.Thread(target=self.echo, args=(conn,), daemon=True).start()
 
-    @staticmethod
-    def echo(conn):
+    def echo(self, conn):
         with conn:
             while True:
-                data = conn.recv(4096)
+                try:
+                    data = conn.recv(4096)
+                except OSError:
+                    return
                 if not data:
                     return
+                self.received += len(data)
                 conn.sendall(data)
 
     def close(self):
@@ -113,7 +194,8 @@ class EchoServer:
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = ("path=%s host=%s" % (self.path, self.headers.get("Host"))).encode()
+        hosts = self.headers.get_all("Host") or []
+        body = ("path=%s host=%s hosts=%d" % (self.path, ",".join(hosts), len(hosts))).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -123,28 +205,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class QuietServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass  # the reset tests drop clients mid-reply
+
+
 class ProxyTests(unittest.TestCase):
-    """The hub runs on localhost:<port>, so that port is the extra allowed one."""
+    """The hub runs on localhost:<port>, so that port is the extra allowed one for plain
+    HTTP; an echo server stands in for TLS port 443 (--tls-port)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
-        self.http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.http = QuietServer(("127.0.0.1", 0), Handler)
         self.port = self.http.server_address[1]
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.echo = EchoServer()
         self.allow = self.dir / "egress-allow.conf"
         self.allow.write_text("# test\n")
         self.log = self.dir / "log" / "egress-denied.log"
         self.port_file = self.dir / "proxy.port"
-        self.proc = subprocess.Popen(
-            [sys.executable, str(PROXY), "--port", "0", "--tool", "claude",
-             "--hub-url", "http://localhost:%d" % self.port, "--allow-file", str(self.allow),
-             "--log", str(self.log), "--port-file", str(self.port_file)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.stderr = self.dir / "stderr"
+        self.proc = None
+        self.start_proxy()
+
+    def start_proxy(self, hub="http://localhost:%(port)d", tls_port=True, preexec=None):
+        if self.proc is not None:
+            self.stop_proxy()
+        if self.port_file.exists():
+            self.port_file.unlink()
+        args = [sys.executable, "-I", "-B", str(PROXY), "--port", "0", "--tool", "claude",
+                "--hub-url", hub % {"port": self.port}, "--allow-file", str(self.allow),
+                "--log", str(self.log), "--port-file", str(self.port_file)]
+        if tls_port:
+            args += ["--tls-port", str(self.echo.port)]
+        with open(self.stderr, "ab") as err:
+            self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=err, preexec_fn=preexec)
         self.proxy_port = self.wait_port(self.port_file)
 
     def tearDown(self):
         self.stop_proxy()
+        self.echo.close()
         self.http.shutdown()
         self.http.server_close()
         self.tmp.cleanup()
@@ -152,7 +254,7 @@ class ProxyTests(unittest.TestCase):
     def stop_proxy(self):
         self.proc.kill()
         self.proc.wait()
-        self.proc.stderr.close()
+        self.proc = None
 
     def wait_port(self, path):
         for _ in range(100):
@@ -164,12 +266,7 @@ class ProxyTests(unittest.TestCase):
     def request(self, raw):
         with socket.create_connection(("127.0.0.1", self.proxy_port), timeout=5) as conn:
             conn.sendall(raw)
-            data = b""
-            while True:
-                chunk = conn.recv(4096)
-                if not chunk:
-                    return data
-                data += chunk
+            return read_all(conn)
 
     def log_lines(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -192,31 +289,50 @@ class ProxyTests(unittest.TestCase):
             self.assertIn("127.0.0.1:%d" % self.proxy_port, lines)
             self.assertNotIn("*:%d" % self.proxy_port, lines)
 
-    def test_connect_allowed_passes_bytes_both_ways(self):
-        echo = EchoServer()
-        self.addCleanup(echo.close)
-        # The hub's port is allowed for any allowed host: point the hub at the echo server.
-        self.stop_proxy()
-        self.port_file.unlink()
-        self.proc = subprocess.Popen(
-            [sys.executable, str(PROXY), "--port", "0", "--tool", "claude",
-             "--hub-url", "http://localhost:%d" % echo.port, "--allow-file", str(self.allow),
-             "--log", str(self.log), "--port-file", str(self.port_file)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        self.proxy_port = self.wait_port(self.port_file)
-        conn, head = self.connect("localhost:%d" % echo.port)
+    def test_connect_with_matching_sni_passes_bytes_both_ways(self):
+        conn, head = self.connect("localhost:%d" % self.echo.port)
         with conn:
             self.assertTrue(head.startswith(b"HTTP/1.1 200"), head)
-            payload = b"\x16\x03\x01 opaque bytes"
-            conn.sendall(payload)
-            got = b""
-            while len(got) < len(payload):
-                chunk = conn.recv(4096)
-                if not chunk:
-                    break
-                got += chunk
-            self.assertEqual(got, payload)
+            hello = client_hello("LOCALHOST.")
+            conn.sendall(hello)
+            # The exact ClientHello bytes reach upstream (here echoed back), then anything else.
+            self.assertEqual(read_n(conn, len(hello)), hello)
+            conn.sendall(b"\x17\x03\x03 opaque")
+            self.assertEqual(read_n(conn, 10), b"\x17\x03\x03 opaque")
         self.assertEqual(self.log_lines(), [])
+
+    def test_connect_with_other_sni_is_closed_and_logged(self):
+        conn, head = self.connect("localhost:%d" % self.echo.port)
+        with conn:
+            self.assertTrue(head.startswith(b"HTTP/1.1 200"), head)
+            conn.sendall(client_hello("attacker.example"))
+            self.assertEqual(read_all(conn), b"")
+        self.assertEqual(self.echo.received, 0)
+        self.assertEqual(self.log_lines_after(1)[0].split(" ", 1)[1],
+                         "attacker.example:%d sni-mismatch" % self.echo.port)
+
+    def test_connect_without_sni_with_ech_or_not_tls_is_closed_and_logged(self):
+        for payload, reason in ((client_hello(None), "no-sni"),
+                                (with_extension(client_hello("localhost"), 0xFE0D, b"x"), "ech"),
+                                (b"GET / HTTP/1.1\r\nHost: attacker.example\r\n\r\n", "not-tls")):
+            conn, head = self.connect("localhost:%d" % self.echo.port)
+            with conn:
+                self.assertTrue(head.startswith(b"HTTP/1.1 200"), head)
+                conn.sendall(payload)
+                self.assertEqual(read_all(conn), b"", reason)
+            self.assertTrue(self.log_lines_after(1)[-1].endswith(" localhost:%d %s" % (self.echo.port, reason)),
+                            self.log_lines())
+            self.log.unlink()
+        self.assertEqual(self.echo.received, 0)
+
+    def log_lines_after(self, count):
+        for _ in range(40):
+            if len(self.log_lines()) >= count:
+                break
+            time.sleep(0.05)
+        lines = self.log_lines()
+        self.assertEqual(len(lines), count, lines)
+        return lines
 
     def test_connect_not_listed_is_403_and_logged_once(self):
         conn, head = self.connect("notlisted.invalid:443")
@@ -226,19 +342,22 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].endswith(" notlisted.invalid:443"), lines)
 
-    def test_connect_allowed_host_wrong_port_is_403(self):
-        conn, head = self.connect("localhost:22")
-        conn.close()
-        self.assertTrue(head.startswith(b"HTTP/1.1 403"), head)
-        self.assertEqual(len(self.log_lines()), 1)
-        self.assertTrue(self.log_lines()[0].endswith(" localhost:22"))
+    def test_connect_only_to_tls_ports(self):
+        # Port 22, the hub's port and 80 are refused for CONNECT: the hub is reached by
+        # absolute-URI requests.
+        for port in (22, self.port, 80):
+            conn, head = self.connect("localhost:%d" % port)
+            conn.close()
+            self.assertTrue(head.startswith(b"HTTP/1.1 403"), (port, head))
+            self.assertTrue(self.log_lines()[-1].endswith(" localhost:%d" % port))
+        self.assertEqual(len(self.log_lines()), 3)
 
     def test_connect_ip_literal_not_listed_is_403(self):
         # localhost is allowed (the hub) and resolves to 127.0.0.1, but the literal isn't listed.
-        conn, head = self.connect("127.0.0.1:%d" % self.port)
+        conn, head = self.connect("127.0.0.1:%d" % self.echo.port)
         conn.close()
         self.assertTrue(head.startswith(b"HTTP/1.1 403"), head)
-        conn, head = self.connect("[::1]:%d" % self.port)
+        conn, head = self.connect("[::1]:%d" % self.echo.port)
         conn.close()
         self.assertTrue(head.startswith(b"HTTP/1.1 403"), head)
         self.assertEqual(len(self.log_lines()), 2)
@@ -247,7 +366,14 @@ class ProxyTests(unittest.TestCase):
         data = self.request(b"GET http://localhost:%d/api/x?y=1 HTTP/1.1\r\nHost: localhost:%d\r\n"
                             b"Proxy-Connection: keep-alive\r\n\r\n" % (self.port, self.port))
         self.assertTrue(data.startswith(b"HTTP/1.0 200") or data.startswith(b"HTTP/1.1 200"), data)
-        self.assertIn(b"path=/api/x?y=1 host=localhost:%d" % self.port, data)
+        self.assertIn(b"path=/api/x?y=1 host=localhost:%d hosts=1" % self.port, data)
+
+    def test_plain_get_host_comes_from_the_uri(self):
+        # A client's own Host would route the request to another site on the same CDN.
+        for extra in (b"Host: attacker.example\r\n", b"host: attacker.example\r\nHOST: x.example\r\n", b""):
+            data = self.request(b"GET http://LocalHost:%d/x HTTP/1.1\r\n%s\r\n" % (self.port, extra))
+            self.assertIn(b"host=localhost:%d hosts=1" % self.port, data, extra)
+            self.assertNotIn(b"attacker", data)
 
     def test_plain_get_other_is_403_and_log_has_no_path(self):
         data = self.request(b"GET http://other.invalid:%d/secret?token=abc HTTP/1.1\r\nHost: other.invalid\r\n\r\n"
@@ -259,29 +385,75 @@ class ProxyTests(unittest.TestCase):
         self.assertNotIn("secret", lines[0])
         self.assertNotIn("token", lines[0])
 
+    def test_plain_get_to_a_tls_port_is_403(self):
+        data = self.request(b"GET http://localhost:443/ HTTP/1.1\r\n\r\n")
+        self.assertTrue(data.startswith(b"HTTP/1.1 403"), data)
+
     def test_allow_file_adds_hosts(self):
         self.allow.write_text("other.test\n")
-        self.stop_proxy()
-        self.port_file.unlink()
-        self.proc = subprocess.Popen(
-            [sys.executable, str(PROXY), "--port", "0", "--tool", "claude", "--hub-url", "",
-             "--allow-file", str(self.allow), "--log", str(self.log), "--port-file", str(self.port_file)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        self.proxy_port = self.wait_port(self.port_file)
-        # Listed, but port 8 isn't 80, 443 or a hub port (no hub here): refused before resolving.
+        self.start_proxy(hub="", tls_port=False)
+        # Listed, but port 8 isn't 443: refused before resolving.
         conn, head = self.connect("other.test:8")
         conn.close()
         self.assertTrue(head.startswith(b"HTTP/1.1 403"), head)
-        # Listed, allowed port, unresolvable: 502, not logged as a denial.
+        self.assertEqual(len(self.log_lines()), 1)
+        # Listed, allowed port, unresolvable: closed after the ClientHello, not a denial.
         conn, head = self.connect("other.test:443")
-        conn.close()
-        self.assertTrue(head.startswith(b"HTTP/1.1 502"), head)
+        with conn:
+            self.assertTrue(head.startswith(b"HTTP/1.1 200"), head)
+            conn.sendall(client_hello("other.test"))
+            self.assertEqual(read_all(conn), b"")
         self.assertEqual(len(self.log_lines()), 1)
 
     def test_malformed_requests_are_400(self):
         self.assertTrue(self.request(b"NONSENSE\r\n\r\n").startswith(b"HTTP/1.1 400"))
         self.assertTrue(self.request(b"GET /relative HTTP/1.1\r\nHost: localhost\r\n\r\n").startswith(b"HTTP/1.1 400"))
         self.assertTrue(self.request(b"CONNECT bad host:443 HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 400"))
+
+    def test_resets_never_raise_in_the_proxy(self):
+        # Clients reset before the 200, during the ClientHello and during a plain request:
+        # no handler thread raises (an uncaught exception would print a traceback and, on
+        # newer Pythons, import modules lazily).
+        linger = struct.pack("ii", 1, 0)
+        for _ in range(20):
+            for raw in (b"CONNECT localhost:%d HTTP/1.1\r\n\r\n" % self.echo.port,
+                        b"CONNECT localhost:%d HTTP/1.1\r\n\r\n\x16\x03\x01\x02\x00\x01" % self.echo.port,
+                        b"GET http://localhost:%d/x HTTP/1.1\r\n\r\n" % self.port):
+                conn = socket.create_connection(("127.0.0.1", self.proxy_port), timeout=5)
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+                conn.sendall(raw)
+                conn.close()
+        time.sleep(0.5)
+        self.assertIsNone(self.proc.poll())
+        self.assertTrue(self.request(b"GET http://localhost:%d/ok HTTP/1.1\r\n\r\n" % self.port).find(b"path=/ok") > 0)
+        self.assertNotIn(b"Traceback", self.stderr.read_bytes())
+
+    def test_running_out_of_files_does_not_end_the_proxy(self):
+        # A hard limit the proxy can't raise: accept() fails with EMFILE once enough idle
+        # clients hold descriptors. The proxy keeps going and serves again once they leave.
+        def low_limit():
+            resource.setrlimit(resource.RLIMIT_NOFILE, (48, 48))
+        self.start_proxy(preexec=low_limit)
+        idle = []
+        try:
+            for _ in range(80):
+                idle.append(socket.create_connection(("127.0.0.1", self.proxy_port), timeout=5))
+            time.sleep(0.5)
+            self.assertIsNone(self.proc.poll(), "the proxy exited on EMFILE")
+        finally:
+            for conn in idle:
+                conn.close()
+        time.sleep(0.5)
+        self.assertIsNone(self.proc.poll(), "the proxy exited on EMFILE")
+        for _ in range(40):
+            try:
+                data = self.request(b"GET http://localhost:%d/after HTTP/1.1\r\n\r\n" % self.port)
+            except OSError:
+                data = b""
+            if b"path=/after" in data:
+                break
+            time.sleep(0.1)
+        self.assertIn(b"path=/after", data)
 
     def test_clients_honour_proxy_variables_for_the_hub(self):
         # The worker's helpers reach the plain-http hub through the proxy: urllib (ai-todo-watch)

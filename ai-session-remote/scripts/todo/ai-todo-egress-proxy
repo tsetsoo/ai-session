@@ -4,28 +4,50 @@
   ai-todo-egress-proxy --port 0 --tool claude|codex --hub-url URL \
       --allow-file PATH --log PATH --port-file PATH
 
-ai-todo-open starts it outside the sandbox, just before sandbox-exec, whose profile lets the
-worker reach only localhost: every outside connection goes through here. Listens on
-127.0.0.1 only, writes its port to --port-file and exits once its parent (the agent, which
-the launch wrapper becomes by exec) is gone.
+ai-todo-open starts it outside the sandbox (`env -i ... /usr/bin/python3 -I -B`: nothing from
+the worker's environment, no bytecode read or written), just before sandbox-exec, whose
+profile lets the worker reach only this proxy's port (and the local ports the user lists).
+Listens on 127.0.0.1 only, writes its port to --port-file and exits once its parent (the
+agent, which the launch wrapper becomes by exec) is gone.
 
-Handles `CONNECT host:port` (passed through as opaque bytes: never terminates TLS) and
-plain-HTTP absolute-URI requests (forwarded to that one host; the request line and headers
-are rewritten, the body is never read, only relayed). A request goes out only when its host
-is on the allow list and its port is 443, 80 or the hub's port; otherwise it gets 403 and
-`time host:port` is appended to --log (never paths, headers or bodies).
+Two kinds of request, each bound to the one host it names:
+- `CONNECT host:443`: the proxy answers 200, reads the client's first TLS record (the
+  ClientHello) and goes on only when its SNI names that same host (case-insensitive,
+  trailing dot ignored) and it offers no Encrypted Client Hello; then it sends those exact
+  bytes upstream and relays the rest as opaque bytes. It never terminates TLS. No SNI, not
+  TLS, a different name or ECH: the tunnel is closed and logged. CONNECT to any other port
+  (80, the hub's) is refused: the hub is plain http, reached by absolute-URI requests.
+- Plain-HTTP absolute-URI requests (`GET http://host[:port]/...`) to port 80 or the hub's
+  port: the request line is rewritten to origin-form and Host is rewritten from the URI
+  (the client's own Host line is dropped), so the request can't be routed to another
+  site on the same CDN or virtual host. The body is never read, only relayed.
+Anything else gets 403 (400 when malformed) and `time host:port` (plus a reason for a
+refused tunnel) is appended to --log: never paths, headers or bodies.
 
 Allow list: the model hosts for --tool, the hub's host, Sentry and the package registries
 (BASE below), plus --allow-file (~/.ai-remote/egress-allow.conf): one rule per line, `#`
 comments. A rule `example.com` matches that host only, `*.example.com` its subdomains only,
 an IP literal only itself.
+
+What the allow list does NOT stop (accepted residual risk):
+- DNS: name lookups go through mDNSResponder, outside this proxy. Any lookup can carry data
+  to an authoritative server the attacker runs (and bring answers back).
+- Allowed hosts accept the agent's own credentials, and a prompt-injected agent can carry
+  an attacker's: `npm publish` / `cargo publish` with the attacker's token, a Sentry event
+  to the attacker's own project at o<id>.ingest.sentry.io (*.sentry.io), an API call to
+  api.anthropic.com with the attacker's key. The worker holding no tokens of its own is no
+  defence against that.
+- Inside a TLS tunnel the HTTP Host can still differ from the SNI (domain fronting); only
+  terminating TLS would stop that. Most CDNs refuse such a mismatch across accounts.
 """
 import argparse
 import ipaddress
 import os
 import re
-import select
+import resource
+import selectors
 import socket
+import struct
 import sys
 import threading
 import time
@@ -38,11 +60,18 @@ MODEL_HOSTS = {
 # Not github.com or other hosts that accept uploads: add those per Mac in the allow file.
 BASE = ["sentry.io", "*.sentry.io", "crates.io", "*.crates.io", "registry.npmjs.org",
         "pypi.org", "files.pythonhosted.org"]
-PORTS = {80, 443}
+HTTP_PORTS = {80}
+TLS_PORTS = {443}
 HEADER_LIMIT = 64 * 1024
-HEADER_TIMEOUT = 30
+HEADER_TIMEOUT = 30  # in all, for the request line and headers
+HELLO_LIMIT = 64 * 1024
+HELLO_TIMEOUT = 10
 CONNECT_TIMEOUT = 15
+IDLE_TIMEOUT = 600  # a relay with no bytes either way for this long is closed
+MAX_CONNECTIONS = 256
 NAME = re.compile(r"[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*")
+EXT_SERVER_NAME = 0
+EXT_ECH = 0xFE0D
 
 
 def parse_ip(host):
@@ -126,19 +155,80 @@ def split_host_port(target):
     return host, int(port)
 
 
+def client_hello_sni(data):
+    """(complete, sni, ech) for the bytes a client sent first. complete is False while more
+    bytes are needed; sni is the host_name in server_name (None when absent); ech is True
+    when the hello offers Encrypted Client Hello. Raises ValueError when it isn't a TLS
+    ClientHello."""
+    handshake = b""
+    pos = 0
+    while True:
+        if len(data) - pos < 5:
+            return False, None, False
+        content_type, major, length = data[pos], data[pos + 1], struct.unpack(">H", data[pos + 3:pos + 5])[0]
+        if content_type != 0x16 or major != 3 or length == 0 or length > 18432:
+            raise ValueError("not a TLS handshake record")
+        if len(data) - pos - 5 < length:
+            return False, None, False
+        handshake += data[pos + 5:pos + 5 + length]
+        pos += 5 + length
+        if len(handshake) >= 4:
+            if handshake[0] != 1:
+                raise ValueError("not a ClientHello")
+            needed = 4 + int.from_bytes(handshake[1:4], "big")
+            if len(handshake) >= needed:
+                return (True,) + parse_hello(handshake[4:needed])
+
+
+def parse_hello(body):
+    try:
+        p = 2 + 32  # client version, random
+        p += 1 + body[p]  # session id
+        p += 2 + struct.unpack(">H", body[p:p + 2])[0]  # cipher suites
+        p += 1 + body[p]  # compression methods
+        if p == len(body):
+            return None, False
+        end = p + 2 + struct.unpack(">H", body[p:p + 2])[0]
+        if end > len(body):
+            raise ValueError("extensions overrun")
+        p += 2
+        sni, ech = None, False
+        while p + 4 <= end:
+            kind, size = struct.unpack(">HH", body[p:p + 4])
+            ext = body[p + 4:p + 4 + size]
+            if len(ext) != size:
+                raise ValueError("extension overrun")
+            p += 4 + size
+            if kind == EXT_ECH:
+                ech = True
+            elif kind == EXT_SERVER_NAME:
+                q = 2
+                list_end = 2 + struct.unpack(">H", ext[0:2])[0]
+                while q + 3 <= min(list_end, len(ext)):
+                    name_type, name_len = ext[q], struct.unpack(">H", ext[q + 1:q + 3])[0]
+                    name = ext[q + 3:q + 3 + name_len]
+                    q += 3 + name_len
+                    if name_type == 0:
+                        if sni is not None:
+                            raise ValueError("two host names")
+                        sni = name.decode("ascii")
+        return sni, ech
+    except (IndexError, struct.error, UnicodeDecodeError) as error:
+        raise ValueError("bad ClientHello") from error
+
+
 class Proxy:
-    def __init__(self, rules, hub_port, log_path):
+    def __init__(self, rules, hub_port, log_path, tls_ports=TLS_PORTS):
         self.rules = rules
-        self.ports = PORTS | ({hub_port} if hub_port else set())
+        self.http_ports = HTTP_PORTS | ({hub_port} if hub_port else set())
+        self.tls_ports = set(tls_ports)
         self.log_path = log_path
         self.log_lock = threading.Lock()
 
-    def allowed(self, host, port):
-        return port in self.ports and host_allowed(host, self.rules)
-
-    def deny(self, conn, host, port):
+    def log(self, host, port, reason=""):
         label = "[%s]" % host if ":" in host else host
-        line = "%s %s:%d\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), label.lower(), port)
+        line = "%s %s:%d%s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), label.lower(), port,
+                                 " " + reason if reason else "")
         with self.log_lock:
             try:
                 os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
@@ -146,84 +236,140 @@ class Proxy:
                     handle.write(line)
             except OSError:
                 pass
+        return label
+
+    def deny(self, conn, host, port):
+        label = self.log(host, port)
         reply(conn, 403, "Forbidden", "egress denied: %s:%d is not on the allow list\n" % (label, port))
 
     def handle(self, conn):
-        with conn:
+        """One client connection. Never raises: a reset or broken pipe ends it quietly."""
+        try:
+            with conn:
+                self.serve(conn)
+        except Exception:  # noqa: BLE001 - a client must never crash or trace the proxy
+            pass
+
+    def serve(self, conn):
+        head, rest = read_head(conn)
+        if head is None:
+            reply(conn, 400, "Bad Request", "bad request\n")
+            return
+        lines = head.split(b"\r\n")
+        try:
+            method, target, version = lines[0].decode("ascii").split(" ")
+        except (UnicodeDecodeError, ValueError):
+            reply(conn, 400, "Bad Request", "bad request\n")
+            return
+        if method.upper() == "CONNECT":
+            self.tunnel(conn, target, rest)
+        else:
+            self.forward(conn, method, target, version, lines[1:], rest)
+
+    def tunnel(self, conn, target, rest):
+        parsed = split_host_port(target)
+        if parsed is None:
+            reply(conn, 400, "Bad Request", "bad CONNECT target\n")
+            return
+        host, port = parsed
+        if port not in self.tls_ports or not host_allowed(host, self.rules):
+            self.deny(conn, host, port)
+            return
+        conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        # The tunnel must be TLS for this same host: read the ClientHello first.
+        hello = rest
+        deadline = time.monotonic() + HELLO_TIMEOUT
+        while True:
             try:
-                head, rest = read_head(conn)
-            except OSError:
-                return
-            if head is None:
-                reply(conn, 400, "Bad Request", "bad request\n")
-                return
-            lines = head.split(b"\r\n")
-            try:
-                method, target, version = lines[0].decode("ascii").split(" ")
-            except (UnicodeDecodeError, ValueError):
-                reply(conn, 400, "Bad Request", "bad request\n")
-                return
-            if method.upper() == "CONNECT":
-                parsed = split_host_port(target)
-                if parsed is None:
-                    reply(conn, 400, "Bad Request", "bad CONNECT target\n")
-                    return
-                host, port = parsed
-                if not self.allowed(host, port):
-                    self.deny(conn, host, port)
-                    return
-                upstream = open_upstream(conn, host, port)
-                if upstream is None:
-                    return
-                with upstream:
-                    conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                    if rest:
-                        upstream.sendall(rest)
-                    relay(conn, upstream)
-                return
-            url = urllib.parse.urlsplit(target)
-            if url.scheme.lower() != "http" or not url.hostname:
-                reply(conn, 400, "Bad Request", "only absolute http:// URLs and CONNECT\n")
-                return
-            try:
-                port = url.port or 80
+                complete, sni, ech = client_hello_sni(hello)
             except ValueError:
-                reply(conn, 400, "Bad Request", "bad port\n")
+                self.log(host, port, "not-tls")
                 return
-            host = url.hostname
-            if normalize(host) is None:
-                reply(conn, 400, "Bad Request", "bad host\n")
+            if complete:
+                break
+            if len(hello) > HELLO_LIMIT or time.monotonic() >= deadline:
+                self.log(host, port, "not-tls")
                 return
-            if not self.allowed(host, port):
-                self.deny(conn, host, port)
+            conn.settimeout(max(0.1, deadline - time.monotonic()))
+            try:
+                chunk = conn.recv(16384)
+            except socket.timeout:
+                self.log(host, port, "not-tls")
                 return
-            path = url.path or "/"
-            if url.query:
-                path += "?" + url.query
-            headers = [("%s %s %s" % (method, path, version)).encode("ascii")]
-            for line in lines[1:]:
-                name = line.split(b":", 1)[0].strip().lower()
-                if name in (b"proxy-connection", b"proxy-authorization", b"connection", b"keep-alive"):
-                    continue
-                headers.append(line)
-            # One request per connection: the next one may be for another host.
-            headers.append(b"Connection: close")
-            upstream = open_upstream(conn, host, port)
-            if upstream is None:
+            if not chunk:
                 return
-            with upstream:
-                upstream.sendall(b"\r\n".join(headers) + b"\r\n\r\n" + rest)
-                relay(conn, upstream)
+            hello += chunk
+        conn.settimeout(None)
+        if sni is None:
+            self.log(host, port, "no-sni")
+            return
+        if ech:
+            self.log(host, port, "ech")
+            return
+        if normalize(sni) is None or normalize(sni) != normalize(host):
+            shown = sni.lower() if normalize(sni) is not None else "?"
+            self.log(shown, port, "sni-mismatch")
+            return
+        upstream = open_upstream(None, host, port)
+        if upstream is None:
+            return
+        with upstream:
+            upstream.sendall(hello)
+            relay(conn, upstream)
+
+    def forward(self, conn, method, target, version, header_lines, rest):
+        url = urllib.parse.urlsplit(target)
+        if url.scheme.lower() != "http" or not url.hostname:
+            reply(conn, 400, "Bad Request", "only absolute http:// URLs and CONNECT\n")
+            return
+        try:
+            port = url.port or 80
+        except ValueError:
+            reply(conn, 400, "Bad Request", "bad port\n")
+            return
+        host = url.hostname
+        if normalize(host) is None:
+            reply(conn, 400, "Bad Request", "bad host\n")
+            return
+        if port not in self.http_ports or not host_allowed(host, self.rules):
+            self.deny(conn, host, port)
+            return
+        path = url.path or "/"
+        if url.query:
+            path += "?" + url.query
+        authority = ("[%s]" % host if ":" in host else host) + ("" if port == 80 else ":%d" % port)
+        headers = [("%s %s %s" % (method, path, version)).encode("ascii"),
+                   ("Host: %s" % authority).encode("ascii")]
+        for line in header_lines:
+            name = line.split(b":", 1)[0].strip().lower()
+            # The client's Host would route the request to another site on the same IP.
+            if name in (b"host", b"proxy-connection", b"proxy-authorization", b"connection", b"keep-alive"):
+                continue
+            headers.append(line)
+        # One request per connection: the next one may be for another host.
+        headers.append(b"Connection: close")
+        upstream = open_upstream(conn, host, port)
+        if upstream is None:
+            return
+        with upstream:
+            upstream.sendall(b"\r\n".join(headers) + b"\r\n\r\n" + rest)
+            relay(conn, upstream)
 
 
 def read_head(conn):
-    """The request line and headers (without the blank line) and any bytes after them."""
-    conn.settimeout(HEADER_TIMEOUT)
+    """The request line and headers (without the blank line) and any bytes after them, all
+    within HEADER_TIMEOUT."""
+    deadline = time.monotonic() + HEADER_TIMEOUT
     data = b""
     while b"\r\n\r\n" not in data:
-        if len(data) > HEADER_LIMIT:
+        left = deadline - time.monotonic()
+        if len(data) > HEADER_LIMIT or left <= 0:
             return None, b""
-        chunk = conn.recv(4096)
+        conn.settimeout(left)
+        try:
+            chunk = conn.recv(4096)
+        except socket.timeout:
+            return None, b""
         if not chunk:
             return None, b""
         data += chunk
@@ -245,43 +391,88 @@ def open_upstream(conn, host, port):
     try:
         upstream = socket.create_connection((host, port), timeout=CONNECT_TIMEOUT)
     except OSError:
-        reply(conn, 502, "Bad Gateway", "could not reach %s:%d\n" % (host, port))
+        if conn is not None:
+            reply(conn, 502, "Bad Gateway", "could not reach %s:%d\n" % (host, port))
         return None
     upstream.settimeout(None)
     return upstream
 
 
-def relay(a, b):
-    """Copy bytes both ways until both directions have ended (half-closes passed on)."""
+def relay(a, b, idle=None):
+    """Copy bytes both ways until both directions have ended (half-closes passed on) or
+    nothing moved for IDLE_TIMEOUT."""
+    idle = IDLE_TIMEOUT if idle is None else idle
     peer = {a: b, b: a}
-    open_ = [a, b]
-    while open_:
-        try:
-            readable, _, _ = select.select(open_, [], [])
-        except (OSError, ValueError):
-            return
-        for sock in readable:
-            try:
-                data = sock.recv(65536)
-            except OSError:
+    with selectors.DefaultSelector() as selector:
+        selector.register(a, selectors.EVENT_READ)
+        selector.register(b, selectors.EVENT_READ)
+        open_ = 2
+        while open_:
+            events = selector.select(idle)
+            if not events:
                 return
-            if data:
+            for key, _ in events:
+                sock = key.fileobj
                 try:
-                    peer[sock].sendall(data)
+                    data = sock.recv(65536)
                 except OSError:
                     return
-            else:
-                open_.remove(sock)
-                try:
-                    peer[sock].shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
+                if data:
+                    try:
+                        peer[sock].sendall(data)
+                    except OSError:
+                        return
+                else:
+                    selector.unregister(sock)
+                    open_ -= 1
+                    try:
+                        peer[sock].shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
 
 
 def watch_parent(parent):
     while os.getppid() == parent:
         time.sleep(0.2)
     os._exit(0)
+
+
+def raise_fd_limit():
+    """Soft open-file limit up to the hard one (macOS caps a process at OPEN_MAX, 10240)."""
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        want = 10240 if hard == resource.RLIM_INFINITY else min(hard, 10240)
+        if soft == resource.RLIM_INFINITY or soft >= want:
+            return
+        resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+    except (ValueError, OSError):
+        pass
+
+
+def serve_forever(server, proxy, max_connections=MAX_CONNECTIONS):
+    slots = threading.BoundedSemaphore(max_connections)
+
+    def run(conn):
+        try:
+            proxy.handle(conn)
+        finally:
+            slots.release()
+
+    while True:
+        try:
+            conn, _ = server.accept()
+        except OSError:
+            # EMFILE, ENFILE, ECONNABORTED...: never the end of the proxy.
+            time.sleep(0.05)
+            continue
+        if not slots.acquire(blocking=False):
+            conn.close()
+            continue
+        try:
+            threading.Thread(target=run, args=(conn,), daemon=True).start()
+        except RuntimeError:
+            slots.release()
+            conn.close()
 
 
 def main(argv):
@@ -292,27 +483,26 @@ def main(argv):
     parser.add_argument("--allow-file", required=True)
     parser.add_argument("--log", required=True)
     parser.add_argument("--port-file", required=True)
+    # Tests only: a TLS port they can listen on instead of 443.
+    parser.add_argument("--tls-port", type=int, action="append", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     parent = os.getppid()
     if parent == 1:
         return 1
     threading.Thread(target=watch_parent, args=(parent,), daemon=True).start()
+    raise_fd_limit()
     rules, hub_port = base_rules(args.tool, args.hub_url)
-    proxy = Proxy(rules + load_allow_file(args.allow_file), hub_port, args.log)
+    proxy = Proxy(rules + load_allow_file(args.allow_file), hub_port, args.log,
+                  tls_ports=args.tls_port or TLS_PORTS)
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind(("127.0.0.1", args.port))
-    server.listen(64)
+    server.listen(128)
     temporary = "%s.tmp-%d" % (args.port_file, os.getpid())
     with open(temporary, "w") as handle:
         handle.write("%d\n" % server.getsockname()[1])
     os.replace(temporary, args.port_file)
-    while True:
-        try:
-            conn, _ = server.accept()
-        except InterruptedError:
-            continue
-        threading.Thread(target=proxy.handle, args=(conn,), daemon=True).start()
+    serve_forever(server, proxy)
 
 
 if __name__ == "__main__":

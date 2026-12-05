@@ -7013,8 +7013,10 @@ PLIST
   FX_TREE=$fx_saved_tree FX_GITDIR=$fx_saved_gitdir FX_WTGITDIR=$fx_saved_wt FX_BRANCH=scheduled/fx
   pass "worker_profile_fix (secrets, Documents, shell files, launch agents, git hooks/config unreachable; worktree, commits, temp writable; shared caches and the per-user cache folder read-only, no .pyc plant; no agent socket)"
 
-  # Outbound network: only localhost (the egress proxy on PROXY_PORT and local test servers).
-  # Everything else goes through the proxy, which allows listed hosts only.
+  # Outbound network: only the egress proxy on PROXY_PORT, plus the local ports listed in
+  # ~/.ai-remote/egress-local-ports.conf (Seatbelt's "localhost" is every address of this
+  # Mac, so no localhost:*). Everything else goes through the proxy, which allows listed
+  # hosts only.
   python3 -u -m http.server 0 --bind 127.0.0.1 >"${FX}/http.out" 2>&1 &
   EXTRA_PIDS="$EXTRA_PIDS $!"
   fx_http_port=
@@ -7049,9 +7051,23 @@ sys.exit(1)"
   fx_allowed "python3 -c \"$fx_eperm\" 100.64.0.1 8080 tcp"
   fx_denied "curl -s --max-time 5 --noproxy '*' https://example.com"
   fx_denied "nc -z -w 3 192.0.2.1 22"
-  # The proxy's port, and a local test server directly.
+  # The proxy's port works; another loopback port (a local test server) doesn't, directly.
   fx_allowed "curl -fs --max-time 5 -x http://127.0.0.1:${FX_PROXY_PORT} http://localhost:${fx_http_port}/"
+  fx_denied "curl -fs --max-time 5 --noproxy '*' http://127.0.0.1:${fx_http_port}/"
+  fx_allowed "python3 -c \"$fx_eperm\" 127.0.0.1 ${fx_http_port} tcp"
+  [[ "$(printf '%s\n' "$fx_rules" | sed '/^[[:space:]]*;/d')" != *'localhost:*'* ]] || fail "the fix profile still allows localhost:*"
+  # A port listed in ~/.ai-remote/egress-local-ports.conf is reachable directly; comments,
+  # junk and out-of-range lines are ignored. Listed ports survive the launcher's stripping.
+  printf '# local test servers\n%s\n  bogus\n99999\n0\n12x\n"; (allow default)\n' "$fx_http_port" \
+    >"${FXH}/.ai-remote/egress-local-ports.conf"
+  fx_profile
   fx_allowed "curl -fs --max-time 5 --noproxy '*' http://127.0.0.1:${fx_http_port}/"
+  [[ "$(printf '%s\n' "$fx_rules" | grep -c 'localhost:[0-9]')" -eq 1 ]] \
+    || fail "egress-local-ports.conf rules: $(printf '%s\n' "$fx_rules" | grep 'network-outbound')"
+  [[ "$(printf '%s\n' "$fx_rules" | sed '/^[[:space:]]*;/d; /^[[:space:]]*$/d' | grep -c "localhost:${fx_http_port}")" -eq 1 ]] \
+    || fail "the listed local port does not survive comment stripping"
+  rm -f "${FXH}/.ai-remote/egress-local-ports.conf"
+  fx_profile
   # Through the proxy, a host that isn't listed gets 403 and a log line.
   fx_denied "curl -fs --max-time 5 -x http://127.0.0.1:${FX_PROXY_PORT} http://example.invalid/"
   grep -q ' example.invalid:80$' "${FX}/egress-denied.log" || fail "the proxy did not log a denied host: $(cat "${FX}/egress-denied.log" 2>/dev/null)"
@@ -7060,7 +7076,7 @@ sys.exit(1)"
   [[ "$fx_ro_rules" != *PROXY_PORT* && "$fx_ro_rules" != *"(deny network-outbound)"* ]] \
     || fail "the read-only profile's network changed"
   [[ "$fx_rules" == *"(deny network-outbound)"* ]] || fail "the fix profile does not deny outbound network"
-  pass "worker_profile_fix_network (no direct outside connection, TCP or UDP; localhost and the egress proxy only; unlisted hosts 403 and logged)"
+  pass "worker_profile_fix_network (no direct outside connection, TCP or UDP; the egress proxy and listed local ports only, no other loopback port; unlisted hosts 403 and logged)"
 
   # ~/.ai-remote/sandbox-allow.conf adds read or write rules. The secret paths stay denied, a
   # rule can't name HOME, a folder above it or a shell startup file, and anything else that
@@ -7288,6 +7304,17 @@ SH
   printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN='full-token'\nTODO_HELPER_API_TOKEN='helper-token'\n" >"$WP_CONF"
   mkdir -p "${HOME}/.cargo/bin"
   echo '# user cargo config' >"${HOME}/.cargo/config.toml"
+  # The proxy runs outside the sandbox: never with the worker's environment (PYTHONPYCACHEPREFIX
+  # points into a folder the worker writes) or bytecode. A stand-in records how it was started
+  # (variable names and flags only), then execs the real proxy in its place.
+  GW_PROXY_REPORT="${WP}/gw-proxy-env.json"
+  cat >"${WP}/gw-egress-stub" <<PY
+import json, os, sys
+with open("${GW_PROXY_REPORT}", "w") as f:
+    json.dump({"env": sorted(os.environ), "isolated": sys.flags.isolated,
+               "no_bytecode": sys.flags.dont_write_bytecode}, f)
+os.execv(sys.executable, [sys.executable, "-I", "-B", "${SCRIPT_DIR}/ai-todo-egress-proxy"] + sys.argv[1:])
+PY
   GW_CACHES="${GW_OUT%/*}/caches"
   mkdir -p "${GW_CACHES}/npm"
   echo stale >"${GW_CACHES}/npm/left-over"
@@ -7295,6 +7322,7 @@ SH
   tmux -L "$SOCK" set-hook -ga session-closed 'run-shell -b "/gone/copy/ai-todo-open --sweep-worker-confs"'
   status=0
   out="$(SSH_AUTH_SOCK=/tmp/agent.test AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+    AI_TODO_EGRESS_PROXY_BIN="${WP}/gw-egress-stub" PYTHONPATH=/nonexistent PYTHONSTARTUP=/nonexistent \
     "$OPEN" --guarded-worker --auto-approve "$GW_NAME" "$GW_TREE" "$GW_SID" 2>"${WP}/gw.err")" || status=$?
   [[ $status -eq 0 && "$out" == created ]] || fail "guarded worker open: $status '$out' $(cat "${WP}/gw.err")"
   for _ in $(seq 1 50); do [[ -e "$GW_OUT" ]] && break; sleep 0.1; done
@@ -7334,6 +7362,14 @@ SH
   gw_agent_pid="$(sed -n 's/^agent pid //p' "$GW_OUT")"
   gw_proxy_pid="$(pgrep -P "$gw_agent_pid" -f ai-todo-egress-proxy || true)"
   [[ -n "$gw_proxy_pid" ]] || fail "the egress proxy is not the agent's child: $(ps -o pid,ppid,command -p "$gw_agent_pid")"
+  python3 - "$GW_PROXY_REPORT" <<'PY' || fail "the egress proxy's start: $(cat "$GW_PROXY_REPORT" 2>/dev/null)"
+import json, re, sys
+r = json.load(open(sys.argv[1]))
+assert r["isolated"] == 1 and r["no_bytecode"] == 1, r
+leaked = [k for k in r["env"] if re.match(
+    r"(PYTHON|AI_TODO|TMPDIR$|HOME$|XDG_|CARGO|npm_|UV_|COREPACK|GRADLE|CLANG|CLAUDE|SSH_|.*_proxy$|.*_PROXY$)", k)]
+assert not leaked, leaked
+PY
   [[ -f "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude" ]] || fail "no guarded launch marker"
   [[ "$(cat "$GW_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_HELPER_API_TOKEN='helper-token'" ]] \
     || fail "the guarded worker's hub.conf should hold the URL and only the helper token"
