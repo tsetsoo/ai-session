@@ -176,8 +176,16 @@ struct WatchIssueDetail: View {
                             if let branch = issue.branch { copyRow("Branch", branch) }
                             if let worktree = issue.worktree { copyRow("Folder", worktree) }
                             ForEach(issue.commits, id: \.self) { copyRow("Commit", $0) }
-                            Text("Only on this branch on the Mac: nothing was merged, pushed or deployed.")
-                                .font(.caption).foregroundStyle(.secondary)
+                            if issue.mergeRequestState == "queued" {
+                                Label("Draft merge request queued", systemImage: "hourglass")
+                            } else if issue.mergeRequestState == "opened",
+                                      let url = SafeLink.webURL(issue.mergeRequestMessage ?? "") {
+                                Button { openURL(url) } label: { Label("Open merge request in GitLab", systemImage: "safari") }
+                            } else if issue.mergeRequestState == "failed",
+                                      let message = issue.mergeRequestMessage {
+                                Label(message, systemImage: "exclamationmark.triangle")
+                                    .foregroundStyle(DS.warning)
+                            }
                         }
                     }
                     let steps = issue.nextSteps(resolveLabel: store.watcherInfo(for: issue)?.resolve == false ? nil : resolveLabel(issue))
