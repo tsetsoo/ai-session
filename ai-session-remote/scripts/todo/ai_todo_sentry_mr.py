@@ -31,7 +31,7 @@ def load_config(path):
             settings = json.loads(file.read(4096))
             project, token = settings["project"], settings["token"]
             if (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+", project)
-                    or not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", token)):
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]{16,512}", token)):
                 return None
             return project, token
     except (OSError, ValueError, KeyError, TypeError):
