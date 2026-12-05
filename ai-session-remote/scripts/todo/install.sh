@@ -58,7 +58,7 @@ HUB_CONF="${AI_DIR}/todo-hub.conf"
 TMUX_SNIPPET="${AI_DIR}/tmux.conf"
 # Every helper copied to BIN_DIR, for install and uninstall alike. Programs are 755, modules 644.
 HELPERS=(ai-todo-open ai-todo-review ai-todo-hook ai-todo-sessions ai-todo-limits ai-todo-codex-notify ai-todo-memory ai-todo-transcript ai-todo-mcp ai-todo-status ai-todo-runner ai-todo-idea ai-todo-watch ai-todo-remind ai-todo-updates ai-todo-workspace)
-MODULES=(ai_todo_redact.py ai_todo_resume.py ai_todo_status.py ai_todo_doctor.py ai_todo_antigravity.py ai_todo_launch.py ai_todo_restart.py ai_todo_upgrade.py ai_todo_updates.py ai_todo_workspace.py)
+MODULES=(ai_todo_redact.py ai_todo_resume.py ai_todo_status.py ai_todo_doctor.py ai_todo_antigravity.py ai_todo_launch.py ai_todo_restart.py ai_todo_upgrade.py ai_todo_updates.py ai_todo_workspace.py ai_todo_sentry_mr.py)
 TMUX_CONF="${HOME}/.tmux.conf"
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
 SETTINGS="${CLAUDE_DIR}/settings.json"

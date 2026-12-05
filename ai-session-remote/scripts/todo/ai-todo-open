@@ -445,6 +445,8 @@ PROFILE
     (require-not (literal (string-append (param "HOME") "/Library/Keychains")))
     (require-not (literal (string-append (param "HOME") "/Library/Keychains/login.keychain-db"))))
   (literal (string-append (param "HOME") "/.ai-remote/todo-hub.conf"))
+  (literal (string-append (param "HOME") "/.ai-remote/sentry-gitlab-publish.json"))
+  (subpath (string-append (param "HOME") "/.ai-remote/sentry-mr"))
   (literal (string-append (param "HOME") "/.ai-remote/watchers/env"))
   (literal (string-append (param "HOME") "/.ai-remote/mcp/env"))
   (require-all

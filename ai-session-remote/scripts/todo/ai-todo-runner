@@ -66,6 +66,7 @@ export PATH="$ai_path"
 unset ai_path ai_ifs ai_dir
 command -v python3 >/dev/null 2>&1 || { echo "python3 not found" >&2; exit 90; }
 exec python3 - "$@" <<'PY'
+import fcntl
 import json
 import os
 import re
@@ -90,6 +91,9 @@ JOBS = os.environ.get("AI_TODO_JOBS_DIR") or os.path.join(AI_DIR, "jobs")
 UPDATES_BIN = os.environ.get("AI_TODO_UPDATES_BIN") or os.path.join(LIB_DIR, "ai-todo-updates")
 sys.path.insert(0, LIB_DIR)
 import ai_todo_workspace as workspace  # noqa: E402
+import ai_todo_sentry_mr as sentry_mr  # noqa: E402
+
+SENTRY_MR_CONFIG = os.path.join(AI_DIR, sentry_mr.CONFIG_FILE)
 
 UPDATES_EVERY = 300
 # The doctor report for the app's Health page (`ai-todo-status report`, in the background).
@@ -357,6 +361,41 @@ def link_pull_requests(hub, computer_id):
         log("pr_post_failed", error=e)
     except Exception as e:  # never cost the tick its status
         log("pr_failed", error=type(e).__name__)
+
+
+def publish_sentry_merge_requests(hub, requests):
+    if not requests:
+        return
+    ensure_state()
+    with open(os.path.join(STATE_DIR, "sentry-mr.lock"), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        config = sentry_mr.load_config(SENTRY_MR_CONFIG)
+        for request in requests:
+            run = request["run_id"]
+            result = {"sha": request["sha"]}
+            try:
+                entry = workspace.load_registry(registry_path()).get(run)
+                if not entry:
+                    raise sentry_mr.PublishError("The scheduled worktree is no longer registered on this host")
+                if not config:
+                    raise sentry_mr.PublishError("The host needs a private GitLab publishing config")
+                url = sentry_mr.publish(entry, request, config, os.path.join(AI_DIR, "sentry-mr"))
+                with workspace.locked_registry(registry_path()) as registry:
+                    if run in registry:
+                        registry[run]["pr"] = {"url": url, "state": "open"}
+                result["url"] = url
+            except sentry_mr.PublishError as error:
+                result["error"] = str(error)
+            except Exception:
+                result["error"] = "Could not read the worktree registry or validate the GitLab response"
+            try:
+                hub.request("POST", "/api/watch/runs/%s/merge-request-result" % run, body=result)
+                log("sentry_merge_request", run=run, url=result.get("url"), error=result.get("error"))
+            except HubError as error:
+                log("sentry_merge_request_report_failed", run=run, error=error)
 
 
 def cleanup_worktrees(keep):
@@ -786,6 +825,11 @@ def start_run(hub, computer_id, due, folders):
             # This runner starts Sentry fix runs in the allow-list sandbox; the hub refuses
             # them to runners that don't say so.
             body["guarded_worker"] = True
+            if config := sentry_mr.load_config(SENTRY_MR_CONFIG):
+                try:
+                    body["sentry_merge_requests"] = sentry_mr.matches_project(root, config[0])
+                except sentry_mr.PublishError:
+                    pass
         if run.get("attempt_effort"):
             body["supports_effort"] = True
         if branch:
@@ -1056,6 +1100,7 @@ def cmd_tick(args):
         maybe_report_health()
         # Only with the hub's answer: without its keep list, a closed conversation's worktree
         # could go. PRs first: a merged one lets the sweep remove its worktree.
+        publish_sentry_merge_requests(hub, due.get("sentry_merge_requests"))
         link_pull_requests(hub, computer_id)
         cleanup_worktrees(due.get("keep_worktrees"))
     status["started"] = [t for t in status.get("started", []) if t > now() - 86400]

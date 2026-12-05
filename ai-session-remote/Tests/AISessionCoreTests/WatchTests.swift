@@ -83,14 +83,18 @@ final class WatchTests: XCTestCase {
     func testIssueDecodesNewFieldsAndOldHub() throws {
         let old = try issue(taken: "r1", outcome: "fixed")
         XCTAssertNil(old.branch)
+        XCTAssertNil(old.mergeRequestState)
         XCTAssertEqual(old.commits, [])
         var json = Self.issueJSON(taken: "r1", outcome: "fixed")
         json.removeLast()
-        json += #","branch":"scheduled/debug-sentry-x","worktree":"~/.ai-remote/worktrees/p/r1","commits":["5c36409e"]}"#
+        json += #","branch":"scheduled/debug-sentry-x","worktree":"~/.ai-remote/worktrees/p/r1","commits":["5c36409e"],"merge_request_state":"opened","merge_request_message":"https://gitlab.com/example/app/-/merge_requests/123"}"#
         let new = try TodoHubClient.makeDecoder().decode(WatchIssue.self, from: Data(json.utf8))
         XCTAssertEqual(new.branch, "scheduled/debug-sentry-x")
         XCTAssertEqual(new.worktree, "~/.ai-remote/worktrees/p/r1")
         XCTAssertEqual(new.commits, ["5c36409e"])
+        XCTAssertEqual(new.mergeRequestState, "opened")
+        XCTAssertEqual(new.mergeRequestMessage, "https://gitlab.com/example/app/-/merge_requests/123")
+        XCTAssertEqual(new.nextSteps(resolveLabel: nil).first, "Review the fix in GitLab.")
     }
 
     func testOutcomeTextAndNextStepsPerGroup() throws {
