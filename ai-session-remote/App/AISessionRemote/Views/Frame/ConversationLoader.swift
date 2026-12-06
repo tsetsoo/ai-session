@@ -21,7 +21,9 @@ struct OpenTodoConversation: Identifiable, Hashable {
     var id: String { conversation.listKey }
 
     /// The terminal surface's identity: re-entering `.ready` with the same one doesn't reconnect.
-    var surfaceID: String { "\(id)|\(hostID)|\(attempt)" }
+    /// The session id is part of it: the same conversation with another id (a fresh start's id
+    /// arriving, a Codex window that moved to another thread) needs the command for that id.
+    var surfaceID: String { "\(id)|\(hostID)|\(attempt)|\(conversation.sessionId)" }
 
     /// The usual `ai-todo-open` resume.
     var attachCommand: String {
@@ -38,6 +40,7 @@ struct OpenTodoConversation: Identifiable, Hashable {
     /// A fresh attempt is a change, so the phase notifies and the terminal reconnects.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.hostID == rhs.hostID && lhs.attempt == rhs.attempt
+            && lhs.conversation.sessionId == rhs.conversation.sessionId
     }
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)
@@ -132,6 +135,9 @@ final class ConversationLoader {
         var launchServers: (Conversation) -> [String]? = { _ in nil }
         /// The computer's scripts rejected `--mcp`: later opens leave it out.
         var serversUnsupported: (Computer) -> Void = { _ in }
+        /// This app is starting a conversation of the todo with this id. The start attaches it
+        /// once it is done; selection waits until then.
+        var isStarting: (String) -> Bool = { _ in false }
         var now: () -> Date = { Date() }
 
         /// `hosts` is read on every resolve, so a host added while a problem shows counts on retry.
@@ -153,7 +159,8 @@ final class ConversationLoader {
                     }
                 },
                 launchServers: { store.launchServers(for: $0) },
-                serversUnsupported: { store.noteServersUnsupported(on: $0) }
+                serversUnsupported: { store.noteServersUnsupported(on: $0) },
+                isStarting: { store.isStarting(todoId: $0) }
             )
         }
     }
@@ -210,7 +217,8 @@ final class ConversationLoader {
     func show(_ conversation: Conversation) {
         guard phase != .preparing else { return }
         guard conversation.status != .closed else { return }
-        guard ConversationStart.hasStartedSession(conversation.sessionId) else { return }
+        guard ConversationStart.hasStartedSession(conversation.sessionId),
+              !dependencies.isStarting(conversation.todoId) else { return }
         if case let .ready(open) = phase, open.conversation.listKey == conversation.listKey { return }
         resolve(conversation)
     }
@@ -234,8 +242,12 @@ final class ConversationLoader {
 
     /// Selection path: attach only to a conversation that is already running. Never creates one.
     /// Synchronous, so a settled selection goes straight to the terminal without an idle frame.
+    /// A start still under way is left to finish: a fresh Codex row has no id yet (the attach
+    /// would exit 64 at once), and a Claude start with a first message would race its launch.
     func attachIfRunning(_ conversation: Conversation?) {
-        guard phase != .preparing, let conversation, conversation.status != .closed else { return }
+        guard phase != .preparing, let conversation, conversation.status != .closed,
+              ConversationStart.hasStartedSession(conversation.sessionId),
+              !dependencies.isStarting(conversation.todoId) else { return }
         resolve(conversation)
     }
 

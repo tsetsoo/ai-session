@@ -13,6 +13,10 @@ final class TodoHubStore {
     /// Keyed by conversation id. A conversation decoded without an id (an older hub) is keyed
     /// `todo:<todo id>` so a one-conversation cache does not collapse onto `""`.
     private(set) var conversations: [String: Conversation] = [:]
+    /// Todos this app is starting a conversation for, with how many starts are running. The
+    /// hub row appears (a refresh lists it) before the start is done: a fresh Codex row has no
+    /// id yet, and a Claude start with a first message has not launched. The start attaches it.
+    @ObservationIgnored private var startsRunning: [String: Int] = [:]
     private var hubComputers: [Computer] = []
     private var hubProjects: [Project] = []
     private var computerOrder = UserDefaults.standard.stringArray(forKey: "displayOrder.computers") ?? []
@@ -485,6 +489,20 @@ final class TodoHubStore {
         conversations.values.filter { $0.todoId == id }
     }
 
+    /// A conversation of this todo is being started here; see `startsRunning`.
+    func isStarting(todoId: String) -> Bool {
+        (startsRunning[todoId] ?? 0) > 0
+    }
+
+    private func beginStart(todoId: String) {
+        startsRunning[todoId, default: 0] += 1
+    }
+
+    private func endStart(todoId: String) {
+        let left = (startsRunning[todoId] ?? 1) - 1
+        startsRunning[todoId] = left > 0 ? left : nil
+    }
+
     func mostUrgent(forTodo id: String) -> Conversation? {
         ConversationIndex.mostUrgent(conversations(forTodo: id))
     }
@@ -528,6 +546,8 @@ final class TodoHubStore {
         guard let client = hubClient() else {
             throw TodoHubError.invalidBaseURL
         }
+        beginStart(todoId: todo.id)
+        defer { endStart(todoId: todo.id) }
         let isNew = todo.conversationStatus == nil
         let opened = try await client.openedConversation(
             todoId: todo.id, tool: tool, mcpServers: mcpServers, model: model, baseSha: baseSha, agents: agents
@@ -645,6 +665,8 @@ final class TodoHubStore {
         mcpServers: [String]?, config: HostConnectionConfig, computerName: String
     ) async throws -> StartAgents.Outcome {
         let count = rows.count
+        beginStart(todoId: todo.id)
+        defer { endStart(todoId: todo.id) }
         try await clearLeftoverStart(todo: todo, config: config, computerName: computerName)
         let upload = try await writeHandoff(firstMessage, computerName: computerName, config: config)
         defer {
