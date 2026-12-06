@@ -597,16 +597,22 @@ sweep_worker_confs() {
     case "$conf_tool" in claude | codex | cursor | antigravity) ;; *) continue ;; esac
     printf '%s\n' "$conf_slug" | LC_ALL=C grep -Eqx 'todo-[a-z0-9-]+' || continue
     tmux_cmd has-session -t "=ai/$conf_tool/$conf_slug" 2>/dev/null && continue
-    rm -f "$conf"
     # And its per-run tool caches (see worker_caches), only inside a checked temp folder.
     conf_key=$(printf '%s' "ai/$conf_tool/$conf_slug" | shasum -a 256 | cut -c1-12)
-    conf_temp=$(worker_temp_checked "$conf_key") || continue
-    if [ -L "$conf_temp/caches" ]; then
-      echo "ai-todo-open: worker caches folder is a symlink, left alone: $conf_temp/caches" >&2
-      continue
+    if conf_temp=$(worker_temp_checked "$conf_key"); then
+      if [ -L "$conf_temp/caches" ]; then
+        echo "ai-todo-open: worker caches folder is a symlink, left alone: $conf_temp/caches" >&2
+      elif ! rm -rf "$conf_temp/caches" 2>/dev/null; then
+        # The session just closed and its last processes can still be writing there (Python
+        # bytecode), so rm fails with "Directory not empty". Keep the conf: the next sweep
+        # finds it again and retries. Never fail: tmux shows a failed hook over the pane.
+        echo "ai-todo-open: worker caches not removed yet, retried on the next sweep: $conf_temp/caches" >&2
+        continue
+      fi
     fi
-    rm -rf "$conf_temp/caches"
+    rm -f "$conf"
   done
+  return 0
 }
 if [ "${sweep_worker_confs:-0}" = 1 ]; then
   sweep_worker_confs
@@ -1624,13 +1630,29 @@ if [ -n "$worker_mode" ]; then
   # the hub config is removed by a server-wide session-closed hook, appended once: tmux runs
   # session hooks of a closed session against another session, so a per-session hook can't
   # be trusted to fire for this one. The sweep removes only confs whose session is gone.
+  # Silent and never failing: tmux shows a run-shell hook's output or non-zero exit in view
+  # mode over whatever pane a client has open, which then takes the keys (the conversation
+  # looks stuck until q). One such hook: any other sweep hook (an older form, or one left by
+  # a copy of this script that ran elsewhere) goes, so each close runs one sweep.
   case "$0" in /*) self=$0 ;; *) self=$PWD/$0 ;; esac
   case "$self${AI_TODO_TMUX_SOCKET:-}" in
     *[!A-Za-z0-9/._-]*) ;;
     *)
       sweep="${AI_TODO_TMUX_SOCKET:+AI_TODO_TMUX_SOCKET=$AI_TODO_TMUX_SOCKET }$self --sweep-worker-confs"
-      if ! tmux_cmd show-hooks -g session-closed 2>/dev/null | grep -qF -- "$sweep"; then
-        tmux_cmd set-hook -ga session-closed "run-shell -b \"$sweep\"" 2>/dev/null || true
+      sweep_hook="run-shell -b \"$sweep >/dev/null 2>&1 || true\""
+      sweep_found=0
+      # Highest index first, so removing one doesn't renumber the ones still to check.
+      for sweep_entry in $(tmux_cmd show-hooks -g session-closed 2>/dev/null |
+        grep -F -- '--sweep-worker-confs' | sed -n 's/^session-closed\[\([0-9]*\)\] .*/\1/p' | sort -rn); do
+        sweep_line=$(tmux_cmd show-hooks -g session-closed 2>/dev/null | grep -F "session-closed[$sweep_entry] ")
+        if [ "$sweep_found" = 0 ] && [ "${sweep_line#* }" = "$sweep_hook" ]; then
+          sweep_found=1
+        else
+          tmux_cmd set-hook -gu "session-closed[$sweep_entry]" 2>/dev/null || true
+        fi
+      done
+      if [ "$sweep_found" = 0 ]; then
+        tmux_cmd set-hook -ga session-closed "$sweep_hook" 2>/dev/null || true
       fi
       ;;
   esac

@@ -7236,6 +7236,8 @@ SH
   GW_CACHES="${GW_OUT%/*}/caches"
   mkdir -p "${GW_CACHES}/npm"
   echo stale >"${GW_CACHES}/npm/left-over"
+  # A sweep hook left by an older form or another copy of the script goes: one sweep per close.
+  tmux -L "$SOCK" set-hook -ga session-closed 'run-shell -b "/gone/copy/ai-todo-open --sweep-worker-confs"'
   status=0
   out="$(SSH_AUTH_SOCK=/tmp/agent.test AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
     "$OPEN" --guarded-worker --auto-approve "$GW_NAME" "$GW_TREE" "$GW_SID" 2>"${WP}/gw.err")" || status=$?
@@ -7267,6 +7269,11 @@ SH
   tmux -L "$SOCK" kill-session -t "=$GW_NAME"
   for _ in $(seq 1 50); do [[ -e "$GW_HUB" ]] || break; sleep 0.1; done
   [[ ! -e "$GW_HUB" ]] || fail "the guarded session's hub.conf outlived the session"
+  gw_hooks="$(tmux -L "$SOCK" show-hooks -g session-closed | grep -F -- '--sweep-worker-confs')"
+  [[ "$(printf '%s\n' "$gw_hooks" | wc -l | tr -d ' ')" -eq 1 && "$gw_hooks" != *"/gone/copy/"* ]] \
+    || fail "a stale sweep hook was kept: $gw_hooks"
+  # Quiet and never failing: tmux shows a hook's output or failure over the attached pane.
+  [[ "$gw_hooks" == *'--sweep-worker-confs >/dev/null 2>&1 || true"' ]] || fail "the sweep hook is not silent: $gw_hooks"
   for _ in $(seq 1 50); do [[ -e "$GW_CACHES" ]] || break; sleep 0.1; done
   [[ ! -e "$GW_CACHES" ]] || fail "the guarded session's caches outlived the session"
   # The unsandboxed sweep and start never follow a symlinked temp or caches folder (as an
@@ -7289,6 +7296,20 @@ SH
   : >"${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf"
   "$OPEN" --sweep-worker-confs 2>/dev/null || fail "the sweep failed on a symlinked caches folder"
   [[ -f "${GW_VICTIM}/caches/keep" && -L "${gw_sym_temp}/caches" ]] || fail "the sweep followed a symlinked caches folder"
+  rm -rf "$gw_sym_temp"
+  # Caches that can't be removed yet (the closed session's last processes still write there):
+  # the sweep succeeds, keeps the conf, and the next sweep removes both.
+  mkdir -p "${gw_sym_temp}/caches/pycache/busy"
+  : >"${gw_sym_temp}/caches/pycache/busy/x.pyc"
+  chmod 500 "${gw_sym_temp}/caches/pycache/busy"
+  : >"${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf"
+  "$OPEN" --sweep-worker-confs 2>"${WP}/sweep.err" || fail "the sweep failed on caches it couldn't remove: $(cat "${WP}/sweep.err")"
+  [[ -e "${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf" ]] \
+    || fail "the sweep dropped the conf of caches it couldn't remove (nothing would retry them)"
+  chmod 700 "${gw_sym_temp}/caches/pycache/busy"
+  "$OPEN" --sweep-worker-confs 2>/dev/null || fail "the retried sweep failed"
+  [[ ! -e "${gw_sym_temp}/caches" && ! -e "${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf" ]] \
+    || fail "the retried sweep left the caches or conf"
   rm -rf "$gw_sym_temp"
   # The start path: a symlinked temp folder refuses the start (exit 90) before touching it.
   GW_TEMP="${GW_OUT%/*}"
