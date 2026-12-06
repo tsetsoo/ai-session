@@ -9,9 +9,9 @@ final class ConversationLoaderTests: XCTestCase {
 
     private func todo() -> Todo { Todo(id: "t1", title: "Fix it") }
 
-    private func conversation(status: ConversationStatus = .idle) -> Conversation {
+    private func conversation(status: ConversationStatus = .idle, sessionId: String = "s1") -> Conversation {
         Conversation(todoId: "t1", computer: computer, cwd: "~/proj", tool: "claude",
-                     tmuxName: "todo-t1", sessionId: "s1", status: status)
+                     tmuxName: "todo-t1", sessionId: sessionId, status: status)
     }
 
     private final class Calls { var open = 0; var resolve = 0 }
@@ -48,6 +48,7 @@ final class ConversationLoaderTests: XCTestCase {
         resolve: (() throws -> Void)? = nil,
         servers: [String]? = nil,
         unsupported: @escaping (Computer) -> Void = { _ in },
+        starting: @escaping (String) -> Bool = { _ in false },
         calls: Calls = Calls()
     ) -> (ConversationLoader, Calls) {
         let config = HostConnectionConfig(host: "studio", port: 22, username: "me", privateKeyPEM: Data())
@@ -62,7 +63,8 @@ final class ConversationLoaderTests: XCTestCase {
                 return (hostID, config)
             },
             launchServers: { _ in servers },
-            serversUnsupported: unsupported
+            serversUnsupported: unsupported,
+            isStarting: starting
         )
         return (ConversationLoader(todo: todo(), dependencies: deps), calls)
     }
@@ -170,6 +172,43 @@ final class ConversationLoaderTests: XCTestCase {
         l.attachIfRunning(conversation(status: .busy))
         guard case .ready = l.phase else { return XCTFail("\(l.phase)") }
         XCTAssertEqual(calls.open, 0)
+    }
+
+    /// A fresh Codex start's hub row has no id until the start prints one. Attaching it then
+    /// runs `ai-todo-open … ''`, which exits 64 at once: a Disconnected card that Reconnect
+    /// could never leave.
+    func testSelectionWaitsForTheSessionId() {
+        let (l, calls) = loader(open: { self.conversation() })
+        l.attachIfRunning(conversation(sessionId: ""))
+        XCTAssertEqual(l.phase, .idle)
+        XCTAssertEqual(calls.resolve, 0)
+    }
+
+    /// While this app starts the todo's conversation (a first message, or a fresh id), the
+    /// start attaches it when it is done. Attaching earlier races it: Claude started without
+    /// its first message, or two launches of one tmux session.
+    func testSelectionWaitsWhileTheStartRuns() {
+        var starting = true
+        let (l, calls) = loader(open: { self.conversation() }, starting: { _ in starting })
+        l.attachIfRunning(conversation())
+        XCTAssertEqual(l.phase, .idle)
+        XCTAssertEqual(calls.resolve, 0)
+        starting = false
+        l.attachIfRunning(conversation())
+        guard case .ready = l.phase else { return XCTFail("\(l.phase)") }
+    }
+
+    /// The same conversation with another session id is another terminal: it reconnects with
+    /// the command for that id instead of keeping the old one.
+    func testANewSessionIdReconnects() {
+        let (l, _) = loader(open: { self.conversation() })
+        l.attachIfRunning(conversation(sessionId: "s1"))
+        guard case let .ready(first) = l.phase else { return XCTFail("\(l.phase)") }
+        l.attachOpened(conversation(sessionId: "s2"))
+        guard case let .ready(second) = l.phase else { return XCTFail("\(l.phase)") }
+        XCTAssertNotEqual(first, second)
+        XCTAssertNotEqual(first.surfaceID, second.surfaceID)
+        XCTAssertTrue(second.attachCommand.contains("'s2'"), second.attachCommand)
     }
 
     func testExit127IsHelpersMissing() async {
