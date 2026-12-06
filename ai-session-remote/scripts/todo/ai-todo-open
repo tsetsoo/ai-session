@@ -1644,7 +1644,9 @@ if [ -n "$worker_mode" ]; then
       # Highest index first, so removing one doesn't renumber the ones still to check.
       for sweep_entry in $(tmux_cmd show-hooks -g session-closed 2>/dev/null |
         grep -F -- '--sweep-worker-confs' | sed -n 's/^session-closed\[\([0-9]*\)\] .*/\1/p' | sort -rn); do
-        sweep_line=$(tmux_cmd show-hooks -g session-closed 2>/dev/null | grep -F "session-closed[$sweep_entry] ")
+        # Another launch may have removed it meanwhile (set -e: never fail the start over it).
+        sweep_line=$(tmux_cmd show-hooks -g session-closed 2>/dev/null | grep -F "session-closed[$sweep_entry] " || true)
+        [ -n "$sweep_line" ] || continue
         if [ "$sweep_found" = 0 ] && [ "${sweep_line#* }" = "$sweep_hook" ]; then
           sweep_found=1
         else
