@@ -41,10 +41,10 @@ struct KeychainHostKeyPinStorage: HostKeyPinStorage {
 
 /// Trust-on-first-use host key store. Pins live in the Keychain (`HostKeyPinStorage`); pins an
 /// older build kept in `UserDefaults` are moved over the first time the store is used.
-///
-/// There's still no UI to review a host's fingerprint; `forget(hostID:)` backs "Forget host key".
 public struct TOFUHostKeyStore: @unchecked Sendable {
     private static let defaultsKey = "com.aisessionremote.sshHostKeyFingerprints"
+    // Pins are base64. A marker occupies the same Keychain slot and survives app restarts.
+    private static let confirmationPrefix = "confirm:"
     /// Serializes the read-modify-write of the pin map across store instances.
     private static let lock = NSLock()
 
@@ -56,25 +56,62 @@ public struct TOFUHostKeyStore: @unchecked Sendable {
         self.legacyDefaults = legacyDefaults
     }
 
-    /// Returns `true` if `publicKey` matches the fingerprint already stored for `hostID`, or
-    /// records it as trusted if this is the first time `hostID` has been seen. Fails closed
-    /// (`false`) when the pins can't be read or a first-seen pin can't be saved.
+    struct Confirmation: Equatable, Sendable {
+        let hostID: String
+        let fingerprint: String
+        fileprivate let pin: String
+        fileprivate let marker: String
+    }
+
+    enum Decision: Equatable {
+        case trusted
+        case rejected
+        case confirmationRequired(Confirmation)
+    }
+
+    enum ConfirmationError: LocalizedError {
+        case expired
+
+        var errorDescription: String? {
+            "This host-key confirmation expired. Reconnect to check the fingerprint again."
+        }
+    }
+
     public func evaluate(hostID: String, publicKey: NIOSSHPublicKey) -> Bool {
-        let fingerprint = fingerprint(of: publicKey)
+        decision(hostID: hostID, publicKey: publicKey) == .trusted
+    }
+
+    func decision(hostID: String, publicKey: NIOSSHPublicKey) -> Decision {
+        let pin = fingerprint(of: publicKey)
         return Self.lock.withLock {
             do {
                 var map = try storedFingerprints()
                 if let existing = map[hostID] {
-                    return existing == fingerprint
+                    if existing.hasPrefix(Self.confirmationPrefix) {
+                        guard let fingerprint = Self.openSSHFingerprint(of: publicKey) else { return .rejected }
+                        return .confirmationRequired(Confirmation(
+                            hostID: hostID, fingerprint: fingerprint, pin: pin, marker: existing
+                        ))
+                    }
+                    return existing == pin ? .trusted : .rejected
                 }
-                map[hostID] = fingerprint
+                map[hostID] = pin
                 try storage.save(map)
-                return true
+                return .trusted
             } catch {
                 NSLog("TOFUHostKeyStore: host key pins unavailable, refusing %@: %@", hostID, "\(error)")
-                return false
+                return .rejected
             }
         }
+    }
+
+    /// SSH wire-format fingerprint as printed by ssh-keygen -lf. Existing stored pins use
+    /// a different digest and keep their original representation for compatibility.
+    private static func openSSHFingerprint(of publicKey: NIOSSHPublicKey) -> String? {
+        let fields = String(openSSHPublicKey: publicKey).split(separator: " ", maxSplits: 2)
+        guard fields.count >= 2, let blob = Data(base64Encoded: String(fields[1])) else { return nil }
+        let digest = Data(SHA256.hash(data: blob)).base64EncodedString()
+        return "SHA256:" + digest.trimmingCharacters(in: CharacterSet(charactersIn: "="))
     }
 
     public func fingerprint(of publicKey: NIOSSHPublicKey) -> String {
@@ -83,10 +120,32 @@ public struct TOFUHostKeyStore: @unchecked Sendable {
         return Data(digest).base64EncodedString()
     }
 
-    /// Removes any trusted fingerprint recorded for `hostID`. Called when a host is deleted (so
-    /// a future host reusing the same hostname/port isn't silently compared against a stale
-    /// fingerprint) and available for a manual "Forget host key" action if a host's key
-    /// legitimately changed.
+    /// Replaces this host's pin with a requirement for explicit confirmation. A new marker
+    /// invalidates any prompt left open by an earlier forget operation.
+    func requireConfirmation(hostID: String) throws {
+        try Self.lock.withLock {
+            var map = try storedFingerprints()
+            map[hostID] = Self.confirmationPrefix + UUID().uuidString
+            try storage.save(map)
+        }
+        SSHSignInRecord.clear(hostID: hostID)
+    }
+
+    /// Stores only the key shown in this prompt, even if a different key is presented on retry.
+    func confirm(_ confirmation: Confirmation) throws {
+        try Self.lock.withLock {
+            var map = try storedFingerprints()
+            guard map[confirmation.hostID] == confirmation.marker else {
+                if map[confirmation.hostID] == confirmation.pin { return }
+                throw ConfirmationError.expired
+            }
+            map[confirmation.hostID] = confirmation.pin
+            try storage.save(map)
+        }
+        SSHSignInRecord.clear(hostID: confirmation.hostID)
+    }
+
+    /// Removes the record for a deleted host.
     ///
     /// A stored map that can't be decoded makes every connection fail closed; forgetting any
     /// host then starts the map over (every host is trusted on first use again), so "Forget host
@@ -134,13 +193,14 @@ public struct TOFUHostKeyStore: @unchecked Sendable {
 
 /// The sign-in problem the newest handshake with a host ran into, if any. A terminal's channel
 /// fails the same way whether the network, the host's identity or the key was the problem, so
-/// the handshake notes the two sign-in problems here as they happen and the frame words the
+/// the handshake notes sign-in problems here as they happen and the frame words the
 /// failure from them. Each handshake starts by checking the host's identity, which replaces
 /// whatever an earlier attempt noted.
 enum SSHSignInRecord {
     enum Problem: Equatable {
         /// The host's key isn't the one trusted on first use.
         case hostKeyChanged
+        case hostKeyConfirmation(TOFUHostKeyStore.Confirmation)
         /// The host turned this device's key down.
         case keyRejected
     }
@@ -152,8 +212,14 @@ enum SSHSignInRecord {
         lock.withLock { problems[hostID] }
     }
 
-    static func hostKeyChecked(hostID: String, matched: Bool) {
-        lock.withLock { problems[hostID] = matched ? nil : .hostKeyChanged }
+    static func hostKeyChecked(hostID: String, decision: TOFUHostKeyStore.Decision) {
+        lock.withLock {
+            switch decision {
+            case .trusted: problems[hostID] = nil
+            case .rejected: problems[hostID] = .hostKeyChanged
+            case .confirmationRequired(let confirmation): problems[hostID] = .hostKeyConfirmation(confirmation)
+            }
+        }
     }
 
     static func keyRejected(hostID: String) {
@@ -165,7 +231,7 @@ enum SSHSignInRecord {
     }
 }
 
-/// Accepts a host key on first connection and requires an exact fingerprint match afterward.
+/// Enforces the saved pin, including a requirement for explicit confirmation after Forget Host Key.
 final class TOFUServerAuthenticationDelegate: NIOSSHClientServerAuthenticationDelegate {
     private let hostID: String
     private let store: TOFUHostKeyStore
@@ -176,9 +242,9 @@ final class TOFUServerAuthenticationDelegate: NIOSSHClientServerAuthenticationDe
     }
 
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
-        let matched = store.evaluate(hostID: hostID, publicKey: hostKey)
-        SSHSignInRecord.hostKeyChecked(hostID: hostID, matched: matched)
-        if matched {
+        let decision = store.decision(hostID: hostID, publicKey: hostKey)
+        SSHSignInRecord.hostKeyChecked(hostID: hostID, decision: decision)
+        if decision == .trusted {
             validationCompletePromise.succeed(())
         } else {
             validationCompletePromise.fail(SSHRemoteError.authenticationFailed)

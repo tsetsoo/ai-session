@@ -56,6 +56,7 @@
 		21AA7F7C909E4283BEFDDDFD /* TerminalSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B1150B78937B45875C56973 /* TerminalSelectionTests.swift */; };
 		22100199856635C0A1435D35 /* TerminalAppearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C976B2DC40D400F315259C2 /* TerminalAppearanceTests.swift */; };
 		221D767F06B05BE1A5E982FD /* SSHConnectionPoolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C847D08DA7894C6518E52709 /* SSHConnectionPoolTests.swift */; };
+		221DAAD480EDDE823EE81D87 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = 242C56B1615A6982B100DE50 /* NIOSSH */; };
 		24750E39423E40466A045301 /* FrameStateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6DF7A48AF9E2D3EED9528A2 /* FrameStateView.swift */; };
 		25E3AF38E68AA5F4B7DEEE84 /* PhoneShellTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3343248834146F026E769E /* PhoneShellTests.swift */; };
 		27558F0AEA4047702B47BEB8 /* SkinModifiers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53689B2D4D40BA6D1E52147D /* SkinModifiers.swift */; };
@@ -329,6 +330,7 @@
 		D32BF692997FA12E387F1DF4 /* ChatTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0982C5D996899CF8FC38133B /* ChatTextTests.swift */; };
 		D413E1FCDACE69DE90228307 /* TodoHubDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18F3BE4EBA6E99E52AEE6296 /* TodoHubDemo.swift */; };
 		D79DE02B46788FD6DFE84901 /* TerminalPromptFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A9F6811353C523EB26675EF /* TerminalPromptFixtures.swift */; };
+		D7F2911F0AB09A386483716E /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = EA0F99DE95F800A118C34566 /* Crypto */; };
 		D82D4390F574464A6DDD30B3 /* AISessionCore in Frameworks */ = {isa = PBXBuildFile; productRef = 77160CCBC36C696C9AE77B08 /* AISessionCore */; };
 		D83BED1012CFC26D4F60CFEE /* TodoHoldDropTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0318083FCE727F91B9342F3 /* TodoHoldDropTests.swift */; };
 		D9729BE332BD4630C48AA9D0 /* ReviewItemsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB8A7C64530E46D436A3D3A8 /* ReviewItemsSheet.swift */; };
@@ -385,6 +387,7 @@
 		F3B7F99B8879AB08A49CA9D1 /* PullRequestChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5C9EFB333C1A480C8E4E77A /* PullRequestChip.swift */; };
 		F3FBF7D8557E8B4852C6EF47 /* TerminalResizeDebouncerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45650CE5B948BA331E385B8B /* TerminalResizeDebouncerTests.swift */; };
 		F41DB4ABAF1D7E3FBDC176A7 /* AutomationColumns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BB5740C72242A948295ABC6 /* AutomationColumns.swift */; };
+		F486D2D2BA76EB51E68AA6D3 /* TOFUHostKeyStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E04516709CCAB11CABBE3529 /* TOFUHostKeyStoreTests.swift */; };
 		F63A01C308A69AECA93D054C /* ProjectUpdatesSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E412E70D538D46BA26B6BE6 /* ProjectUpdatesSection.swift */; };
 		F690C9A6EA6CDF8DF3B27055 /* WorkersChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F7CB06F31D5F427A4253C38 /* WorkersChip.swift */; };
 		F746AB50A8A7EBFF83913E08 /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD2D3EDC2A7192C29482DF0C /* AppModelTests.swift */; };
@@ -715,6 +718,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				B855DFD695462064EA97AED9 /* SwiftTerm in Frameworks */,
+				221DAAD480EDDE823EE81D87 /* NIOSSH in Frameworks */,
+				D7F2911F0AB09A386483716E /* Crypto in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1249,6 +1254,8 @@
 			name = AISessionRemoteMacTests;
 			packageProductDependencies = (
 				37FFFD224A9BC09D05D42DF9 /* SwiftTerm */,
+				242C56B1615A6982B100DE50 /* NIOSSH */,
+				EA0F99DE95F800A118C34566 /* Crypto */,
 			);
 			productName = AISessionRemoteMacTests;
 			productReference = DAE4E9E73605A7687C9AB156 /* AISessionRemoteMacTests.xctest */;
@@ -1803,6 +1810,7 @@
 				A62BD08C2FF4C47DF8B89153 /* SSHConnectionPoolTests.swift in Sources */,
 				F8E1B6C4DFB2FFCDE521132F /* ShellWorkspaceTests.swift in Sources */,
 				E7FF7C80C7DA994EB637D0BE /* StatusFreshnessTests.swift in Sources */,
+				F486D2D2BA76EB51E68AA6D3 /* TOFUHostKeyStoreTests.swift in Sources */,
 				22100199856635C0A1435D35 /* TerminalAppearanceTests.swift in Sources */,
 				E22EBE050F90F7253F66ACF9 /* TerminalConnectionDiagnosticsTests.swift in Sources */,
 				E122AE9F0DDCD9A4ED4C2688 /* TerminalRenderingTests.swift in Sources */,
@@ -2270,6 +2278,11 @@
 			package = 6C42137307B31E2E903BF3CF /* XCRemoteSwiftPackageReference "SwiftTerm" */;
 			productName = SwiftTerm;
 		};
+		242C56B1615A6982B100DE50 /* NIOSSH */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FE11F576EC2B106E67BFC20D /* XCRemoteSwiftPackageReference "swift-nio-ssh" */;
+			productName = NIOSSH;
+		};
 		37FFFD224A9BC09D05D42DF9 /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 6C42137307B31E2E903BF3CF /* XCRemoteSwiftPackageReference "SwiftTerm" */;
@@ -2342,6 +2355,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = F86CE8150CC8E4CB73336807 /* XCRemoteSwiftPackageReference "swift-nio" */;
 			productName = NIOCore;
+		};
+		EA0F99DE95F800A118C34566 /* Crypto */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 41739049DE0D236540401FB5 /* XCRemoteSwiftPackageReference "swift-crypto" */;
+			productName = Crypto;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

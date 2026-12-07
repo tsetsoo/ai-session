@@ -495,6 +495,7 @@ struct TerminalSurface: View {
     @State private var connectionState: TerminalConnectionState = .idle
     @State private var isDisconnected = false
     @State private var connectionError: String?
+    @State private var hostKeyConfirmation: TOFUHostKeyStore.Confirmation?
     /// Why the session ended, for the card: a lost connection, or the tool quitting.
     @State private var ending: TerminalEnding = .connectionLost
     /// Gates `connectingOverlay`. With a warm connection pool, attach (and reconnect) are
@@ -729,6 +730,19 @@ struct TerminalSurface: View {
         }
         #endif
         .animation(.easeInOut(duration: 0.2), value: coordinator.photoUploads.status)
+        .alert(
+            "Confirm SSH Host Key",
+            isPresented: Binding(
+                get: { shown && hostKeyConfirmation != nil },
+                set: { if !$0 && shown { hostKeyConfirmation = nil } }
+            ),
+            presenting: hostKeyConfirmation
+        ) { confirmation in
+            Button("Trust and Connect") { trust(confirmation) }
+            Button("Cancel", role: .cancel) {}
+        } message: { confirmation in
+            Text("Compare this fingerprint for \(hostName ?? config.host) with one you verified independently before trusting it.\n\n\(confirmation.fingerprint)")
+        }
         .onAppear {
             coordinator.setShown(shown)
             coordinator.onStateChange = { state in
@@ -746,6 +760,11 @@ struct TerminalSurface: View {
             coordinator.onError = { error in
                 connectionError = TerminalConnectionDiagnostics.details(error)
                 isDisconnected = true
+                let noted = SSHSignInRecord.problem(hostID: config.hostID)
+                if case .hostKeyConfirmation(let confirmation) = TerminalConnectFailure.classify(error, signInProblem: noted) {
+                    hostKeyConfirmation = confirmation
+                    return
+                }
                 onConnectionFailed(error)
             }
             coordinator.onDisconnected = { exitStatus in
@@ -938,6 +957,15 @@ struct TerminalSurface: View {
         isDisconnected = false
         connectionError = nil
         await coordinator.reconnect()
+    }
+
+    private func trust(_ confirmation: TOFUHostKeyStore.Confirmation) {
+        do {
+            try TOFUHostKeyStore().confirm(confirmation)
+            Task { await reconnect() }
+        } catch {
+            connectionError = error.localizedDescription
+        }
     }
 }
 

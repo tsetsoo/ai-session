@@ -222,6 +222,7 @@ targets:
       - path: App/AISessionRemoteMacTests
       - path: App/AISessionRemoteTests/SSHConnectionPoolTests.swift
       - path: App/AISessionRemoteTests/TerminalAppearanceTests.swift
+      - path: App/AISessionRemoteTests/TOFUHostKeyStoreTests.swift
     settings:
       GENERATE_INFOPLIST_FILE: YES
       # Removes preference keys a test run adds (the test window's saved frames).
@@ -232,3 +233,7 @@ targets:
       - target: AISessionRemoteMac
       - package: SwiftTerm
         product: SwiftTerm
+      - package: swift-nio-ssh
+        product: NIOSSH
+      - package: swift-crypto
+        product: Crypto

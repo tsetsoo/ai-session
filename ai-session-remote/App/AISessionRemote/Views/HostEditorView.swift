@@ -198,7 +198,7 @@ struct HostEditorView: View {
                             showingForgetHostKeyConfirmation = true
                         }
                     } footer: {
-                        Text("Clears the trusted SSH host key for this host. Use this after reinstalling the host or rotating its key — the next connection will trust whatever key it presents.")
+                        Text("Use this after reinstalling the host or rotating its key. Compare the fingerprint shown when you next open a terminal before approving the new key.")
                     }
                 }
             }
@@ -247,12 +247,14 @@ struct HostEditorView: View {
                 Text(alert?.message ?? "")
             }
             .confirmationDialog(
-                "Forget the trusted SSH host key for this host? The next connection will trust whatever key the host presents.",
+                "Forget the trusted SSH host key for this host?",
                 isPresented: $showingForgetHostKeyConfirmation,
                 titleVisibility: .visible
             ) {
                 Button("Forget Host Key", role: .destructive) { forgetHostKey() }
                 Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This disconnects the host’s SSH connections. The next terminal connection will require you to confirm the new fingerprint.")
             }
             .alert(
                 "Host Key Forgotten",
@@ -297,8 +299,14 @@ struct HostEditorView: View {
 
     private func forgetHostKey() {
         guard let host else { return }
-        HostRepository(modelContext: modelContext).forgetHostKey(for: host)
-        forgetHostKeyMessage = "The trusted host key for this host has been cleared."
+        Task {
+            do {
+                try await HostRepository(modelContext: modelContext).forgetHostKey(for: host)
+                forgetHostKeyMessage = "Open a terminal to compare and confirm the host’s fingerprint."
+            } catch {
+                alert = EditorAlert(title: "Could not forget the host key", message: error.localizedDescription)
+            }
+        }
     }
 
     private func binding(for tool: AITool) -> Binding<String> {
