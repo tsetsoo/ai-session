@@ -3,7 +3,11 @@ import Crypto
 import NIOSSH
 import XCTest
 
+#if os(macOS)
+@testable import AI_Session_Remote
+#else
 @testable import AISessionRemote
+#endif
 
 final class InMemoryHostKeyPinStorage: HostKeyPinStorage {
     struct Failure: Error {}
@@ -148,5 +152,54 @@ final class TOFUHostKeyStoreTests: XCTestCase {
         XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
         store.forget(hostID: "host:22")
         XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
+    }
+
+    func testForgettingInSettingsRequiresApprovalAndPreservesOtherPins() throws {
+        let storage = InMemoryHostKeyPinStorage()
+        let store = TOFUHostKeyStore(storage: storage, legacyDefaults: defaults)
+        let otherKey = randomPublicKey()
+        let replacement = try NIOSSHPublicKey(openSSHPublicKey:
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea"
+        )
+        XCTAssertTrue(store.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
+        XCTAssertTrue(store.evaluate(hostID: "other:22", publicKey: otherKey))
+
+        try store.requireConfirmation(hostID: "host:22")
+        let restarted = TOFUHostKeyStore(storage: storage, legacyDefaults: defaults)
+        guard case .confirmationRequired(let confirmation) = restarted.decision(hostID: "host:22", publicKey: replacement) else {
+            return XCTFail("Expected explicit approval")
+        }
+        XCTAssertEqual(confirmation.fingerprint, "SHA256:bbXpuKG6zhzdmnxq256TlqzFBzRl2f6OOg722cYNbU8")
+        XCTAssertFalse(restarted.evaluate(hostID: "host:22", publicKey: replacement))
+        XCTAssertTrue(restarted.evaluate(hostID: "other:22", publicKey: otherKey))
+
+        try restarted.confirm(confirmation)
+        XCTAssertTrue(restarted.evaluate(hostID: "host:22", publicKey: replacement))
+        XCTAssertFalse(restarted.evaluate(hostID: "host:22", publicKey: randomPublicKey()))
+    }
+
+    func testSecondForgetInvalidatesAnEarlierConfirmation() throws {
+        let store = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: defaults)
+        let key = randomPublicKey()
+        try store.requireConfirmation(hostID: "host:22")
+        guard case .confirmationRequired(let confirmation) = store.decision(hostID: "host:22", publicKey: key) else {
+            return XCTFail("Expected explicit approval")
+        }
+
+        try store.requireConfirmation(hostID: "host:22")
+        XCTAssertThrowsError(try store.confirm(confirmation))
+        XCTAssertFalse(store.evaluate(hostID: "host:22", publicKey: key))
+    }
+
+    func testForgettingInSettingsDoesNotReplaceAnUnreadablePinMap() throws {
+        let storage = InMemoryHostKeyPinStorage()
+        try storage.save(["other:22": "pinned"])
+        storage.corrupt = true
+        let store = TOFUHostKeyStore(storage: storage, legacyDefaults: defaults)
+
+        XCTAssertThrowsError(try store.requireConfirmation(hostID: "host:22"))
+
+        storage.corrupt = false
+        XCTAssertEqual(try storage.load(), ["other:22": "pinned"])
     }
 }

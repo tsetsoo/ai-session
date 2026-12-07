@@ -557,6 +557,36 @@ final class SSHConnectionPoolTests: XCTestCase {
         XCTAssertEqual(total, 2)
     }
 
+    func testForgettingAHostRetiresItsLeasedConnectionOnly() async throws {
+        let connections = ConnectionBox()
+        let pool = SSHConnectionPool(sleep: Self.idleTimerNeverFires) { _ in
+            let connection = FakeConnection()
+            await connections.add(connection)
+            return connection
+        }
+        let target = config(host: "target.example")
+        let other = config(host: "other.example")
+        let handle = try await pool.openPTY(
+            target, mode: .plainShell, cols: 80, rows: 24,
+            onOutput: { _ in }, onClose: { _ in }
+        )
+        defer { handle.close() }
+        _ = try await pool.exec(other, command: "warm")
+        let store = TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage())
+
+        try await pool.requireHostKeyConfirmation(hostID: target.hostID, store: store)
+
+        let targetConnection = await connections.connection(at: 0)
+        let otherConnection = await connections.connection(at: 1)
+        XCTAssertEqual(targetConnection.closeCount, 1)
+        XCTAssertEqual(otherConnection.closeCount, 0)
+        let staleLeases = await pool.leaseCount(for: target)
+        XCTAssertNil(staleLeases)
+        _ = try await pool.exec(target, command: "reconnect")
+        let replacement = await connections.connection(at: 2)
+        XCTAssertFalse(targetConnection === replacement)
+    }
+
     /// Regression for the final-review finding that `closeAll()` used to ignore lease counts and
     /// tear down an attached terminal PTY on brief app backgrounding. A leased entry must survive;
     /// an idle one for a different host must still be closed.

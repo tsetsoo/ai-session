@@ -111,11 +111,9 @@ final class HostRepository {
         hostKeyStore.forget(hostID: host.id.uuidString)
     }
 
-    /// Clears the trusted host-key fingerprint for `host` without deleting the host itself.
-    /// Surfaced in the UI as "Forget host key" for when a host's key legitimately changed
-    /// (reinstall, key rotation) and the stored TOFU fingerprint needs to be reset.
-    func forgetHostKey(for host: HostEntity) {
-        hostKeyStore.forget(hostID: host.id.uuidString)
+    /// Requires a fresh handshake and approval without deleting the host itself.
+    func forgetHostKey(for host: HostEntity) async throws {
+        try await NIOSSHClient.shared.requireHostKeyConfirmation(hostID: host.id.uuidString, store: hostKeyStore)
     }
 
     func privateKey(for host: HostEntity) throws -> String {

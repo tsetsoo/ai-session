@@ -79,6 +79,7 @@ enum TerminalConnectFailure: Equatable {
     case unreachable
     case signIn
     case hostKeyChanged
+    case hostKeyConfirmation(TOFUHostKeyStore.Confirmation)
     /// Anything else: the terminal itself couldn't be opened.
     case terminal
 
@@ -100,6 +101,7 @@ enum TerminalConnectFailure: Equatable {
         }
         switch signInProblem {
         case .hostKeyChanged?: return .hostKeyChanged
+        case .hostKeyConfirmation(let confirmation)?: return .hostKeyConfirmation(confirmation)
         case .keyRejected?: return .signIn
         case nil: break
         }
@@ -294,7 +296,7 @@ final class ConversationLoader {
         switch failure {
         case .unreachable: phase = .problem(.unreachable(name))
         case .signIn: phase = .problem(.signInFailed(name))
-        case .hostKeyChanged: phase = .problem(.hostKeyChanged(name))
+        case .hostKeyChanged, .hostKeyConfirmation: phase = .problem(.hostKeyChanged(name))
         case .terminal: phase = .problem(.terminalFailed(name, details: error.map(TerminalConnectionDiagnostics.details)))
         }
     }

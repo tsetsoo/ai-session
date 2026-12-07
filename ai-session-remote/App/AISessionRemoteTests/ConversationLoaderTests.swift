@@ -377,16 +377,16 @@ final class ConversationLoaderTests: XCTestCase {
     func testSignInRecordFollowsTheNewestHandshake() {
         let host = "record-\(UUID().uuidString)"
         XCTAssertNil(SSHSignInRecord.problem(hostID: host))
-        SSHSignInRecord.hostKeyChecked(hostID: host, matched: false)
+        SSHSignInRecord.hostKeyChecked(hostID: host, decision: .rejected)
         XCTAssertEqual(SSHSignInRecord.problem(hostID: host), .hostKeyChanged)
         // Forgetting the host's key (Settings) clears it.
         TOFUHostKeyStore(storage: InMemoryHostKeyPinStorage(), legacyDefaults: UserDefaults(suiteName: host)!).forget(hostID: host)
         XCTAssertNil(SSHSignInRecord.problem(hostID: host))
-        SSHSignInRecord.hostKeyChecked(hostID: host, matched: true)
+        SSHSignInRecord.hostKeyChecked(hostID: host, decision: .trusted)
         SSHSignInRecord.keyRejected(hostID: host)
         XCTAssertEqual(SSHSignInRecord.problem(hostID: host), .keyRejected)
         // A new handshake starts with the host's identity: an earlier rejection is stale.
-        SSHSignInRecord.hostKeyChecked(hostID: host, matched: true)
+        SSHSignInRecord.hostKeyChecked(hostID: host, decision: .trusted)
         XCTAssertNil(SSHSignInRecord.problem(hostID: host))
     }
 

@@ -211,6 +211,21 @@ actor SSHConnectionPool {
         }
     }
 
+    /// Discards this host's authenticated connections and in-flight dials before any later
+    /// channel can reuse them. The next dial has to check the replacement pin.
+    func requireHostKeyConfirmation(hostID: String, store: TOFUHostKeyStore) async throws {
+        try store.requireConfirmation(hostID: hostID)
+        let prefix = hostID + "|"
+        for key in dialsInFlight.keys.filter({ $0.hasPrefix(prefix) }) {
+            dialsInFlight.removeValue(forKey: key)?.task.cancel()
+        }
+        let closedEntries = entries.keys.filter { $0.hasPrefix(prefix) }.compactMap { entries.removeValue(forKey: $0) }
+        for entry in closedEntries {
+            entry.idleTask?.cancel()
+            await entry.connection.close()
+        }
+    }
+
     // MARK: - Testing hooks
     //
     // Small, internal-only accessors so tests can assert on the pool's bookkeeping directly
