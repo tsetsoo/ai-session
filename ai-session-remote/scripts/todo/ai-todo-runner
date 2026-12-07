@@ -310,7 +310,7 @@ def slug(name):
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "job"
 
 
-def make_worktree(folder, project_id, run_id, job_name, base=None):
+def make_worktree(folder, project_id, run_id, job_name, base=None, *, include_local_files=True):
     """(worktree root, cwd, is_git, branch or None). The cwd is the folder's place inside the
     worktree: a folder that is a subfolder of its repo (a monorepo component) opens there, not at
     the repo root. `base`: the commit to start from (a research group's), else origin/HEAD.
@@ -318,7 +318,7 @@ def make_worktree(folder, project_id, run_id, job_name, base=None):
     branch = "scheduled/%s-%s-%s" % (slug(job_name), time.strftime("%Y%m%d"), run_id[:8])
     path = os.path.join(TREES, project_id, run_id)
     try:
-        cwd, entry = workspace.create(folder, path, branch, base)
+        cwd, entry = workspace.create(folder, path, branch, base, include_local_files=include_local_files)
         entry.pop("reused_branch", None)
     except workspace.NotARepo:
         return folder, folder, False, None
@@ -808,28 +808,41 @@ def start_run(hub, computer_id, due, folders):
     run, job = due["run"], due["job"]
     action = job["action"]
     folder = run_folder(action, folders)
+    watching = (run.get("note") or "").startswith("watch:")
+    # The hub gives its hidden Sentry job this name and maps each issue to a component.
+    # A configured Sentry publisher needs the entire isolated checkout to land fixes
+    # across components. Keep host-local files such as copied dotenv out of that checkout.
+    sentry_project = False
+    if watching and job.get("name") == "Debug · sentry":
+        if config := sentry_mr.load_config(SENTRY_MR_CONFIG):
+            try:
+                sentry_project = sentry_mr.matches_project(folder, config.project)
+            except sentry_mr.PublishError:
+                pass
     # A research group's runs all start from the group's base commit.
     base = (due.get("group") or {}).get("base_sha") or None
-    root, path, is_git, branch = make_worktree(folder, action["project_id"], run["id"], job.get("name") or "job", base)
+    root, path, is_git, branch = make_worktree(
+        folder, action["project_id"], run["id"], job.get("name") or "job", base,
+        include_local_files=not sentry_project,
+    )
+    if sentry_project:
+        path = root
     # Several research agents never share one folder: outside git there is no worktree each.
     if not is_git and int((due.get("group") or {}).get("attempts") or 1) > 1:
         raise RuntimeError("research with several agents needs a git repo; %s is not one" % tilde(folder))
     # A debugging run reports its issues with ai-todo-watch, which only works in a worktree.
-    if (run.get("note") or "").startswith("watch:") and not is_git:
+    if watching and not is_git:
         raise RuntimeError("a debugging run needs a git repo; %s is not one (map the issue to a repo folder)" % tilde(folder))
     keep_worktree = False
     try:
         body = {"cwd": tilde(path), "is_git": is_git}
-        if (run.get("note") or "").startswith("watch:"):
+        if watching:
             body["read_only_worker"] = True
             # This runner starts Sentry fix runs in the allow-list sandbox; the hub refuses
             # them to runners that don't say so.
             body["guarded_worker"] = True
-            if config := sentry_mr.load_config(SENTRY_MR_CONFIG):
-                try:
-                    body["sentry_merge_requests"] = sentry_mr.matches_project(root, config.project)
-                except sentry_mr.PublishError:
-                    pass
+            if sentry_project:
+                body["sentry_merge_requests"] = True
         if run.get("attempt_effort"):
             body["supports_effort"] = True
         if branch:
