@@ -13,4 +13,6 @@ On the computer running the Sentry watcher, create `~/.ai-remote/sentry-gitlab-p
 
 For an SSH-only project, set `"transport": "ssh"`. Register a dedicated SSH key with the bot account and keep the private key at `~/.ai-remote/sentry-mr/id_ed25519` with mode `600`. The runner verifies GitLab's SSH host key against the host's known hosts. It uses the token for GitLab API requests.
 
+Sentry fix conversations for the configured project start at the root of their isolated checkout so they can fix issues across components. The runner omits host-local files listed in `.worktreeinclude` and `.worktreelink` from these checkouts.
+
 After reporting the fixed issues and testing the committed change, a conversation can run `ai-todo-watch merge-request <full HEAD SHA> "<test results>"`. The next runner tick publishes the exact commit from the scheduled branch and opens or updates the draft targeting `main`. Run `ai-todo-watch merge-request` to see the URL or publication error, or view the issue in Watchers. Fixes that change GitLab pipeline configuration require manual publication.
