@@ -147,9 +147,9 @@ def resolve_base_checked(folder):
     return sha, ref, fresh
 
 
-def create(folder, path, branch, base=None):
+def create(folder, path, branch, base=None, *, include_local_files=True):
     """Make a worktree of `folder`'s repo at `path` on a new `branch` from `base` (a commit;
-    default origin/HEAD, else HEAD), with the repo's local files brought in. Returns (cwd, entry): cwd is `folder`'s place
+    default origin/HEAD, else HEAD), optionally bringing in the repo's local files. Returns (cwd, entry): cwd is `folder`'s place
     inside the worktree (a monorepo subfolder opens there, or at the root when the base commit
     lacks it); entry is the registry record. Raises NotARepo for a folder outside git and
     RuntimeError when git can't make the worktree."""
@@ -182,7 +182,8 @@ def create(folder, path, branch, base=None):
     entry = {"path": path, "folder": folder, "top": top, "branch": branch, "base": base_sha,
              "created": time.time()}
     try:
-        entry.update(bring_local_files(top, path))
+        if include_local_files:
+            entry.update(bring_local_files(top, path))
     except Exception:
         undo_create(entry, reused)
         raise
