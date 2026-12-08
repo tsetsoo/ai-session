@@ -143,6 +143,12 @@ usage() {
 # and the local ports in ~/.ai-remote/egress-local-ports.conf (local test servers; none by
 # default). Seatbelt's "localhost" is every address of this Mac (LAN, tailnet), so never
 # localhost:*. The read-only profile's network stays open.
+# Known gaps: tests that start a local server on a port not in egress-local-ports.conf
+# (Go's httptest, random ports) fail inside a guarded run. Allowing localhost:* minus the
+# ports already listening isn't possible: on macOS 27.2.1, under a blanket network deny,
+# per-port denies after a localhost:* allow are ignored for about 40% of port numbers.
+# The shared Go download cache (cache/download) is readable, so the agent can read the
+# zips of private modules fetched before.
 # The Seatbelt rules for ~/.ai-remote/sandbox-allow.conf, on stdout: one rule per line,
 # `read PATH` or `write PATH` (absolute or ~/..., real paths after symlinks), blank lines and
 # lines starting with # ignored. `write` also reads. Exit 64, naming the line, for anything
@@ -264,6 +270,53 @@ go_download_cache() {
   printf '%s\n' "$go_dl"
 }
 
+# A path's real path on stdout (Seatbelt sees real paths), resolving its deepest existing
+# folder; nothing (status 1) for a relative path or one a profile string can't hold.
+go_real_path() { # <absolute path>
+  case "$1" in /*) ;; *) return 1 ;; esac
+  go_p=$(printf '%s' "$1" | sed 's|//*|/|g; s|/$||')
+  go_rest=
+  while [ -n "$go_p" ] && [ ! -d "$go_p" ]; do
+    go_rest="/${go_p##*/}$go_rest"
+    go_p=${go_p%/*}
+  done
+  go_r=$(cd "${go_p:-/}" && pwd -P) || return 1
+  go_r=${go_r%/}$go_rest
+  case "$go_r" in
+    '' | *'"'* | *'\'* | *[[:cntrl:]]* | */./* | */../* | */. | */..) return 1 ;;
+  esac
+  printf '%s\n' "$go_r"
+}
+
+# The fix profile's never-writable rules for Go's shared state, on stdout: the shared module
+# cache (GOMODCACHE, default <first GOPATH entry or ~/go>/pkg/mod) and <GOPATH>/bin, which
+# unsandboxed builds and PATH use, whatever ~/.ai-remote/sandbox-allow.conf says; and every
+# folder above them up to HOME (or /), so none can be renamed away, edited and put back, or
+# made. ~/go/src and the like stay as sandbox-allow.conf leaves them.
+go_never_writable_rules() {
+  go_home=$(cd "$HOME" 2>/dev/null && pwd -P) || return 0
+  go_path=${GOPATH:-}
+  go_path=${go_path%%:*}
+  go_path=${go_path:-$HOME/go}
+  go_mod=${GOMODCACHE:-$go_path/pkg/mod}
+  go_rules=$(go_never_writable_filters "$go_home" "$go_mod" "$go_path/bin" | awk '!seen[$0]++')
+  [ -z "$go_rules" ] || printf '(deny file-write*\n%s)\n' "$go_rules"
+}
+go_never_writable_filters() { # <real HOME> <path>...
+  go_home=$1
+  shift
+  for go_t in "$@"; do
+    go_t=$(go_real_path "$go_t") || continue
+    printf '  (subpath "%s")\n' "$go_t"
+    go_a=${go_t%/*}
+    while [ -n "$go_a" ]; do
+      case "$go_home/" in "$go_a"/*) break ;; esac
+      printf '  (literal "%s")\n' "$go_a"
+      go_a=${go_a%/*}
+    done
+  done
+}
+
 worker_profile() { # <mode>
   case "$1" in
     read-only) ;;
@@ -271,6 +324,7 @@ worker_profile() { # <mode>
       worker_allow_rules=$(sandbox_allow_rules) || return $?
       worker_port_rules=$(egress_local_port_rules)
       worker_go_download=$(go_download_cache)
+      worker_go_rules=$(go_never_writable_rules)
       ;;
     *)
       echo "ai-todo-open: no worker profile for mode '$1' (read-only or fix)" >&2
@@ -433,13 +487,17 @@ PROFILE
 ; Other sessions' Codex daemon sockets, tmux servers and Claude temp files.
 (deny file-write* (regex #"^/private/tmp/(codex-daemon|tmux|claude)-[0-9]+(/|$)"))
 PROFILE
-    # The shared Go download cache: read-only like the caches above, whatever
-    # sandbox-allow.conf says.
+    # Go's shared module cache (its download cache included) and GOPATH/bin: never writable
+    # like the caches above, nor the folders above them (see go_never_writable_rules).
     [ -z "$worker_go_download" ] || echo '(deny file-write* (subpath (param "GO_DOWNLOAD")))'
+    [ -z "$worker_go_rules" ] || printf '%s\n' "$worker_go_rules"
     cat <<'PROFILE'
 ; Outbound network: the egress proxy (started outside this sandbox, the hostname allow list)
 ; and the local ports the user listed; nothing else, TCP or UDP. "localhost" here is every
-; address of this Mac, so no localhost:*. The unix-socket rules below decide sockets (DNS only).
+; address of this Mac, so no localhost:*. Local test servers on other ports (Go httptest)
+; are unreachable: localhost:* minus listening ports can't be expressed, because on macOS
+; 27.2.1 per-port denies after a localhost:* allow under this blanket deny leak for about
+; 40% of ports. The unix-socket rules below decide sockets (DNS only).
 (deny network-outbound)
 (allow network-outbound (remote tcp (string-append "localhost:" (param "PROXY_PORT"))))
 PROFILE
