@@ -124,7 +124,8 @@ usage() {
 # /private/tmp/codex-daemon-<uid>/<sha256 of BACKEND>), HOME, HUB_CONF (this run's hub config
 # beside its launch marker) and, for fix, GITDIR, WTGITDIR (the worktree's own git dir),
 # WORKTREE_ROOT (where git discovers a worktree from a subfolder) and BRANCH (its branch),
-# all real paths, and PROXY_PORT (the egress proxy's port on 127.0.0.1). Rules are
+# all real paths, PROXY_PORT (the egress proxy's port on 127.0.0.1) and GO_DOWNLOAD (the
+# shared Go module download cache, see go_download_cache; read-only). Rules are
 # last-match-wins, so the denials come after the allows.
 # read-only: writes only the CLI's transcripts, logs, history, the state Codex needs to
 # start, and RUNTIME. Never anything another, unsandboxed session loads or runs: config,
@@ -132,7 +133,8 @@ usage() {
 # memories, Codex's tmp (its arg0 PATH aliases) or the worktree.
 # fix (Sentry fix runs, --guarded-worker): the same agent writes, plus the worktree, its git
 # directory (GITDIR, the repo's common dir: never its hooks or config), /private/tmp, the
-# per-user temp folder and its own per-run caches (the shared tool caches are read-only);
+# per-user temp folder and its own per-run caches (the shared tool caches are read-only, the
+# shared Go module download cache readable for GOPROXY=file://, never writable);
 # reads anything outside HOME, but under HOME only what a build needs, plus the
 # rules in ~/.ai-remote/sandbox-allow.conf. No unix socket but DNS (not the SSH agent, not
 # tmux's server: either would run commands outside the sandbox). No outbound network but
@@ -242,12 +244,33 @@ egress_local_port_rules() {
   return 0
 }
 
+# The shared Go module download cache, its real path on stdout when it exists: GOMODCACHE,
+# else the first GOPATH entry's pkg/mod (default ~/go/pkg/mod), plus /cache/download. A
+# guarded worker gets its own GOMODCACHE and finds modules already downloaded here through
+# GOPROXY=file://...: the profile lets it read this folder (GO_DOWNLOAD), never write it
+# (the shared module cache is used unsandboxed later). Nothing for a relative path or one
+# with a comma (GOPROXY's list separator).
+go_download_cache() {
+  go_mod=${GOMODCACHE:-}
+  if [ -z "$go_mod" ]; then
+    go_path=${GOPATH:-}
+    go_path=${go_path%%:*}
+    go_mod="${go_path:-$HOME/go}/pkg/mod"
+  fi
+  case "$go_mod" in /*) ;; *) return 0 ;; esac
+  [ -d "$go_mod/cache/download" ] || return 0
+  go_dl=$(cd "$go_mod/cache/download" && pwd -P) || return 0
+  case "$go_dl" in *,* | *[[:cntrl:]]*) return 0 ;; esac
+  printf '%s\n' "$go_dl"
+}
+
 worker_profile() { # <mode>
   case "$1" in
     read-only) ;;
     fix)
       worker_allow_rules=$(sandbox_allow_rules) || return $?
       worker_port_rules=$(egress_local_port_rules)
+      worker_go_download=$(go_download_cache)
       ;;
     *)
       echo "ai-todo-open: no worker profile for mode '$1' (read-only or fix)" >&2
@@ -352,6 +375,8 @@ PROFILE
   (literal (string-append (param "HOME") "/Library/Keychains/login.keychain-db")))
 PROFILE
     [ -z "$worker_allow_rules" ] || printf '%s\n' "$worker_allow_rules"
+    # The launcher always passes GO_DOWNLOAD (an undefined param fails the whole profile).
+    [ -z "$worker_go_download" ] || echo '(allow file-read* (subpath (param "GO_DOWNLOAD")))'
     cat <<'PROFILE'
 ; Git: never what other, unsandboxed git commands run or obey: hooks and config, the main
 ; checkout's HEAD, index and packed refs, any branch but this run's own (BRANCH), submodule
@@ -407,6 +432,11 @@ PROFILE
   (regex #"^/private/var/folders/[^/]+/[^/]+/C(/|$)"))
 ; Other sessions' Codex daemon sockets, tmux servers and Claude temp files.
 (deny file-write* (regex #"^/private/tmp/(codex-daemon|tmux|claude)-[0-9]+(/|$)"))
+PROFILE
+    # The shared Go download cache: read-only like the caches above, whatever
+    # sandbox-allow.conf says.
+    [ -z "$worker_go_download" ] || echo '(deny file-write* (subpath (param "GO_DOWNLOAD")))'
+    cat <<'PROFILE'
 ; Outbound network: the egress proxy (started outside this sandbox, the hostname allow list)
 ; and the local ports the user listed; nothing else, TCP or UDP. "localhost" here is every
 ; address of this Mac, so no localhost:*. The unix-socket rules below decide sockets (DNS only).
@@ -1509,6 +1539,7 @@ if [ -n "$worker_mode" ]; then
   fi
   worker_cwd=$(cd "$cwd" && pwd -P)
   worker_home=$(cd "$HOME" && pwd -P)
+  worker_go_download=$(go_download_cache)
   # Seatbelt matches real paths: resolve every path parameter, as for HOME and WORKTREE.
   # RUNTIME exists (worker_temp was made inside it); the agent home is made if missing.
   worker_runtime_real=$(cd "$worker_runtime" && pwd -P)
@@ -1557,6 +1588,7 @@ if [ -n "$worker_mode" ]; then
     -D "BRANCH=$worker_branch" -D "BACKEND=$worker_socket" \
     -D "BACKEND_TARGET=$worker_socket_target" -D "HOME=$worker_home" \
     -D "HUB_CONF=$(cd "$worker_policy_dir" && pwd -P)/${worker_hub_conf##*/}" \
+    -D "GO_DOWNLOAD=${worker_go_download:-/nonexistent}" \
     -p "$worker_profile" "$@"
   if [ "$worker_mode" = fix ]; then
     # The egress proxy: started outside the sandbox by this wrapper, which then execs into
@@ -1590,6 +1622,10 @@ shift 6;s=$1;shift;exec "$s" -D "PROXY_PORT=$p" "$@"' ai-todo-egress \
   # tokens, proxy credentials), gradle.properties (credentials) or init scripts; a project
   # that needs them is Step 6 tuning. ~/.cargo/bin (cargo subcommands, read-only) goes last
   # on PATH. Updates stay off: Claude's updater writes outside the sandbox.
+  # Go: GOCACHE and GOMODCACHE of its own; GOFLAGS gains -modcacherw (Go makes module dirs
+  # read-only, and the sweep must remove them); GOPROXY tries the shared download cache first
+  # (file://, read-only: see go_download_cache) when there is one, then the user's GOPROXY or
+  # Go's default through the egress proxy (proxy.golang.org and sum.golang.org are allowed).
   # Only inside the checked temp folder, never through a symlink (rm -rf removes a symlink
   # itself, not what it points at).
   worker_temp_checked "$worker_key" >/dev/null ||
@@ -1599,6 +1635,10 @@ shift 6;s=$1;shift;exec "$s" -D "PROXY_PORT=$p" "$@"' ai-todo-egress \
   (umask 077; mkdir "$worker_caches") ||
     { echo "Could not make the $worker_label's caches folder: $worker_caches" >&2; exit 90; }
   (umask 077; mkdir "$worker_caches/cargo" "$worker_caches/gradle" "$worker_caches/xdg")
+  worker_goflags=-modcacherw
+  [ -z "${GOFLAGS:-}" ] || worker_goflags="$GOFLAGS -modcacherw"
+  worker_goproxy=${GOPROXY:-https://proxy.golang.org,direct}
+  [ -z "$worker_go_download" ] || worker_goproxy="file://$worker_go_download,$worker_goproxy"
   worker_path=$PATH
   case ":$worker_path:" in
     *":$HOME/.cargo/bin:"*) ;;
@@ -1608,7 +1648,9 @@ shift 6;s=$1;shift;exec "$s" -D "PROXY_PORT=$p" "$@"' ai-todo-egress \
     "PYTHONPYCACHEPREFIX=$worker_caches/pycache" "npm_config_cache=$worker_caches/npm" \
     "UV_CACHE_DIR=$worker_caches/uv" "COREPACK_HOME=$worker_caches/corepack" \
     "CARGO_HOME=$worker_caches/cargo" "GRADLE_USER_HOME=$worker_caches/gradle" \
-    "CLANG_MODULE_CACHE_PATH=$worker_caches/clang" "DISABLE_AUTOUPDATER=1" "$@"
+    "CLANG_MODULE_CACHE_PATH=$worker_caches/clang" "GOCACHE=$worker_caches/go-build" \
+    "GOMODCACHE=$worker_caches/gomod" "GOFLAGS=$worker_goflags" "GOPROXY=$worker_goproxy" \
+    "DISABLE_AUTOUPDATER=1" "$@"
   if [ "$worker_mode" = fix ]; then
     # The SSH agent signs as the user wherever the key is trusted: the profile blocks its
     # socket, and the worker isn't told where it is.
