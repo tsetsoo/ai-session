@@ -7092,10 +7092,33 @@ sys.exit(1)"
   fx_denied "echo x >>'${FXH}/go/pkg/mod/cache/download/example.com/m/@v/list'"
   fx_denied "echo x >'${FXH}/go/pkg/mod/cache/download/new'"
   fx_denied "ls '${FXH}/go/pkg/mod/example.com/m@v1.0.0'"
-  # Never writable, even when ~/.ai-remote/sandbox-allow.conf opens the module cache.
+  # Never writable, even when ~/.ai-remote/sandbox-allow.conf opens ~/go: not the download
+  # cache, not the rest of the shared module cache or ~/go/bin (unsandboxed builds and PATH
+  # use both), and no ancestor can be renamed away and back with planted content.
+  mkdir -p "${FXH}/go/bin" "${FXH}/go/src"
   echo "write ${FXH}/go" >"${FXH}/.ai-remote/sandbox-allow.conf"
   fx_profile
+  fx_allowed "echo x >'${FXH}/go/src/allowed'"
   fx_denied "echo x >'${FXH}/go/pkg/mod/cache/download/new'"
+  fx_denied "echo x >'${FXH}/go/pkg/mod/example.com/m@v1.0.0/planted.go'"
+  fx_denied "mkdir '${FXH}/go/pkg/mod/example.com/n@v1.0.0'"
+  fx_denied "echo x >'${FXH}/go/bin/gopls'"
+  fx_denied "mkdir -p '${FXH}/go/pkg/mod/cache/vcs'"
+  for fx_anc in go/pkg/mod/cache go/pkg/mod go/pkg go; do
+    fx_denied "mv '${FXH}/${fx_anc}' '${FXH}/${fx_anc}.old'"
+    [[ -d "${FXH}/${fx_anc}" && ! -e "${FXH}/${fx_anc}.old" ]] || fail "a guarded worker renamed ${fx_anc}"
+  done
+  fx_denied "mv '${FXH}/go/bin' '${FXH}/go/bin.old'"
+  # The rename dance: move the cache away, edit it, move it back.
+  fx_denied "mv '${FXH}/go/pkg/mod/cache' '${FXH}/go/cache.old' && echo planted >'${FXH}/go/cache.old/download/example.com/m/@v/list' && mv '${FXH}/go/cache.old' '${FXH}/go/pkg/mod/cache'"
+  [[ "$(cat "${FXH}/go/pkg/mod/cache/download/example.com/m/@v/list")" == v1.0.0 ]] || fail "a guarded worker planted a Go module list"
+  # Without the download cache (or ~/go at all), the module cache and bin still can't be made.
+  mv "${FXH}/go" "${FX}/go.saved"
+  fx_profile
+  fx_denied "mkdir -p '${FXH}/go/pkg/mod/example.com'"
+  fx_denied "mkdir -p '${FXH}/go/bin'"
+  rm -rf "${FXH}/go"
+  mv "${FX}/go.saved" "${FXH}/go"
   rm -f "${FXH}/.ai-remote/sandbox-allow.conf"
   # GOMODCACHE wins over GOPATH, whose first entry wins over ~/go.
   mkdir -p "${FX}/gopath/pkg/mod/cache/download" "${FX}/gomod/cache/download"
