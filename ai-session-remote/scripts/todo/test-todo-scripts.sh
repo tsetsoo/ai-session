@@ -7131,6 +7131,33 @@ sys.exit(1)"
     || fail "a GOMODCACHE download cache gets no rule"
   rm -rf "${FX}/gomod"
   FX_GO_DOWNLOAD=
+  # The egress and sandbox config and the proxy's log stay unwritable whatever
+  # sandbox-allow.conf says: no later run gets more hosts, ports or paths, and the
+  # unsandboxed proxy's log can't be pointed elsewhere.
+  mkdir -p "${FXH}/.ai-remote/log" "${FXH}/.ai-remote/other"
+  : >"${FXH}/.ai-remote/egress-allow.conf"
+  : >"${FXH}/.ai-remote/egress-local-ports.conf"
+  printf '%s\n' "write ${FXH}/.ai-remote/egress-allow.conf" "write ${FXH}/.ai-remote/egress-local-ports.conf" \
+    "write ${FXH}/.ai-remote/log" "write ${FXH}/.ai-remote/sandbox-allow.conf" "write ${FXH}/.ai-remote/other" \
+    >"${FXH}/.ai-remote/sandbox-allow.conf"
+  fx_profile
+  fx_allowed "echo x >'${FXH}/.ai-remote/other/a'"
+  fx_denied "echo '*' >>'${FXH}/.ai-remote/egress-allow.conf'"
+  fx_denied "echo 5432 >>'${FXH}/.ai-remote/egress-local-ports.conf'"
+  fx_denied "echo 'write /' >>'${FXH}/.ai-remote/sandbox-allow.conf'"
+  fx_denied "echo x >'${FXH}/.ai-remote/log/egress-denied.log'"
+  fx_denied "ln -s '${FXH}/Documents/a.txt' '${FXH}/.ai-remote/log/egress-denied.log'"
+  fx_denied "echo '*' >'${FXH}/.ai-remote/other/e' && mv '${FXH}/.ai-remote/other/e' '${FXH}/.ai-remote/egress-allow.conf'"
+  fx_denied "mv '${FXH}/.ai-remote/log' '${FXH}/.ai-remote/other/log'"
+  [[ ! -s "${FXH}/.ai-remote/egress-allow.conf" && ! -s "${FXH}/.ai-remote/egress-local-ports.conf" && -d "${FXH}/.ai-remote/log" ]] \
+    || fail "a guarded worker changed the egress config"
+  # ~/.ai-remote itself is refused by sandbox-allow.conf (it holds ~/.ai-remote/bin).
+  echo "write ${FXH}/.ai-remote" >"${FXH}/.ai-remote/sandbox-allow.conf"
+  status=0
+  HOME="$FXH" "$OPEN" --print-worker-profile fix >/dev/null 2>&1 || status=$?
+  [[ $status -eq 64 ]] || fail "write ~/.ai-remote was accepted: $status"
+  rm -rf "${FXH}/.ai-remote/sandbox-allow.conf" "${FXH}/.ai-remote/egress-allow.conf" \
+    "${FXH}/.ai-remote/egress-local-ports.conf" "${FXH}/.ai-remote/log" "${FXH}/.ai-remote/other"
   fx_profile
   pass "worker_profile_fix_network (no direct outside connection, TCP or UDP; the egress proxy and listed local ports only, no other loopback port; unlisted hosts 403 and logged)"
 
@@ -7481,15 +7508,29 @@ PY
   # the sweep succeeds, keeps the conf, and the next sweep removes both.
   mkdir -p "${gw_sym_temp}/caches/pycache/busy"
   : >"${gw_sym_temp}/caches/pycache/busy/x.pyc"
-  chmod 500 "${gw_sym_temp}/caches/pycache/busy"
+  chflags uchg "${gw_sym_temp}/caches/pycache/busy/x.pyc"
   : >"${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf"
   "$OPEN" --sweep-worker-confs 2>"${WP}/sweep.err" || fail "the sweep failed on caches it couldn't remove: $(cat "${WP}/sweep.err")"
   [[ -e "${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf" ]] \
     || fail "the sweep dropped the conf of caches it couldn't remove (nothing would retry them)"
-  chmod 700 "${gw_sym_temp}/caches/pycache/busy"
+  chflags nouchg "${gw_sym_temp}/caches/pycache/busy/x.pyc"
   "$OPEN" --sweep-worker-confs 2>/dev/null || fail "the retried sweep failed"
   [[ ! -e "${gw_sym_temp}/caches" && ! -e "${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf" ]] \
     || fail "the retried sweep left the caches or conf"
+  rm -rf "$gw_sym_temp"
+  # Read-only dirs (Go module dirs a toolchain switch or the agent's own GOFLAGS left 0555)
+  # go in one sweep; a symlink inside the caches is never followed (its target keeps its mode).
+  mkdir -p "${gw_sym_temp}/caches/gomod/golang.org/toolchain@v0.0.1/bin" "${GW_VICTIM}/ro"
+  : >"${gw_sym_temp}/caches/gomod/golang.org/toolchain@v0.0.1/bin/go"
+  ln -s "${GW_VICTIM}/ro" "${gw_sym_temp}/caches/gomod/link"
+  chmod 555 "${gw_sym_temp}/caches/gomod/golang.org/toolchain@v0.0.1/bin" \
+    "${gw_sym_temp}/caches/gomod/golang.org/toolchain@v0.0.1" "${gw_sym_temp}/caches/gomod/golang.org" "${GW_VICTIM}/ro"
+  : >"${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf"
+  "$OPEN" --sweep-worker-confs 2>"${WP}/sweep.err" || fail "the sweep failed on read-only dirs: $(cat "${WP}/sweep.err")"
+  [[ ! -e "${gw_sym_temp}/caches" && ! -e "${HOME}/.ai-remote/guarded-workers/todo-gwsym-claude.hub.conf" ]] \
+    || fail "the sweep left read-only cache dirs or the conf: $(cat "${WP}/sweep.err")"
+  [[ "$(stat -f %Lp "${GW_VICTIM}/ro")" == 555 ]] || fail "the sweep followed a symlink in the caches"
+  chmod 755 "${GW_VICTIM}/ro"
   rm -rf "$gw_sym_temp"
   # The start path: a symlinked temp folder refuses the start (exit 90) before touching it.
   GW_TEMP="${GW_OUT%/*}"
@@ -7505,7 +7546,11 @@ PY
   rm -f "$GW_TEMP"
   # Reopened without the flag (the app's attach path): the marker keeps it guarded.
   # Also: no shared Go download cache means no file:// entry, and the user's own GOPROXY
-  # and GOFLAGS are kept.
+  # and GOFLAGS are kept. The last run's caches hold read-only dirs (a Go toolchain): the
+  # start still clears them.
+  mkdir -p "${GW_TEMP}/caches/gomod/golang.org/toolchain@v0.0.1/bin"
+  chmod 700 "$GW_TEMP"
+  chmod 555 "${GW_TEMP}/caches/gomod/golang.org/toolchain@v0.0.1/bin" "${GW_TEMP}/caches/gomod/golang.org/toolchain@v0.0.1"
   rm -f "$GW_OUT"
   rm -rf "${HOME}/go"
   status=0
@@ -7518,6 +7563,7 @@ PY
     || fail "a reopen lost the guarded sandbox: $(cat "$GW_OUT" 2>/dev/null)"
   grep -qxF 'env GOPROXY=https://goproxy.example,direct' "$GW_OUT" && grep -qxF 'env GOFLAGS=-mod=mod -modcacherw' "$GW_OUT" \
     || fail "a guarded worker's Go settings without a shared download cache: $(grep '^env GO' "$GW_OUT")"
+  [[ ! -e "${GW_TEMP}/caches/gomod/golang.org" ]] || fail "a guarded start kept the last run's read-only caches"
   tmux -L "$SOCK" kill-session -t "=$GW_NAME"
   # A bad sandbox-allow.conf stops the start (exit 64, naming the line), before any session.
   echo 'bogus x' >"${HOME}/.ai-remote/sandbox-allow.conf"
