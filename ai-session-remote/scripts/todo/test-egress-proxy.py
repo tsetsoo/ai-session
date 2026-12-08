@@ -86,7 +86,7 @@ class HostAllowedTests(unittest.TestCase):
         for host in ("api.anthropic.com", "claude.ai", "console.anthropic.com", "statsig.anthropic.com",
                      "100.64.0.7", "sentry.io", "*.sentry.io", "crates.io", "*.crates.io",
                      "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
-                     "proxy.golang.org", "sum.golang.org"):
+                     "proxy.golang.org", "sum.golang.org", "storage.googleapis.com"):
             self.assertIn(host, rules)
         self.assertNotIn("api.openai.com", rules)
         self.assertNotIn("github.com", rules)

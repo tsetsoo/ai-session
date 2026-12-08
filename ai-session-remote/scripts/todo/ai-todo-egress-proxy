@@ -29,16 +29,19 @@ Anything else gets 403 (400 when malformed) and `time host:port` (plus a reason 
 refused tunnel) is appended to --log: never paths, headers or bodies.
 
 Allow list: the model hosts for --tool, the hub's host, Sentry and the package registries
-(crates.io, npm, PyPI, the Go module proxy and checksum database: BASE below), plus --allow-file (~/.ai-remote/egress-allow.conf): one rule per line, `#`
-comments. A rule `example.com` matches that host only, `*.example.com` its subdomains only,
-an IP literal only itself.
+(crates.io, npm, PyPI, the Go module proxy, its checksum database and the storage it
+redirects to: BASE below), plus --allow-file (~/.ai-remote/egress-allow.conf): one rule per
+line, `#` comments. A rule `example.com` matches that host only, `*.example.com` its
+subdomains only, an IP literal only itself, and that only for plain HTTP: a CONNECT tunnel
+to an IP is always refused (no-sni), because clients don't send an IP as SNI.
 
 What the allow list does NOT stop (accepted residual risk):
 - DNS: name lookups go through mDNSResponder, outside this proxy. Any lookup can carry data
   to an authoritative server the attacker runs (and bring answers back).
 - Allowed hosts accept the agent's own credentials, and a prompt-injected agent can carry
   an attacker's: `npm publish` / `cargo publish` with the attacker's token, a Sentry event
-  to the attacker's own project at o<id>.ingest.sentry.io (*.sentry.io), an API call to
+  to the attacker's own project at o<id>.ingest.sentry.io (*.sentry.io), an upload to a
+  Google Cloud Storage bucket the attacker can write (storage.googleapis.com), an API call to
   api.anthropic.com with the attacker's key. The worker holding no tokens of its own is no
   defence against that.
 - Inside a TLS tunnel the HTTP Host can still differ from the SNI (domain fronting); only
@@ -63,7 +66,10 @@ MODEL_HOSTS = {
 }
 # Not github.com or other hosts that accept uploads: add those per Mac in the allow file.
 BASE = ["sentry.io", "*.sentry.io", "crates.io", "*.crates.io", "registry.npmjs.org",
-        "pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org"]
+        "pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org",
+        # proxy.golang.org redirects large module zips and toolchains here. It accepts
+        # uploads (any bucket the attacker can write): accepted, the same class as *.sentry.io.
+        "storage.googleapis.com"]
 HTTP_PORTS = {80}
 TLS_PORTS = {443}
 HEADER_LIMIT = 64 * 1024

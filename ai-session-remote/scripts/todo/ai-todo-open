@@ -492,6 +492,17 @@ PROFILE
     [ -z "$worker_go_download" ] || echo '(deny file-write* (subpath (param "GO_DOWNLOAD")))'
     [ -z "$worker_go_rules" ] || printf '%s\n' "$worker_go_rules"
     cat <<'PROFILE'
+; The egress and sandbox config, whatever sandbox-allow.conf says: no run widens the next
+; one's hosts, ports or paths, or points the unsandboxed proxy's log elsewhere. Renaming
+; something over them is a write to them; ~/.ai-remote itself is never writable (the
+; sandbox-allow.conf check refuses it).
+(deny file-write*
+  (literal (string-append (param "HOME") "/.ai-remote/egress-allow.conf"))
+  (literal (string-append (param "HOME") "/.ai-remote/egress-local-ports.conf"))
+  (literal (string-append (param "HOME") "/.ai-remote/sandbox-allow.conf"))
+  (subpath (string-append (param "HOME") "/.ai-remote/log")))
+PROFILE
+    cat <<'PROFILE'
 ; Outbound network: the egress proxy (started outside this sandbox, the hostname allow list)
 ; and the local ports the user listed; nothing else, TCP or UDP. "localhost" here is every
 ; address of this Mac, so no localhost:*. Local test servers on other ports (Go httptest)
@@ -688,6 +699,15 @@ print(name)
 # a real folder (not a symlink) whose real path is exactly that, under the real HOME. Workers
 # write inside it, so every unsandboxed rm, mkdir or copy there checks this first; anything
 # else is logged and left alone.
+# Makes every folder under a worker's caches folder writable by its owner, so rm -rf can
+# remove it: Go leaves module dirs 0555 when -modcacherw doesn't reach it (a toolchain
+# switch, or the agent's own GOFLAGS). Folders only, never through a symlink: find doesn't
+# follow them, and chmod -h changes a symlink itself if one is swapped in. Never fails.
+worker_caches_unlock() { # <caches folder>
+  [ -d "$1" ] && [ ! -L "$1" ] || return 0
+  find "$1" -type d ! -perm -u+rwx -exec chmod -h u+rwx {} \; 2>/dev/null || true
+}
+
 worker_temp_checked() { # <key>
   wt_base="$HOME/.ai-remote/status-state/scrape-worker-tmp"
   wt_dir="$wt_base/$1"
@@ -719,7 +739,7 @@ sweep_worker_confs() {
     if conf_temp=$(worker_temp_checked "$conf_key"); then
       if [ -L "$conf_temp/caches" ]; then
         echo "ai-todo-open: worker caches folder is a symlink, left alone: $conf_temp/caches" >&2
-      elif ! rm -rf "$conf_temp/caches" 2>/dev/null; then
+      elif ! { worker_caches_unlock "$conf_temp/caches"; rm -rf "$conf_temp/caches" 2>/dev/null; }; then
         # The session just closed and its last processes can still be writing there (Python
         # bytecode), so rm fails with "Directory not empty". Keep the conf: the next sweep
         # finds it again and retries. Never fail: tmux shows a failed hook over the pane.
@@ -1656,7 +1676,7 @@ if [ -n "$worker_mode" ]; then
     # writes) would let it plant bytecode the unsandboxed proxy imports. Every proxy variable points at it;
     # NO_PROXY keeps only localhost direct (never the hub, which goes through the proxy).
     # The port goes into the profile as PROXY_PORT. No port within 5 s: exit 95, which the
-    # startup check below reports.
+    # startup check below reports only as "exited during startup" (exit 94).
     worker_hub_url=$(sed -n "s/^TODO_HUB_URL='\(.*\)'\$/\1/p" "$worker_hub_conf")
     mkdir -p "$HOME/.ai-remote/log"
     # shellcheck disable=SC2016
@@ -1683,12 +1703,14 @@ shift 6;s=$1;shift;exec "$s" -D "PROXY_PORT=$p" "$@"' ai-todo-egress \
   # Go: GOCACHE and GOMODCACHE of its own; GOFLAGS gains -modcacherw (Go makes module dirs
   # read-only, and the sweep must remove them); GOPROXY tries the shared download cache first
   # (file://, read-only: see go_download_cache) when there is one, then the user's GOPROXY or
-  # Go's default through the egress proxy (proxy.golang.org and sum.golang.org are allowed).
+  # Go's default through the egress proxy (proxy.golang.org, sum.golang.org and
+  # storage.googleapis.com, where proxy.golang.org redirects large zips and toolchains).
   # Only inside the checked temp folder, never through a symlink (rm -rf removes a symlink
   # itself, not what it points at).
   worker_temp_checked "$worker_key" >/dev/null ||
     { echo "The $worker_label's temp folder is not where it should be: $worker_temp" >&2; exit 90; }
   worker_caches="$worker_temp/caches"
+  worker_caches_unlock "$worker_caches"
   rm -rf "$worker_caches"
   (umask 077; mkdir "$worker_caches") ||
     { echo "Could not make the $worker_label's caches folder: $worker_caches" >&2; exit 90; }
