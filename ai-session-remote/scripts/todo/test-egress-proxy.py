@@ -85,7 +85,8 @@ class HostAllowedTests(unittest.TestCase):
         rules, hub_port = self.proxy.base_rules("claude", "http://100.64.0.7:8080/")
         for host in ("api.anthropic.com", "claude.ai", "console.anthropic.com", "statsig.anthropic.com",
                      "100.64.0.7", "sentry.io", "*.sentry.io", "crates.io", "*.crates.io",
-                     "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"):
+                     "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
+                     "proxy.golang.org", "sum.golang.org"):
             self.assertIn(host, rules)
         self.assertNotIn("api.openai.com", rules)
         self.assertNotIn("github.com", rules)

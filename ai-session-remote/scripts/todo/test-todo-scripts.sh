@@ -6820,13 +6820,16 @@ PY
   FX_WTGITDIR="${FX_GITDIR}/worktrees/fx" FX_BRANCH=scheduled/fx
   mkdir -p "${FXH}/.cache" "${FXH}/.gradle" "${FXH}/.npm"
   [[ "$FX_GITDIR" == "${FXH}/repo/.git" ]] || fail "fixture: the worktree's git dir is $FX_GITDIR"
-  fx_profile() { fx_rules="$(HOME="$FXH" "$OPEN" --print-worker-profile fix)" || fail "--print-worker-profile fix failed"; }
+  fx_profile() {
+    fx_rules="$(env -u GOMODCACHE -u GOPATH HOME="$FXH" "$OPEN" --print-worker-profile fix)" || fail "--print-worker-profile fix failed"
+  }
   fx_run() { # <command>
     /usr/bin/sandbox-exec -p "$fx_rules" -D "AGENT=$FX_AGENT" -D "RUNTIME=$FX_RUNTIME" -D "WORKTREE=$FX_TREE" \
       -D "WORKTREE_ROOT=$FX_TREE" \
       -D "GITDIR=$FX_GITDIR" -D "WTGITDIR=$FX_WTGITDIR" -D "BRANCH=$FX_BRANCH" -D "RUNTIME_KEY=$WP_KEY" -D "SESSION=$WP_SESSION" -D "PROJECT=$FX_PROJECT" \
       -D "BACKEND=${FX}/b.sock" -D "BACKEND_TARGET=${FX}/t.sock" -D "HOME=$FXH" \
       -D "HUB_CONF=${FXH}/.ai-remote/guarded-workers/todo-x-claude.hub.conf" -D "PROXY_PORT=${FX_PROXY_PORT:-1}" \
+      -D "GO_DOWNLOAD=${FX_GO_DOWNLOAD:-/nonexistent}" \
       /usr/bin/env HOME="$FXH" /bin/sh -c "$1" >/dev/null 2>&1
   }
   fx_denied() { if fx_run "$1"; then fail "the fix profile allowed: $1"; fi; }
@@ -7076,6 +7079,36 @@ sys.exit(1)"
   [[ "$fx_ro_rules" != *PROXY_PORT* && "$fx_ro_rules" != *"(deny network-outbound)"* ]] \
     || fail "the read-only profile's network changed"
   [[ "$fx_rules" == *"(deny network-outbound)"* ]] || fail "the fix profile does not deny outbound network"
+  # Go's shared module download cache (GOMODCACHE/cache/download, by default
+  # ~/go/pkg/mod/cache/download): readable as GO_DOWNLOAD (the launcher points GOPROXY at it
+  # with file://), never writable, and no rule at all when it doesn't exist.
+  [[ "$fx_rules" != *GO_DOWNLOAD* ]] || fail "the fix profile reads a Go download cache that doesn't exist"
+  mkdir -p "${FXH}/go/pkg/mod/cache/download/example.com/m/@v" "${FXH}/go/pkg/mod/example.com/m@v1.0.0"
+  echo v1.0.0 >"${FXH}/go/pkg/mod/cache/download/example.com/m/@v/list"
+  fx_profile
+  [[ "$(printf '%s\n' "$fx_rules" | grep -c 'GO_DOWNLOAD')" -ge 1 ]] || fail "the fix profile has no Go download cache rule"
+  FX_GO_DOWNLOAD="$(cd "${FXH}/go/pkg/mod/cache/download" && pwd -P)"
+  fx_allowed "cat '${FXH}/go/pkg/mod/cache/download/example.com/m/@v/list'"
+  fx_denied "echo x >>'${FXH}/go/pkg/mod/cache/download/example.com/m/@v/list'"
+  fx_denied "echo x >'${FXH}/go/pkg/mod/cache/download/new'"
+  fx_denied "ls '${FXH}/go/pkg/mod/example.com/m@v1.0.0'"
+  # Never writable, even when ~/.ai-remote/sandbox-allow.conf opens the module cache.
+  echo "write ${FXH}/go" >"${FXH}/.ai-remote/sandbox-allow.conf"
+  fx_profile
+  fx_denied "echo x >'${FXH}/go/pkg/mod/cache/download/new'"
+  rm -f "${FXH}/.ai-remote/sandbox-allow.conf"
+  # GOMODCACHE wins over GOPATH, whose first entry wins over ~/go.
+  mkdir -p "${FX}/gopath/pkg/mod/cache/download" "${FX}/gomod/cache/download"
+  [[ "$(env -u GOMODCACHE GOPATH="${FX}/gopath:${FXH}/go" HOME="$FXH" "$OPEN" --print-worker-profile fix)" == *GO_DOWNLOAD* ]] \
+    || fail "a GOPATH download cache gets no rule"
+  rm -rf "${FXH}/go" "${FX}/gopath"
+  [[ "$(env -u GOMODCACHE GOPATH="${FX}/gopath" HOME="$FXH" "$OPEN" --print-worker-profile fix)" != *GO_DOWNLOAD* ]] \
+    || fail "a missing GOPATH download cache still gets a rule"
+  [[ "$(env GOMODCACHE="${FX}/gomod" HOME="$FXH" "$OPEN" --print-worker-profile fix)" == *GO_DOWNLOAD* ]] \
+    || fail "a GOMODCACHE download cache gets no rule"
+  rm -rf "${FX}/gomod"
+  FX_GO_DOWNLOAD=
+  fx_profile
   pass "worker_profile_fix_network (no direct outside connection, TCP or UDP; the egress proxy and listed local ports only, no other loopback port; unlisted hosts 403 and logged)"
 
   # ~/.ai-remote/sandbox-allow.conf adds read or write rules. The secret paths stay denied, a
@@ -7284,12 +7317,17 @@ PY
   { echo x >"$HOME/.zshrc"; } 2>/dev/null && echo "zshrc writable"
   for v in PYTHONPYCACHEPREFIX npm_config_cache UV_CACHE_DIR XDG_CACHE_HOME COREPACK_HOME CARGO_HOME \
     GRADLE_USER_HOME CLANG_MODULE_CACHE_PATH DISABLE_AUTOUPDATER HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy \
-    http_proxy all_proxy NO_PROXY no_proxy; do
+    http_proxy all_proxy NO_PROXY no_proxy GOCACHE GOMODCACHE GOFLAGS GOPROXY; do
     eval "printf 'env %s=%s\n' $v \"\${$v-unset}\""
   done
   { mkdir -p "$PYTHONPYCACHEPREFIX" && echo x >"$PYTHONPYCACHEPREFIX/a.pyc" && echo x >"$CARGO_HOME/a"; } 2>/dev/null \
     && echo "own caches writable"
   cat "$CARGO_HOME/config.toml" 2>/dev/null
+  # Go: its own build and module caches; the shared download cache read-only.
+  { mkdir -p "$GOCACHE" "$GOMODCACHE" && echo x >"$GOCACHE/a" && echo x >"$GOMODCACHE/a"; } 2>/dev/null \
+    && echo "go caches writable"
+  cat "$HOME/go/pkg/mod/cache/download/example.com/m/@v/list" >/dev/null 2>&1 && echo "go download readable"
+  { echo x >"$HOME/go/pkg/mod/cache/download/new"; } 2>/dev/null && echo "go download writable"
   case ":$PATH:" in *":$HOME/.cargo/bin:"*) echo "cargo bin on PATH" ;; esac
   # The egress proxy answers inside the sandbox; the outside doesn't.
   curl -s --max-time 5 -x "$HTTPS_PROXY" -o /dev/null -w 'proxy %{http_code}\n' http://example.invalid/
@@ -7320,8 +7358,11 @@ PY
   echo stale >"${GW_CACHES}/npm/left-over"
   # A sweep hook left by an older form or another copy of the script goes: one sweep per close.
   tmux -L "$SOCK" set-hook -ga session-closed 'run-shell -b "/gone/copy/ai-todo-open --sweep-worker-confs"'
+  mkdir -p "${HOME}/go/pkg/mod/cache/download/example.com/m/@v"
+  echo v1.0.0 >"${HOME}/go/pkg/mod/cache/download/example.com/m/@v/list"
+  GW_GO_DOWNLOAD="$(cd "${HOME}/go/pkg/mod/cache/download" && pwd -P)"
   status=0
-  out="$(SSH_AUTH_SOCK=/tmp/agent.test AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+  out="$(env -u GOMODCACHE -u GOPATH -u GOPROXY -u GOFLAGS SSH_AUTH_SOCK=/tmp/agent.test AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
     AI_TODO_EGRESS_PROXY_BIN="${WP}/gw-egress-stub" PYTHONPATH=/nonexistent PYTHONSTARTUP=/nonexistent \
     "$OPEN" --guarded-worker --auto-approve "$GW_NAME" "$GW_TREE" "$GW_SID" 2>"${WP}/gw.err")" || status=$?
   [[ $status -eq 0 && "$out" == created ]] || fail "guarded worker open: $status '$out' $(cat "${WP}/gw.err")"
@@ -7337,7 +7378,7 @@ PY
   # Tool caches of its own (the shared ones are read-only), fresh for each start.
   GW_CACHES_REAL="$(cd "$GW_CACHES" && pwd -P)"
   for kv in PYTHONPYCACHEPREFIX=pycache npm_config_cache=npm UV_CACHE_DIR=uv XDG_CACHE_HOME=xdg COREPACK_HOME=corepack \
-    CARGO_HOME=cargo GRADLE_USER_HOME=gradle CLANG_MODULE_CACHE_PATH=clang; do
+    CARGO_HOME=cargo GRADLE_USER_HOME=gradle CLANG_MODULE_CACHE_PATH=clang GOCACHE=go-build GOMODCACHE=gomod; do
     gw_v="$(sed -n "s/^env ${kv%%=*}=//p" "$GW_OUT")"
     [[ "$gw_v" == "${GW_CACHES}/${kv#*=}" || "$gw_v" == "${GW_CACHES_REAL}/${kv#*=}" ]] \
       || fail "a guarded worker's ${kv%%=*} is '$gw_v', not its own cache under ${GW_CACHES}"
@@ -7346,6 +7387,13 @@ PY
     && ! grep -q '# user cargo config' "$GW_OUT" && grep -qx 'cargo bin on PATH' "$GW_OUT" \
     || fail "a guarded worker's caches: $(cat "$GW_OUT")"
   [[ ! -e "${GW_CACHES}/npm/left-over" ]] || fail "a guarded start kept the last run's caches"
+  # Go: module dirs stay deletable (-modcacherw); modules already downloaded come from the
+  # shared cache without network (file://), the rest through the egress proxy.
+  grep -qx 'env GOFLAGS=-modcacherw' "$GW_OUT" \
+    && grep -qxF "env GOPROXY=file://${GW_GO_DOWNLOAD},https://proxy.golang.org,direct" "$GW_OUT" \
+    && grep -qx 'go caches writable' "$GW_OUT" && grep -qx 'go download readable' "$GW_OUT" \
+    && ! grep -q 'go download writable' "$GW_OUT" \
+    || fail "a guarded worker's Go caches: $(grep -i 'go' "$GW_OUT")"
   # Every outside connection goes through the egress proxy, started outside the sandbox as a
   # child of the agent (the launch wrapper execs into it), on 127.0.0.1.
   gw_proxy="$(sed -n 's/^env HTTPS_PROXY=//p' "$GW_OUT")"
@@ -7367,7 +7415,7 @@ import json, re, sys
 r = json.load(open(sys.argv[1]))
 assert r["isolated"] == 1 and r["no_bytecode"] == 1, r
 leaked = [k for k in r["env"] if re.match(
-    r"(PYTHON|AI_TODO|TMPDIR$|HOME$|XDG_|CARGO|npm_|UV_|COREPACK|GRADLE|CLANG|CLAUDE|SSH_|.*_proxy$|.*_PROXY$)", k)]
+    r"(PYTHON|AI_TODO|TMPDIR$|HOME$|XDG_|CARGO|npm_|UV_|COREPACK|GRADLE|CLANG|CLAUDE|SSH_|GO|.*_proxy$|.*_PROXY$)", k)]
 assert not leaked, leaked
 PY
   [[ -f "${HOME}/.ai-remote/guarded-workers/todo-gwfix-claude" ]] || fail "no guarded launch marker"
@@ -7433,14 +7481,20 @@ PY
   ! tmux -L "$SOCK" has-session -t "=$GW_NAME" 2>/dev/null || fail "a guarded start through a symlinked temp folder started a session"
   rm -f "$GW_TEMP"
   # Reopened without the flag (the app's attach path): the marker keeps it guarded.
+  # Also: no shared Go download cache means no file:// entry, and the user's own GOPROXY
+  # and GOFLAGS are kept.
   rm -f "$GW_OUT"
+  rm -rf "${HOME}/go"
   status=0
-  AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
+  env -u GOMODCACHE -u GOPATH GOPROXY=https://goproxy.example,direct GOFLAGS=-mod=mod \
+    AI_TODO_CLAUDE_BIN="$GW_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
     "$OPEN" "$GW_NAME" "$GW_TREE" "$GW_SID" >/dev/null 2>"${WP}/gw.err" || status=$?
   [[ $status -eq 0 ]] || fail "guarded worker reopen: $status $(cat "${WP}/gw.err")"
   for _ in $(seq 1 50); do [[ -e "$GW_OUT" ]] && break; sleep 0.1; done
   grep -qxF 'arg={"sandbox":{"enabled":false}}' "$GW_OUT" && ! grep -q 'mac conf readable' "$GW_OUT" \
     || fail "a reopen lost the guarded sandbox: $(cat "$GW_OUT" 2>/dev/null)"
+  grep -qxF 'env GOPROXY=https://goproxy.example,direct' "$GW_OUT" && grep -qxF 'env GOFLAGS=-mod=mod -modcacherw' "$GW_OUT" \
+    || fail "a guarded worker's Go settings without a shared download cache: $(grep '^env GO' "$GW_OUT")"
   tmux -L "$SOCK" kill-session -t "=$GW_NAME"
   # A bad sandbox-allow.conf stops the start (exit 64, naming the line), before any session.
   echo 'bogus x' >"${HOME}/.ai-remote/sandbox-allow.conf"

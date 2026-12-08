@@ -29,7 +29,7 @@ Anything else gets 403 (400 when malformed) and `time host:port` (plus a reason 
 refused tunnel) is appended to --log: never paths, headers or bodies.
 
 Allow list: the model hosts for --tool, the hub's host, Sentry and the package registries
-(BASE below), plus --allow-file (~/.ai-remote/egress-allow.conf): one rule per line, `#`
+(crates.io, npm, PyPI, the Go module proxy and checksum database: BASE below), plus --allow-file (~/.ai-remote/egress-allow.conf): one rule per line, `#`
 comments. A rule `example.com` matches that host only, `*.example.com` its subdomains only,
 an IP literal only itself.
 
@@ -63,7 +63,7 @@ MODEL_HOSTS = {
 }
 # Not github.com or other hosts that accept uploads: add those per Mac in the allow file.
 BASE = ["sentry.io", "*.sentry.io", "crates.io", "*.crates.io", "registry.npmjs.org",
-        "pypi.org", "files.pythonhosted.org"]
+        "pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org"]
 HTTP_PORTS = {80}
 TLS_PORTS = {443}
 HEADER_LIMIT = 64 * 1024
