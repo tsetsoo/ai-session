@@ -2,7 +2,7 @@
 # Check real hub responses against the most recent shipped Mac baseline.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-baseline=2546175f817c6dabc7b2307d59338b9644b534e2
+baseline=a9c78ebe356a8370b90ee5687392659d9964a111
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/responses"
