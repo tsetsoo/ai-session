@@ -46,11 +46,6 @@ Replace the app from this tree. The older checkout at `programming/ai-session-re
 
 ## History
 
-Each directory was imported with `git subtree`, so file history from the original repos is still here. Update from an original repo with:
+Each directory was imported with `git subtree`, so file history from the original repos is still here. Those repos (`tsetsoo/todo-app` and `tsetsoo/ai-session-remote`) are deleted: there is nothing to pull from, and this repo is the only home for both.
 
-```sh
-git subtree pull --prefix=todo-app todo-app main
-git subtree pull --prefix=ai-session-remote ai-session-remote main
-```
-
-`origin` is `git@github.com:tsetsoo/ai-session.git`. The `todo-app` and `ai-session-remote` remotes are the original repos.
+`origin` is `git@github.com:tsetsoo/ai-session.git` and is the only remote.

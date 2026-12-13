@@ -9,9 +9,6 @@ One repo for the todo hub and the session app, so an agent can change both sides
 
 The app reaches the server through `TODO_HUB_URL` and `TODO_API_TOKEN` (`~/.ai-remote/todo-hub.conf`). The server listens on port 8080.
 
-Original remotes, kept for `git subtree pull`:
-
-- `todo-app` → `git@github.com:tsetsoo/todo-app.git`
-- `ai-session-remote` → `git@github.com:tsetsoo/ai-session-remote.git`
+Both directories were imported with `git subtree` from their own repos, which are now deleted. This repo is their only home.
 
 See `AGENTS.md` for how to build and where to edit.
