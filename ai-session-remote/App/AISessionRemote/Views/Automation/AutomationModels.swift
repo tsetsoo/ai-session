@@ -1,7 +1,7 @@
 import AISessionCore
 import SwiftUI
 
-/// The window's two modes: working with conversations, or with jobs, ideas and activity.
+/// The main workspaces in the Mac and iPad sidebar.
 enum AppMode: String, CaseIterable, Identifiable {
     case sessions, automation, today
     var id: String { rawValue }
@@ -16,7 +16,7 @@ enum AppMode: String, CaseIterable, Identifiable {
 
 /// Today mode's sidebar.
 enum TodayItem: String, CaseIterable, Identifiable, Hashable {
-    case today, reminders, people, weekly
+    case today, reminders, people, weekly, settings
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -24,6 +24,7 @@ enum TodayItem: String, CaseIterable, Identifiable, Hashable {
         case .reminders: "Reminders"
         case .people: "People & Dates"
         case .weekly: "Weekly"
+        case .settings: "Today Settings"
         }
     }
     var systemImage: String {
@@ -32,6 +33,7 @@ enum TodayItem: String, CaseIterable, Identifiable, Hashable {
         case .reminders: "bell"
         case .people: "person.2"
         case .weekly: "calendar.badge.checkmark"
+        case .settings: "gearshape"
         }
     }
 }
@@ -111,24 +113,52 @@ struct RunStateChip: View {
     }
 }
 
-/// The mode switch: a segmented control, plus ⌃⌘1 / ⌃⌘2.
-struct ModeSwitch: View {
-    @Binding var mode: AppMode
+/// The workspace destinations stay visible above the current sidebar list.
+struct WorkspaceNavigation: View {
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        Picker("Mode", selection: $mode) {
-            ForEach(AppMode.allCases) { Text($0.title).tag($0) }
+        VStack(spacing: 3) {
+            destination(.today, icon: "sun.max", shortcut: "3")
+            destination(.sessions, icon: "bubble.left.and.text.bubble.right", shortcut: "1",
+                        count: Set(model.board.needsYou.map(\.todoId)).count)
+            destination(.automation, icon: "bolt.horizontal.circle", shortcut: "2")
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .background {
-            Group {
-                Button("Sessions") { mode = .sessions }.keyboardShortcut("1", modifiers: [.control, .command])
-                Button("Automation") { mode = .automation }.keyboardShortcut("2", modifiers: [.control, .command])
-                Button("Today") { mode = .today }.keyboardShortcut("3", modifiers: [.control, .command])
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Workspaces")
+    }
+
+    private func destination(_ mode: AppMode, icon: String, shortcut: KeyEquivalent, count: Int = 0) -> some View {
+        let selected = model.appMode == mode
+        return Button {
+            if mode == .today { model.openToday() }
+            else { model.appMode = mode }
+        } label: {
+            HStack(spacing: 8) {
+                Label(mode.title, systemImage: icon)
+                Spacer(minLength: 4)
+                if count > 0 {
+                    Text(count, format: .number)
+                        .font(.caption.monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(.quaternary, in: Capsule())
+                        .accessibilityLabel("\(count) need attention")
+                }
             }
-            .opacity(0)
-            .accessibilityHidden(true)
+            .font(.callout.weight(selected ? .semibold : .regular))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .foregroundStyle(selected ? DS.accent : .primary)
+            .background {
+                if selected { RoundedRectangle(cornerRadius: 6).fill(DS.accent.opacity(0.13)) }
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .keyboardShortcut(shortcut, modifiers: [.control, .command])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

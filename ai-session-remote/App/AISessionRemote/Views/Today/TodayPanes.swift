@@ -11,7 +11,7 @@ struct TodaySidebar: View {
 
     var body: some View {
         List(selection: Binding<TodayItem?>(get: { model.todayItem }, set: { if let item = $0 { model.todayItem = item; model.todaySelection = nil } })) {
-            ForEach(TodayItem.allCases) { item in
+            ForEach(TodayItem.allCases.filter { $0 != .today }) { item in
                 Label(item.title, systemImage: item.systemImage)
                     .badge(item == .reminders ? model.store.dueReminderCount : 0)
                     .tag(item)
@@ -31,7 +31,7 @@ struct TodayListColumn: View {
         @Bindable var model = model
         Group {
             switch model.todayItem {
-            case .today:
+            case .today, .settings:
                 TodaySummaryList(store: model.store, onOpenTodo: onOpenTodo, onOpenConversation: onOpenConversation, onShow: { item in
                     model.todayItem = item
                 })
@@ -59,6 +59,9 @@ struct TodayDetailColumn: View {
         let store = model.store
         switch model.todayItem {
         case .today:
+            ContentUnavailableView("Select an outcome", systemImage: "scope",
+                                   description: Text("Its conversation opens here alongside your plan."))
+        case .settings:
             TodaySettingsPane(store: store)
         case .reminders:
             if let id = model.todaySelection {
@@ -94,7 +97,6 @@ struct TodaySummaryList: View {
     let onShow: (TodayItem) -> Void
     /// The phone's "Last week's recap" row on Mondays (Sofia); the Mac has Weekly in the sidebar.
     var showsWeeklyRow = false
-    var onOpenDay: (String, String) -> Void = { _, _ in }
     @State private var showOpenConversations = false
     @State private var collapsedProjects: Set<String?> = []
 
@@ -105,7 +107,7 @@ struct TodaySummaryList: View {
             FocusPlanSection(store: store, onOpenTodo: onOpenTodo)
             attentionSection(board, todos: todos)
             if showsWeeklyRow && WeeklyRecap.isRecapDay(.now) {
-                NavigationLink { WeeklyView(store: store, onOpenTodo: onOpenTodo, onOpenDay: onOpenDay) } label: {
+                Button { onShow(.weekly) } label: {
                     Label("Last week's recap", systemImage: "calendar.badge.checkmark")
                 }
             }
@@ -658,23 +660,38 @@ struct PhoneTodayRoot: View {
     let store: TodoHubStore
     let onOpenTodo: (String) -> Void
     let onOpenConversation: (Conversation) -> Void
-    let onOpenDay: (String, String) -> Void
+    let onShow: (TodayItem) -> Void
 
     var body: some View {
         TodaySummaryList(store: store, onOpenTodo: onOpenTodo, onOpenConversation: onOpenConversation,
-                         onShow: { _ in }, showsWeeklyRow: true, onOpenDay: onOpenDay)
-            .safeAreaInset(edge: .bottom) { EmptyView() }
+                         onShow: onShow, showsWeeklyRow: true)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        NavigationLink { PhoneReminders(store: store) } label: { Label("Reminders", systemImage: "bell") }
-                        NavigationLink { PhonePeople(store: store) } label: { Label("People & Dates", systemImage: "person.2") }
-                        NavigationLink { WeeklyView(store: store, onOpenTodo: onOpenTodo, onOpenDay: onOpenDay) } label: { Label("Weekly", systemImage: "calendar.badge.checkmark") }
-                        NavigationLink { TodaySettingsPane(store: store) } label: { Label("Settings", systemImage: "gearshape") }
+                        ForEach(TodayItem.allCases.filter { $0 != .today }) { item in
+                            Button(item.title, systemImage: item.systemImage) { onShow(item) }
+                        }
                     } label: { Label("More", systemImage: "list.bullet") }
                 }
             }
             .task(id: store.revision) { await store.loadToday() }
+    }
+}
+
+struct PhoneTodayPage: View {
+    let item: TodayItem
+    let store: TodoHubStore
+    let onOpenTodo: (String) -> Void
+    let onOpenDay: (String, String) -> Void
+
+    var body: some View {
+        switch item {
+        case .today: EmptyView()
+        case .reminders: PhoneReminders(store: store)
+        case .people: PhonePeople(store: store)
+        case .weekly: WeeklyView(store: store, onOpenTodo: onOpenTodo, onOpenDay: onOpenDay)
+        case .settings: TodaySettingsPane(store: store)
+        }
     }
 }
 

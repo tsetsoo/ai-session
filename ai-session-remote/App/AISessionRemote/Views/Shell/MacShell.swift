@@ -114,6 +114,18 @@ struct MacShell: View {
         #endif
     }
 
+    private func openTodayConversation(_ todoID: String, key: String? = nil) {
+        guard model.appMode == .today, store.todos.contains(where: { $0.id == todoID }) else { return }
+        model.todayItem = .today
+        if let key {
+            model.selectedConversationID = key
+        } else if model.todayTodoID != todoID {
+            model.selectedConversationID = store.conversationToOpen(forTodo: todoID)
+        }
+        model.selectedTodoID = todoID
+        model.requestTerminalFocus(todoID: todoID)
+    }
+
     /// A day from Weekly: back to Sessions, the project's page, that day of its Updates open.
     private func openUpdateDay(_ projectId: String, _ day: String) {
         model.updateDayRequest = .init(projectId: projectId, day: day)
@@ -125,62 +137,14 @@ struct MacShell: View {
     @AppStorage(DockBadge.enabledKey) private var dockBadgeEnabled = true
 
     var body: some View {
-        @Bindable var model = model
         NavigationSplitView {
-            VStack(spacing: 0) {
-                ModeSwitch(mode: $model.appMode)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                if model.appMode == .automation {
-                    AutomationSidebar()
-                } else if model.appMode == .today {
-                    TodaySidebar()
-                } else {
-                    SidebarView(selection: $model.sidebarSelection, openSettings: {
-                        settings = SettingsRequest(initial: nil)
-                    }, addProject: addProject)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 232, max: 320)
+            workspaceSidebar
+                .navigationSplitViewColumnWidth(min: 200, ideal: 232, max: 320)
         } content: {
-            Group {
-                if model.appMode == .automation {
-                    AutomationListColumn(onOpenTodo: openTodoFromAutomation)
-                } else if model.appMode == .today {
-                    if model.isConfigured {
-                        TodayListColumn(onOpenTodo: openTodoFromAutomation) { conversation in
-                            guard let todo = store.todos.first(where: { $0.id == conversation.todoId }) else { return }
-                            showConversation(for: todo, conversation: conversation)
-                        }
-                    } else {
-                        notConfigured
-                    }
-                } else {
-                    contentColumn
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 300, ideal: 352, max: 520)
+            workspaceList
+                .navigationSplitViewColumnWidth(min: 300, ideal: 352, max: 520)
         } detail: {
-            // Its own view, so choosing a conversation does not rebuild the list column. It
-            // stays mounted under Automation, so live terminals aren't torn down.
-            ZStack {
-                ShellDetail(frameRequest: $frameRequest, toolbarRequest: $toolbarRequest, computerPage: computerPage, onOpen: { open($0) })
-                    .opacity(model.appMode == .sessions ? 1 : 0)
-                    .allowsHitTesting(model.appMode == .sessions)
-                    .accessibilityHidden(model.appMode != .sessions)
-                if model.appMode == .automation {
-                    NavigationStack {
-                        AutomationDetailColumn(onOpenTodo: openTodoFromAutomation)
-                    }
-                    .background(.background)
-                }
-                if model.appMode == .today {
-                    NavigationStack {
-                        TodayDetailColumn(onOpenTodo: openTodoFromAutomation, onOpenDay: openUpdateDay)
-                    }
-                    .background(.background)
-                }
-            }
+            workspaceDetail
         }
         .tint(DS.accent)
         .environment(\.openAppSettings) { settings = SettingsRequest(initial: $0) }
@@ -258,6 +222,7 @@ struct MacShell: View {
             DockBadge.apply(input)
         }
         .onChange(of: model.sidebarSelection) { _, item in
+            guard model.appMode == .sessions else { return }
             query = ""
             if computerPage == nil { selectedComputerPage = nil }
             model.shells.selectedID = nil
@@ -268,7 +233,7 @@ struct MacShell: View {
                 model.selectedConversationID = nil
             }
         }
-        .onChange(of: model.selectedTodoID) { _, id in
+        .onChange(of: model.sessionsTodoID) { _, id in
             if id != nil { model.shells.selectedID = nil }
         }
         .onAppear(perform: applyInitialSelection)
@@ -293,6 +258,64 @@ struct MacShell: View {
         .task(id: model.automaticLivenessID(hostIDs: hosts.map(\.id))) {
             let scope: AppModel.LivenessScope = model.relistRequests == 0 ? .full : .stale
             await model.refreshLiveness(hosts: hosts, scope: scope)
+        }
+    }
+
+    private var workspaceSidebar: some View {
+        @Bindable var model = model
+        return VStack(spacing: 0) {
+            WorkspaceNavigation()
+            Divider()
+            switch model.appMode {
+            case .automation:
+                AutomationSidebar()
+            case .today:
+                TodaySidebar()
+            case .sessions:
+                SidebarView(selection: $model.sidebarSelection, openSettings: {
+                    settings = SettingsRequest(initial: nil)
+                }, addProject: addProject)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var workspaceList: some View {
+        switch model.appMode {
+        case .automation:
+            AutomationListColumn(onOpenTodo: openTodoFromAutomation)
+        case .today:
+            if model.isConfigured {
+                TodayListColumn(onOpenTodo: { openTodayConversation($0) }) { conversation in
+                    openTodayConversation(conversation.todoId, key: conversation.listKey)
+                }
+            } else {
+                notConfigured
+            }
+        case .sessions:
+            contentColumn
+        }
+    }
+
+    private var workspaceDetail: some View {
+        ZStack {
+            // Both workspaces use the same mounted conversation column and terminal pool.
+            ShellDetail(frameRequest: $frameRequest, toolbarRequest: $toolbarRequest, computerPage: computerPage)
+                .opacity(showsShellDetail ? 1 : 0)
+                .allowsHitTesting(showsShellDetail)
+                .accessibilityHidden(!showsShellDetail)
+            if model.appMode == .automation {
+                NavigationStack {
+                    AutomationDetailColumn(onOpenTodo: openTodoFromAutomation)
+                }
+                .background(.background)
+            }
+            if model.appMode == .today, !model.showsTodayConversation {
+                NavigationStack {
+                    TodayDetailColumn(onOpenTodo: openTodoFromAutomation, onOpenDay: openUpdateDay)
+                }
+                .background(.background)
+            }
         }
     }
 
@@ -431,17 +454,18 @@ struct MacShell: View {
 
     /// For the Conversation menu; none while one of the shell's sheets is up.
     private var shellCommands: ShellCommands? {
-        guard model.appMode == .sessions, settings == nil, !showingAdd, !showingNewFromConversation, linkTarget == nil else { return nil }
+        guard model.appMode != .automation, settings == nil, !showingAdd,
+              !showingNewFromConversation, linkTarget == nil else { return nil }
         let canAdd = model.isConfigured && !store.isOffline
+        let shortcuts = model.appMode == .sessions ? Self.shortcutList(for: sidebarItem, board: model.board) : []
         return ShellCommands(
             goTo: { showingPalette = true },
-            conversationTitles: Self.shortcutList(for: sidebarItem, board: model.board).prefix(9).map { c in
+            conversationTitles: shortcuts.prefix(9).map { c in
                 let title = store.todos.first { $0.id == c.todoId }?.title ?? "Conversation"
                 return RowText.conversationTitle(todoTitle: title, label: c.label)
             },
             openConversation: { n in
-                let list = Self.shortcutList(for: sidebarItem, board: model.board)
-                guard let conversation = model.board.conversation(atShortcut: n, in: list),
+                guard let conversation = model.board.conversation(atShortcut: n, in: shortcuts),
                       let todo = store.todos.first(where: { $0.id == conversation.todoId }) else { return }
                 showingPalette = false
                 go(to: todo, conversation: conversation)
@@ -467,8 +491,13 @@ struct MacShell: View {
         )
     }
 
+    private var showsShellDetail: Bool { model.appMode == .sessions || model.showsTodayConversation }
+
     private var destination: ShellDestination {
-        ShellDestination.resolve(sidebar: model.sidebarSelection, page: computerPage,
+        if model.appMode != .sessions {
+            return .conversation(model.showsTodayConversation ? model.selectedTodoID : nil)
+        }
+        return ShellDestination.resolve(sidebar: model.sidebarSelection, page: computerPage,
                                  shellID: model.shells.selectedID, todoID: model.selectedTodoID)
     }
 
@@ -519,6 +548,7 @@ struct MacShell: View {
             #endif
             go(to: todo)
         case let .project(project):
+            model.appMode = .sessions
             model.sidebarSelection = .project(project.id)
             model.selectedProjectID = project.id
         case .computers:
@@ -546,6 +576,7 @@ struct MacShell: View {
     /// ⌘K and ⌘1–⌘9: show the todo in a list that has it, select it and start (or resume)
     /// `conversation`, or its most urgent one, like ⏎. A popped-out one comes forward instead.
     private func go(to todo: Todo, conversation: Conversation? = nil) {
+        model.appMode = .sessions
         model.sidebarSelection = Self.sidebarTarget(showing: todo, conversation: conversation, from: sidebarItem,
                                                     board: model.board)
         open(todo, conversation: conversation)
@@ -741,7 +772,6 @@ private struct ShellDetail: View {
     @Binding var frameRequest: FrameRequest?
     @Binding var toolbarRequest: ConversationToolbarRequest?
     let computerPage: ComputerPage?
-    let onOpen: (Todo) -> Void
 
     @Environment(AppModel.self) private var model
     @Query(sort: \HostEntity.displayName) private var hosts: [HostEntity]
@@ -750,7 +780,7 @@ private struct ShellDetail: View {
 
     private var destination: ShellDestination {
         ShellDestination.resolve(sidebar: model.sidebarSelection, page: computerPage,
-                                 shellID: model.shells.selectedID, todoID: model.selectedTodoID)
+                                 shellID: model.shells.selectedID, todoID: model.sessionsTodoID)
     }
 
     var body: some View {
@@ -761,30 +791,41 @@ private struct ShellDetail: View {
 
     private var detailStack: some View {
         ZStack {
-            ConversationColumn(request: $frameRequest, toolbarRequest: $toolbarRequest, showsConversation: destination.showsConversation)
-            switch destination {
-            case let .shell(id):
-                if let shell = model.shells.shells.first(where: { $0.id == id }) {
-                    shellDetail(shell)
-                }
-            case let .computerPage(page):
-                if case let .computer(id) = model.sidebarSelection,
-                   let computer = store.computers.first(where: { $0.id == id }) {
-                    let host = HostLookup.host(for: computer, in: hosts)
-                    NavigationStack {
-                        page.destination(computer: computer, host: host)
-                    }
-                    .id("\(id)|\(page.rawValue)")
-                }
-            case .conversation(nil):
-                ContentUnavailableView {
-                    Label("Select a conversation", systemImage: "bubble.left.and.bubble.right")
-                } description: {
-                    Text("⌘K to jump · ⌘N new todo")
-                }
-            case .conversation:
-                EmptyView()
+            ConversationColumn(
+                request: $frameRequest, toolbarRequest: $toolbarRequest,
+                showsConversation: model.showsTodayConversation || (model.appMode == .sessions && destination.showsConversation)
+            )
+            sessionPage
+                .opacity(model.appMode == .sessions ? 1 : 0)
+                .allowsHitTesting(model.appMode == .sessions)
+                .accessibilityHidden(model.appMode != .sessions)
+        }
+    }
+
+    @ViewBuilder
+    private var sessionPage: some View {
+        switch destination {
+        case let .shell(id):
+            if let shell = model.shells.shells.first(where: { $0.id == id }) {
+                shellDetail(shell)
             }
+        case let .computerPage(page):
+            if case let .computer(id) = model.sidebarSelection,
+               let computer = store.computers.first(where: { $0.id == id }) {
+                let host = HostLookup.host(for: computer, in: hosts)
+                NavigationStack {
+                    page.destination(computer: computer, host: host)
+                }
+                .id("\(id)|\(page.rawValue)")
+            }
+        case .conversation(nil):
+            ContentUnavailableView {
+                Label("Select a conversation", systemImage: "bubble.left.and.bubble.right")
+            } description: {
+                Text("⌘K to jump · ⌘N new todo")
+            }
+        case .conversation:
+            EmptyView()
         }
     }
 
@@ -831,9 +872,7 @@ private struct ConversationColumn: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var frontmostID: String? {
-        // In Automation the conversation pane is hidden: nothing in it is frontmost, so its
-        // terminal gives up keyboard focus and its title and toolbar step aside.
-        guard showsConversation, model.appMode == .sessions else { return nil }
+        guard showsConversation else { return nil }
         return model.selectedTodoID
     }
 
@@ -847,7 +886,7 @@ private struct ConversationColumn: View {
                         attachImmediately: true
                     ) {
                         shown.removeAll { $0 == id }
-                        if model.selectedTodoID == id { model.selectedTodoID = nil }
+                        model.clearConversationSelection(forTodo: id)
                     }
                     .environment(\.toggleWorkersPanel, { send(.workers, for: id) })
                     .environment(\.toggleBrowserPanel, {
@@ -861,7 +900,7 @@ private struct ConversationColumn: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            if let pendingID, pendingID == model.selectedTodoID, showsConversation, !shown.contains(pendingID) {
+            if let pendingID, pendingID == frontmostID, !shown.contains(pendingID) {
                 // The same blank the frame shows while a selection settles.
                 Color.clear.modifier(OnTerminalBackground())
                     .allowsHitTesting(false)
@@ -880,9 +919,9 @@ private struct ConversationColumn: View {
             browserDestination: terminalState?.todoID == frontmostID ? terminalState?.browserDestination : nil
         ))
         .toolbar {
-            if model.appMode == .sessions { columnToolbar }
+            if frontmostID != nil { columnToolbar }
         }
-        .onChange(of: model.selectedTodoID, initial: true) { _, id in syncSelection(id) }
+        .onChange(of: frontmostID, initial: true) { _, id in syncSelection(id) }
         #if DEBUG
         // Screenshots: `-uiDemoPanel workers|memories` opens the side column.
         .onAppear {
@@ -926,6 +965,7 @@ private struct ConversationColumn: View {
             let kept = shown.filter { alive.contains($0) }
             if kept != shown { shown = kept }
             if let pendingID, !alive.contains(pendingID) { self.pendingID = nil }
+            if let id = model.todayTodoID, !alive.contains(id) { model.clearConversationSelection(forTodo: id) }
         }
         .task(id: pendingID) {
             guard let pendingID else { return }
@@ -939,7 +979,7 @@ private struct ConversationColumn: View {
     /// The column owns the window title: each mounted frame would otherwise publish its own.
     @ViewBuilder
     private var windowTitle: some View {
-        if showsConversation, model.appMode == .sessions, let id = model.selectedTodoID,
+        if let id = frontmostID,
            let todo = model.store.todos.first(where: { $0.id == id }) {
             Color.clear
                 .frame(width: 0, height: 0)
@@ -959,7 +999,7 @@ private struct ConversationColumn: View {
     /// selection change inserted a second copy of an item already in the bar.
     @ToolbarContentBuilder
     private var columnToolbar: some ToolbarContent {
-        if showsConversation, let id = model.selectedTodoID,
+        if let id = frontmostID,
            let todo = model.store.todos.first(where: { $0.id == id }) {
             let ids = ConversationToolbar.columnItemIDs(todoID: id)
             let state = terminalState?.todoID == id ? terminalState : nil
@@ -1129,7 +1169,7 @@ private struct ConversationColumn: View {
     /// The conversation runs on this Mac: its terminal is a local PTY, cheap to keep attached.
     private func isLocal(_ id: String) -> Bool {
         #if os(macOS)
-        guard let computer = model.store.displayed(forTodo: id, selectedKey: model.selectedConversationID)?.computer,
+        guard let computer = model.store.displayed(forTodo: id, selectedKey: model.conversationKey(forTodo: id))?.computer,
               let host = HostLookup.host(for: computer, in: hosts) else { return false }
         return ThisMac.matches(hostname: host.hostname, username: host.username)
         #else
@@ -1391,7 +1431,9 @@ struct ConversationDetail: View {
         .id(todo.id)
         .safeAreaInset(edge: .top, spacing: 0) {
             if isFrontmost, !poppedOut {
-                ConversationFocusStrip(todo: todo, store: model.store, onToday: model.openToday)
+                ConversationFocusStrip(todo: todo, store: model.store,
+                                       showsTodayButton: !model.showsTodayConversation || isWindow,
+                                       onToday: model.openToday)
             }
         }
         .onChange(of: todo.id, initial: true) { _, id in
@@ -1450,7 +1492,7 @@ struct ConversationDetail: View {
     /// Closes the pop-out window; this frame then attaches again under the same rules.
     private func bringBack() {
         dismissWindow(id: ConversationWindow.id, value: todo.id)
-        model.poppedOut.remove(todo.id)
+        model.closeConversationWindow(forTodo: todo.id)
     }
     #else
     private var popOutAction: (() -> Void)? { nil }
@@ -1488,7 +1530,7 @@ struct ConversationWindow: View {
         .tint(DS.accent)
         // Also when the window comes back through state restoration.
         .onAppear { if let todoID { model.poppedOut.insert(todoID) } }
-        .onDisappear { if let todoID { model.poppedOut.remove(todoID) } }
+        .onDisappear { if let todoID { model.closeConversationWindow(forTodo: todoID) } }
         // Restored without the main window, nothing else would sync the todos.
         .task { await model.startSync() }
     }

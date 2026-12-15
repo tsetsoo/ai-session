@@ -11,6 +11,55 @@ final class ShellWorkspaceTests: XCTestCase {
         return defaults
     }
 
+    func testTodayKeepsItsConversationAndPreservesTheSessionsSelection() {
+        let model = AppModel(store: TodoHubStore(cache: TodoHubStore.scratchCache()), demo: false)
+        model.sidebarSelection = .review
+        model.selectedTodoID = "review-todo"
+        model.selectedConversationID = "review-conversation"
+
+        model.openToday()
+        model.selectedTodoID = "focus-todo"
+        model.selectedConversationID = "focus-conversation"
+        XCTAssertTrue(model.showsTodayConversation)
+        XCTAssertEqual(model.conversationKey(forTodo: "review-todo"), "review-conversation")
+
+        model.todayItem = .reminders
+        XCTAssertFalse(model.showsTodayConversation)
+        model.appMode = .sessions
+        XCTAssertEqual(model.sidebarSelection, .review)
+        XCTAssertEqual(model.selectedTodoID, "review-todo")
+        XCTAssertEqual(model.selectedConversationID, "review-conversation")
+
+        model.openToday()
+        XCTAssertTrue(model.showsTodayConversation)
+        XCTAssertEqual(model.selectedTodoID, "focus-todo")
+        XCTAssertEqual(model.selectedConversationID, "focus-conversation")
+
+        model.clearConversationSelection(forTodo: "focus-todo")
+        XCTAssertFalse(model.showsTodayConversation)
+        model.appMode = .sessions
+        XCTAssertEqual(model.selectedTodoID, "review-todo")
+    }
+
+    func testPopOutSelectionDoesNotReplaceEitherWorkspaceConversation() {
+        let model = AppModel(store: TodoHubStore(cache: TodoHubStore.scratchCache()), demo: false)
+        model.selectedTodoID = "review-todo"
+        model.selectedConversationID = "review-conversation"
+        model.openToday()
+        model.selectedTodoID = "focus-todo"
+        model.selectedConversationID = "focus-conversation"
+
+        model.poppedOut.insert("window-todo")
+        model.selectConversation("window-conversation", forTodo: "window-todo")
+        XCTAssertEqual(model.conversationKey(forTodo: "window-todo"), "window-conversation")
+        XCTAssertEqual(model.selectedConversationID, "focus-conversation")
+        model.appMode = .sessions
+        XCTAssertEqual(model.selectedConversationID, "review-conversation")
+
+        model.closeConversationWindow(forTodo: "window-todo")
+        XCTAssertNil(model.conversationKey(forTodo: "window-todo"))
+    }
+
     func testComputerPageSelectionTracksTheDetailWhenSwitchingToAShellAndBack() {
         let shellID = UUID()
         for page in [ComputerPage.otherSessions, .onThisComputer] {

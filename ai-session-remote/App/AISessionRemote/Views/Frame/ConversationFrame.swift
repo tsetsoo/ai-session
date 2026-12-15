@@ -1096,11 +1096,11 @@ struct ConversationFrame: View {
 
     /// Live status; nil (no pill) when the todo has never had a conversation.
     private var displayStatus: ConversationDisplayStatus? {
-        ConversationToolbar.displayStatus(todo: todo, store: store, selectedKey: appModel?.selectedConversationID)
+        ConversationToolbar.displayStatus(todo: todo, store: store, selectedKey: appModel?.conversationKey(forTodo: todo.id))
     }
 
     private func meta(includeFolder: Bool) -> String {
-        Self.subtitle(todo: todo, store: store, includeFolder: includeFolder, selectedKey: appModel?.selectedConversationID)
+        Self.subtitle(todo: todo, store: store, includeFolder: includeFolder, selectedKey: appModel?.conversationKey(forTodo: todo.id))
     }
 
     /// Computer and folder from the displayed conversation or its project. The folder is middle-truncated. The tool is the band, not this line.
@@ -1189,7 +1189,7 @@ struct ConversationFrame: View {
         return ConversationSwitcherModel.frameConversation(
             pinned: pinned,
             displayed: pinnedConversationKey == nil
-                ? store.displayed(forTodo: todo.id, selectedKey: appModel?.selectedConversationID) : nil,
+                ? store.displayed(forTodo: todo.id, selectedKey: appModel?.conversationKey(forTodo: todo.id)) : nil,
             ready: readyConversation?.conversation
         )
     }
@@ -1690,7 +1690,7 @@ struct ConversationFrame: View {
         } else {
             duplicateLaunch = nil
         }
-        appModel?.selectedConversationID = ready.listKey
+        appModel?.selectConversation(ready.listKey, forTodo: todo.id)
         loader.show(ready)
     }
 

@@ -31,7 +31,7 @@ struct TodoConversationScreen: View {
     @Environment(AppModel.self) private var appModel: AppModel?
 
     private var shown: Conversation? {
-        store.displayed(forTodo: todo.id, selectedKey: appModel?.selectedConversationID)
+        store.displayed(forTodo: todo.id, selectedKey: appModel?.conversationKey(forTodo: todo.id))
     }
     /// Popped out into its own window: this frame holds no terminal and ignores requests.
     let isSuspended: Bool
@@ -85,7 +85,7 @@ struct TodoConversationScreen: View {
                     conversations: todoConversations,
                     selectedKey: shown?.listKey,
                     sideBySide: $sideBySide,
-                    onSelect: { appModel?.selectedConversationID = $0.listKey },
+                    onSelect: { appModel?.selectConversation($0.listKey, forTodo: todo.id) },
                     onContinue: askToContinue,
                     onReopenClosed: reopenClosed,
                     failed: ConversationSwitcherModel.failedAttempts(
@@ -195,7 +195,7 @@ struct TodoConversationScreen: View {
     private func continueWith(_ chosen: Conversation) {
         continuing = nil
         sideBySide = false
-        appModel?.selectedConversationID = chosen.listKey
+        appModel?.selectConversation(chosen.listKey, forTodo: todo.id)
         let hosts = self.hosts
         Task {
             do {

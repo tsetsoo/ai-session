@@ -3,7 +3,7 @@ import AISessionCore
 import SwiftData
 import SwiftUI
 
-/// The iPhone app opens on Today. Conversations is badged with the Needs-you count.
+/// The iPhone app opens on Today. Sessions is badged with the Needs-you count.
 /// Each tab is its own navigation stack with a large title and ⚙ for Settings; opening a todo
 /// pushes its conversation full screen, without the tab bar. Opening never starts the agent: a
 /// running conversation attaches, anything else shows Start / Resume.
@@ -20,13 +20,14 @@ struct PhoneShell: View {
         /// pushed again after an iPad shell swap. It attaches only if the conversation runs,
         /// like a selection on the Mac.
         case todo(String)
+        case todayPage(TodayItem)
         case computer(String)
         case project(String)
 
         var todoID: String? {
             switch self {
             case let .todo(id): id
-            case .computer, .project: nil
+            case .computer, .project, .todayPage: nil
             }
         }
     }
@@ -44,7 +45,7 @@ struct PhoneShell: View {
     @State private var conversationsPath: [Route] = []
     @State private var projectsPath: [Route] = []
     @State private var computersPath: [Route] = []
-    @State private var todayNavigationID = UUID()
+    @State private var todayPath: [Route] = []
     /// Unused (Automation pushes views, not routes); keeps `currentPath` total.
     @State private var automationPath: [Route] = []
     @AppStorage("showScheduledTodos") private var showScheduled = true
@@ -89,7 +90,8 @@ struct PhoneShell: View {
             case .conversations: _conversationsPath = State(initialValue: [.todo(todoID)])
             case .projects: _projectsPath = State(initialValue: [.todo(todoID)])
             case .computers: _computersPath = State(initialValue: [.todo(todoID)])
-            case .automation, .today: break
+            case .today: _todayPath = State(initialValue: [.todo(todoID)])
+            case .automation: break
             }
         }
         #endif
@@ -99,29 +101,29 @@ struct PhoneShell: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack {
+            NavigationStack(path: $todayPath) {
                 Group {
                     if isConfigured {
-                        PhoneTodayRoot(store: store, onOpenTodo: openTodoFromAutomation, onOpenConversation: { conversation in
-                            showConversation(for: conversation.todoId, key: conversation.listKey)
-                        }, onOpenDay: openUpdateDay)
+                        PhoneTodayRoot(store: store, onOpenTodo: { openTodayConversation($0) }, onOpenConversation: { conversation in
+                            openTodayConversation(conversation.todoId, key: conversation.listKey)
+                        }, onShow: { todayPath.append(.todayPage($0)) })
                     } else {
                         notConfigured
                     }
                 }
                 .phoneTab("Today", openSettings: openSettings)
+                .navigationDestination(for: Route.self) { destination($0, path: $todayPath, in: .today) }
             }
-            .id(todayNavigationID)
             .tabItem { Label("Today", systemImage: "sun.max") }
             .badge(store.dueReminderCount)
             .tag(Tab.today)
 
             NavigationStack(path: $conversationsPath) {
                 conversationsRoot
-                    .phoneTab("Conversations", openSettings: openSettings)
+                    .phoneTab("Sessions", openSettings: openSettings)
                     .navigationDestination(for: Route.self) { destination($0, path: $conversationsPath, in: .conversations) }
             }
-            .tabItem { Label("Conversations", systemImage: "bubble.left.and.bubble.right") }
+            .tabItem { Label("Sessions", systemImage: "bubble.left.and.bubble.right") }
             .badge(filterCounts.first ?? 0)
             .tag(Tab.conversations)
 
@@ -171,10 +173,12 @@ struct PhoneShell: View {
                 tab = .automation
                 model.appMode = .sessions
             } else if mode == .today {
-                todayNavigationID = UUID()
                 tab = .today
-                model.appMode = .sessions
             }
+        }
+        .onChange(of: model.todayNavigationRequest) { _, _ in
+            todayPath = []
+            tab = .today
         }
         .environment(\.openAppSettings) { openSettings($0) }
         .sheet(item: $settings) { request in
@@ -192,6 +196,7 @@ struct PhoneShell: View {
         .onAppear {
             applyDefaultFilter()
             reopenSelection()
+            syncWorkspaceSelection()
             #if DEBUG
             // `-uiDemoAdd` opens the New Todo sheet.
             if DemoFixtures.isEnabled, ProcessInfo.processInfo.arguments.contains("-uiDemoAdd") {
@@ -202,9 +207,12 @@ struct PhoneShell: View {
             }
             #endif
         }
-        .onChange(of: tab) { _, _ in applyDefaultFilter() }
+        .onChange(of: tab) { _, _ in
+            applyDefaultFilter()
+            syncWorkspaceSelection()
+        }
         .onChange(of: filterCounts) { _, _ in applyDefaultFilter() }
-        .onChange(of: openTodoID) { _, id in model.selectedTodoID = id }
+        .onChange(of: openTodoID) { _, _ in syncWorkspaceSelection() }
         // A tapped "needs you" notification (routed by AppModel).
         .onChange(of: model.pendingOpenTodoID, initial: true) { _, todoID in
             guard let todoID else { return }
@@ -337,6 +345,9 @@ struct PhoneShell: View {
             } else {
                 ContentUnavailableView("Todo Not Found", systemImage: "checklist")
             }
+        case let .todayPage(item):
+            PhoneTodayPage(item: item, store: store, onOpenTodo: { openTodayConversation($0) },
+                           onOpenDay: openUpdateDay)
         case let .computer(id):
             if let computer = store.computers.first(where: { $0.id == id }) {
                 ComputerDetailView(computer: computer) { path.wrappedValue.append(.todo($0.id)) }
@@ -357,13 +368,25 @@ struct PhoneShell: View {
 
     /// A todo linked from Automation: shown on the Todos tab.
     private func openTodoFromAutomation(_ todoID: String) {
+        model.appMode = .sessions
+        model.selectedTodoID = todoID
         model.selectedConversationID = store.conversationToOpen(forTodo: todoID)
         tab = .todos
         todosPath = [.todo(todoID)]
     }
 
+    private func openTodayConversation(_ todoID: String, key: String? = nil) {
+        model.appMode = .today
+        model.selectedTodoID = todoID
+        model.todayItem = .today
+        model.selectedConversationID = key ?? store.conversationToOpen(forTodo: todoID)
+        todayPath.append(.todo(todoID))
+    }
+
     /// Shows the selected conversation on the Conversations tab without starting an agent.
     private func showConversation(for todoID: String, key: String?) {
+        model.appMode = .sessions
+        model.selectedTodoID = todoID
         model.selectedConversationID = key
         tab = .conversations
         conversationsPath = [.todo(todoID)]
@@ -379,7 +402,8 @@ struct PhoneShell: View {
         case .conversations: $conversationsPath
         case .projects: $projectsPath
         case .computers: $computersPath
-        case .automation, .today: $automationPath
+        case .today: $todayPath
+        case .automation: $automationPath
         }
     }
 
@@ -388,11 +412,28 @@ struct PhoneShell: View {
         currentPath.wrappedValue.last?.todoID
     }
 
+    private func syncWorkspaceSelection() {
+        let showsToday = tab == .today
+        if showsToday { model.appMode = .today }
+        else if model.appMode == .today { model.appMode = .sessions }
+        if let id = openTodoID {
+            if model.selectedTodoID != id,
+               !store.conversations(forTodo: id).contains(where: { $0.listKey == model.selectedConversationID }) {
+                model.selectedConversationID = store.conversationToOpen(forTodo: id)
+            }
+            model.selectedTodoID = id
+        } else {
+            model.selectedTodoID = nil
+        }
+    }
+
     /// After an iPad shell swap (regular → compact width), the conversation the Mac layout had
     /// selected is pushed again. It never starts one: it attaches only if it already runs.
     private func reopenSelection() {
         guard let id = model.selectedTodoID, store.todos.contains(where: { $0.id == id }) else { return }
-        let paths = todosPath + conversationsPath + projectsPath + computersPath
+        if model.appMode == .today { tab = .today }
+        else if tab == .today, todayPath.isEmpty { tab = .conversations }
+        let paths = todayPath + todosPath + conversationsPath + projectsPath + computersPath
         guard !paths.contains(where: { $0.todoID == id }) else { return }
         currentPath.wrappedValue.append(.todo(id))
     }

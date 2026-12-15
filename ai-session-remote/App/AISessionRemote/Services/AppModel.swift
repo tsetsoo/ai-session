@@ -203,6 +203,7 @@ final class AppModel {
     /// Today mode: which list, and the reminder or person in the big pane ("new" for a form).
     var todayItem: TodayItem = .today
     var todaySelection: String?
+    private(set) var todayNavigationRequest = 0
     /// Automation → Watchers: the issue in the big pane.
     var automationWatchIssue: String?
     /// The job form's draft and what it started from; dirty when they differ.
@@ -226,9 +227,71 @@ final class AppModel {
     }
 
     var jobDraftIsDirty: Bool { jobDraft.map { $0.isDirty(comparedTo: jobDraftOriginal ?? JobDraft()) } ?? false }
-    var selectedTodoID: String?
-    /// The conversation row that is selected. Opening a todo sets this to its most urgent conversation.
-    var selectedConversationID: String?
+    private(set) var sessionsTodoID: String?
+    private var sessionsConversationID: String?
+    var todayTodoID: String?
+    private var todayConversationID: String?
+    private var popOutConversationIDs: [String: String] = [:]
+
+    /// Today and Sessions share the conversation column and keep independent selections.
+    var selectedTodoID: String? {
+        get { appMode == .today ? todayTodoID : sessionsTodoID }
+        set {
+            if appMode == .today { todayTodoID = newValue }
+            else { sessionsTodoID = newValue }
+        }
+    }
+
+    var selectedConversationID: String? {
+        get { appMode == .today ? todayConversationID : sessionsConversationID }
+        set {
+            if appMode == .today { todayConversationID = newValue }
+            else { sessionsConversationID = newValue }
+        }
+    }
+
+    func conversationKey(forTodo id: String) -> String? {
+        if appMode == .today, todayTodoID == id { return todayConversationID }
+        if sessionsTodoID == id { return sessionsConversationID }
+        if todayTodoID == id { return todayConversationID }
+        if let key = popOutConversationIDs[id] { return key }
+        guard let key = selectedConversationID,
+              store.conversations(forTodo: id).contains(where: { $0.listKey == key }) else { return nil }
+        return key
+    }
+
+    func selectConversation(_ key: String, forTodo id: String) {
+        if id == selectedTodoID {
+            selectedConversationID = key
+        } else if id == todayTodoID {
+            todayConversationID = key
+        } else if id == sessionsTodoID {
+            sessionsConversationID = key
+        } else if poppedOut.contains(id) {
+            popOutConversationIDs[id] = key
+        }
+    }
+
+    func closeConversationWindow(forTodo id: String) {
+        poppedOut.remove(id)
+        popOutConversationIDs.removeValue(forKey: id)
+    }
+
+    var showsTodayConversation: Bool {
+        appMode == .today && todayItem == .today && todayTodoID != nil
+    }
+
+    func clearConversationSelection(forTodo id: String) {
+        popOutConversationIDs.removeValue(forKey: id)
+        if sessionsTodoID == id {
+            sessionsTodoID = nil
+            sessionsConversationID = nil
+        }
+        if todayTodoID == id {
+            todayTodoID = nil
+            todayConversationID = nil
+        }
+    }
     /// The project shown in the detail column while the sidebar is on Projects.
     var selectedProjectID: String?
     var poppedOut: Set<String> = []
@@ -250,7 +313,7 @@ final class AppModel {
     }
 
     /// Whether a terminal may take keyboard focus by itself now.
-    var allowsTerminalAutoFocus: Bool { !isPaletteOpen && appMode == .sessions }
+    var allowsTerminalAutoFocus: Bool { !isPaletteOpen && (appMode == .sessions || showsTodayConversation) }
 
     func requestTerminalFocus(todoID: String) {
         terminalFocusRequest = TerminalFocusRequest(todoID: todoID, serial: (terminalFocusRequest?.serial ?? 0) + 1)
@@ -392,7 +455,7 @@ final class AppModel {
         guard !arrivals.isEmpty else { return }
 
         let frontmost = alerts.frontmostTodoID()
-        let shownKey = frontmost.flatMap { store.displayed(forTodo: $0, selectedKey: selectedConversationID)?.listKey }
+        let shownKey = frontmost.flatMap { store.displayed(forTodo: $0, selectedKey: conversationKey(forTodo: $0))?.listKey }
         func isOnScreen(_ conversation: Conversation) -> Bool {
             guard conversation.todoId == frontmost else { return false }
             guard alerts.onScreenPerConversation, let shownKey else { return true }
@@ -489,6 +552,7 @@ final class AppModel {
         if appMode == .today { Task { await store.loadToday() } }
         todayItem = .today
         todaySelection = nil
+        todayNavigationRequest += 1
         appMode = .today
     }
 
@@ -708,14 +772,14 @@ final class AppModel {
     /// Lists the computer of the todo's displayed conversation, the one `attachReadiness`
     /// judges, or every computer when it has none.
     func refreshLiveness(forTodo id: String, hosts: [HostEntity]) async {
-        let computerID = store.displayed(forTodo: id, selectedKey: selectedConversationID)?.computer.id
+        let computerID = store.displayed(forTodo: id, selectedKey: conversationKey(forTodo: id))?.computer.id
         await refreshLiveness(hosts: hosts, scope: computerID.map(LivenessScope.computer) ?? .full)
     }
 
     /// Whether the Mac's selection may attach to this todo's conversation. Attaching runs
     /// `ai-todo-open`, which recreates a dead tmux session, so it needs the session seen alive.
     func attachReadiness(forTodo id: String) -> AttachReadiness {
-        guard let conversation = store.displayed(forTodo: id, selectedKey: selectedConversationID),
+        guard let conversation = store.displayed(forTodo: id, selectedKey: conversationKey(forTodo: id)),
               let status = board.status(forTodo: id), status != .closed else { return .closed }
         let computerID = conversation.computer.id
         let refreshable = store.computers.contains { $0.id == computerID }

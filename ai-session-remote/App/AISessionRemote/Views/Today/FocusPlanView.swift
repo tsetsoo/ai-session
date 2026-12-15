@@ -17,7 +17,9 @@ struct FocusPlanSection: View {
                     Text("Choose a todo and give it an outcome for today.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(plan.entries.filter { !$0.deferred }) { entry in
+                let featured = featuredEntry(in: plan)
+                if let featured { row(featured, in: plan, featured: true) }
+                ForEach(plan.entries.filter { !$0.deferred && $0.id != featured?.id }) { entry in
                     row(entry, in: plan)
                 }
                 let deferred = plan.entries.filter(\.deferred)
@@ -85,30 +87,44 @@ struct FocusPlanSection: View {
         }
     }
 
-    private func row(_ entry: FocusEntry, in plan: FocusPlan) -> some View {
+    private func featuredEntry(in plan: FocusPlan) -> FocusEntry? {
+        guard !plan.closed else { return nil }
+        let available = plan.entries.filter { entry in
+            !entry.done && !entry.deferred && store.todos.contains { $0.id == entry.todoId }
+        }
+        return available.first { $0.id == plan.activeTodoId }
+            ?? available.first { $0.id == plan.mainTodoId }
+            ?? available.first
+    }
+
+    private func row(_ entry: FocusEntry, in plan: FocusPlan, featured: Bool = false) -> some View {
         let todo = store.todos.first { $0.id == entry.todoId }
         return HStack(alignment: .top) {
-            Button {
-                open(entry, in: plan)
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.outcome)
-                        .fontWeight(plan.mainTodoId == entry.todoId ? .semibold : .regular)
-                    Text(todo?.title ?? "Todo unavailable")
-                        .foregroundStyle(.secondary)
-                    if !entry.nextAction.isEmpty {
-                        Text(entry.nextAction).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                if featured {
+                    outcomeLabel(entry, title: todo?.title, plan: plan, featured: true)
+                    Button {
+                        open(entry, in: plan)
+                    } label: {
+                        Label(plan.activeTodoId == entry.id ? "Resume Session" : "Open Session",
+                              systemImage: "arrow.up.right")
                     }
-                    Text(rowStatus(entry, plan: plan))
-                        .foregroundStyle(.secondary)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                } else {
+                    Button {
+                        open(entry, in: plan)
+                    } label: {
+                        outcomeLabel(entry, title: todo?.title, plan: plan, featured: false)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(todo == nil)
+                    .accessibilityHint("Opens the conversation")
                 }
-                .font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(todo == nil)
-            .accessibilityHint("Opens the conversation")
+            .frame(maxWidth: .infinity, alignment: .leading)
             Menu {
                 if !plan.closed {
                     Button("Edit Outcome and Next Action") { editing = entry }
@@ -146,6 +162,23 @@ struct FocusPlanSection: View {
             .fixedSize()
         }
         .disabled(store.isSavingFocus)
+    }
+
+    private func outcomeLabel(_ entry: FocusEntry, title: String?, plan: FocusPlan, featured: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if featured {
+                Text(rowStatus(entry, plan: plan)).font(.caption).foregroundStyle(.secondary)
+            }
+            Text(entry.outcome)
+                .font(featured ? .headline : .callout)
+                .fontWeight(plan.mainTodoId == entry.todoId ? .semibold : nil)
+            Text(title ?? "Todo unavailable").foregroundStyle(.secondary)
+            if !entry.nextAction.isEmpty {
+                Text(entry.nextAction).foregroundStyle(.secondary)
+            }
+            if !featured { Text(rowStatus(entry, plan: plan)).foregroundStyle(.secondary) }
+        }
+        .font(.callout)
     }
 
     private func open(_ entry: FocusEntry, in plan: FocusPlan) {
@@ -402,40 +435,51 @@ private struct FocusWrapUp: View {
 struct ConversationFocusStrip: View {
     let todo: Todo
     let store: TodoHubStore
+    let showsTodayButton: Bool
     let onToday: () -> Void
     @State private var editing: FocusEntry?
 
     var body: some View {
         if let plan = store.focusPlan {
-            HStack(spacing: 10) {
+            let canAdd = !todo.completed && !plan.closed
+                && !plan.entries.contains(where: { $0.id == todo.id && !$0.deferred })
+            if showsTodayButton || plan.active != nil || canAdd {
+                strip(plan, canAdd: canAdd)
+            }
+        }
+    }
+
+    private func strip(_ plan: FocusPlan, canAdd: Bool) -> some View {
+        HStack(spacing: 10) {
+            if showsTodayButton {
                 Button(action: onToday) { Label("Today", systemImage: "scope") }
                     .buttonStyle(.borderless)
-                if let active = plan.active {
-                    Text(active.outcome)
-                        .font(.callout)
-                        .lineLimit(1)
-                        .foregroundStyle(active.id == todo.id ? .primary : .secondary)
-                        .help(active.outcome)
-                }
-                Spacer(minLength: 0)
-                if !todo.completed, !plan.closed, !plan.entries.contains(where: { $0.id == todo.id && !$0.deferred }) {
-                    Button {
-                        var entry = plan.entries.first { $0.id == todo.id } ?? FocusEntry(todoId: todo.id)
-                        entry.deferred = false
-                        editing = entry
-                    } label: {
-                        Label("Add to Today", systemImage: "plus.circle").labelStyle(.iconOnly)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Add to Today")
-                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(.bar)
-            .sheet(item: $editing) { entry in
-                FocusEntryEditor(store: store, draft: entry)
+            if let active = plan.active {
+                Text(active.outcome)
+                    .font(.callout)
+                    .lineLimit(1)
+                    .foregroundStyle(active.id == todo.id ? .primary : .secondary)
+                    .help(active.outcome)
             }
+            Spacer(minLength: 0)
+            if canAdd {
+                Button {
+                    var entry = plan.entries.first { $0.id == todo.id } ?? FocusEntry(todoId: todo.id)
+                    entry.deferred = false
+                    editing = entry
+                } label: {
+                    Label("Add to Today", systemImage: "plus.circle").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+                .help("Add to Today")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .sheet(item: $editing) { entry in
+            FocusEntryEditor(store: store, draft: entry)
         }
     }
 }
