@@ -21,7 +21,7 @@ extension Notification.Name {
 /// - Push registered: the todo-server's push is the "needs you" alert; local ones are skipped.
 /// - Otherwise (old server, Mac, registration failed): local alerts while the app runs.
 /// - Both use the identifier `todo-<todoId>` and thread `todoId`, so a newer alert replaces
-///   the older one. See todo-app docs/superpowers/specs/2026-10-17-push-notifications-design.md.
+///   the older one.
 @MainActor
 @Observable
 final class NotificationCenterCoordinator {

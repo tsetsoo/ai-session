@@ -49,3 +49,7 @@ Replace the app from this tree. The older checkout at `programming/ai-session-re
 Each directory was imported with `git subtree`, so file history from the original repos is still here. Those repos (`tsetsoo/todo-app` and `tsetsoo/ai-session-remote`) are deleted: there is nothing to pull from, and this repo is the only home for both.
 
 `origin` is `git@github.com:tsetsoo/ai-session.git` and is the only remote.
+
+## Public repo
+
+This repo is public. Plans, specs and handovers written by agent sessions (`docs/superpowers/`, `docs/handover-*.md`) are git-ignored: keep them local and don't force-add them. In code, tests and commit messages, don't use real machine names, logins, tailnet addresses or project names: use placeholders such as `mac`, `contoso`, `fabrikam`, `Sundial` and `100.64.0.x`.

@@ -34,7 +34,7 @@ systemctl enable --now todo-update.timer
 systemctl status todo.service --no-pager || true
 systemctl list-timers todo-update.timer --no-pager
 
-# Push notifications (optional; see docs/superpowers/specs/2026-10-17-push-notifications-design.md).
+# Push notifications (optional).
 # Not done here: the APNs key is a secret the owner writes by hand. From the Mac, with the
 # key downloaded from the Apple Developer portal (Keys → APNs):
 #   ssh pi@<pi> 'umask 077; cat > /opt/todo/data/apns-key.p8' < AuthKey_<KEYID>.p8

@@ -1,2 +1,7 @@
 .DS_Store
 .superpowers/
+
+# Agent working notes (plans, specs, handovers) stay local: they name machines and projects.
+docs/superpowers/
+**/docs/superpowers/
+**/docs/handover-*.md
