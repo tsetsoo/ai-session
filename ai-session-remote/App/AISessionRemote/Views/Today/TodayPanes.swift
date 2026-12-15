@@ -95,12 +95,14 @@ struct TodaySummaryList: View {
     /// The phone's "Last week's recap" row on Mondays (Sofia); the Mac has Weekly in the sidebar.
     var showsWeeklyRow = false
     var onOpenDay: (String, String) -> Void = { _, _ in }
+    @State private var showOpenConversations = false
     @State private var collapsedProjects: Set<String?> = []
 
     var body: some View {
         let board = model.board
         let todos = Dictionary(store.todos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         List {
+            FocusPlanSection(store: store, onOpenTodo: onOpenTodo)
             attentionSection(board, todos: todos)
             if showsWeeklyRow && WeeklyRecap.isRecapDay(.now) {
                 NavigationLink { WeeklyView(store: store, onOpenTodo: onOpenTodo, onOpenDay: onOpenDay) } label: {
@@ -108,7 +110,8 @@ struct TodaySummaryList: View {
                 }
             }
             if let b = store.briefing {
-                if b.isEmpty && store.reminders.filter(\.isDue).isEmpty && board.open.isEmpty {
+                if b.isEmpty && store.reminders.filter(\.isDue).isEmpty && board.open.isEmpty
+                    && store.focusPlan?.entries.isEmpty != false {
                     Label("Nothing for today.", systemImage: "sun.max").foregroundStyle(.secondary)
                 }
                 let upcoming = b.reminders.filter { !$0.isDue }
@@ -140,7 +143,15 @@ struct TodaySummaryList: View {
             } else {
                 Text("Today needs a newer hub.").foregroundStyle(.secondary)
             }
-            openConversations(board, todos: todos)
+            if !board.open.isEmpty {
+                Button {
+                    showOpenConversations.toggle()
+                } label: {
+                    Label(showOpenConversations ? "Hide Open Conversations" : "Show Open Conversations",
+                          systemImage: showOpenConversations ? "chevron.up" : "chevron.down")
+                }
+                if showOpenConversations { openConversations(board, todos: todos) }
+            }
         }
         .skinnedList()
         .navigationTitle("Today")

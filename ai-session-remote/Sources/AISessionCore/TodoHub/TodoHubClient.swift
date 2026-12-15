@@ -672,6 +672,18 @@ public struct TodoHubClient: Sendable {
         try await decode(Briefing.self, send("GET", "/api/today"))
     }
 
+    public func focusPlan(day: String) async throws -> FocusPlanResponse {
+        do {
+            return try await decode(FocusPlanResponse.self, send("GET", "/api/today/focus/\(escape(day))"))
+        } catch TodoHubError.notFound {
+            throw TodoHubError.unsupported
+        }
+    }
+
+    public func saveFocusPlan(_ plan: FocusPlan, day: String) async throws -> FocusPlan {
+        try await decode(FocusPlan.self, send("PUT", "/api/today/focus/\(escape(day))", body: plan))
+    }
+
     public func todaySettings() async throws -> TodaySettings {
         try await decode(TodaySettings.self, send("GET", "/api/today/settings"))
     }

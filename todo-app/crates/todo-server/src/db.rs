@@ -90,6 +90,14 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
             .expect("Failed to add carried_from column");
     }
 
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS focus_plans (
+            date TEXT PRIMARY KEY,
+            plan TEXT NOT NULL
+        );",
+    )
+    .expect("Failed to create focus_plans table");
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS daily_days (
             date TEXT PRIMARY KEY

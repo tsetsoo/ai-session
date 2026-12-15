@@ -257,6 +257,7 @@ final class TodoHubStore {
             async let pendingIdeasList = try? client.listIdeas(projectId: nil, pending: true)
             async let watchIssues = try? client.listWatchIssues(state: "open")
             async let reviews = try? client.reviewSummaries()
+            async let focus: Void = loadFocus()
             let (t, c, comps) = try await (todos, conversations, computers)
             let (p, sugg, pend, jobList, pendIdeas) = await (projects, suggestions, pending, loadedJobs, pendingIdeasList)
             let openIssues = await watchIssues
@@ -277,6 +278,7 @@ final class TodoHubStore {
                 let byID = Dictionary(reviewList.map { ($0.conversationId, $0) }, uniquingKeysWith: { $1 })
                 if byID != reviewSummaries { reviewSummaries = byID }
             }
+            await focus
             if wantsLiveUpdates && eventsTask == nil { startEventsTask() }
         } catch TodoHubError.unreachable {
             guard generation == refreshGeneration else { return }
@@ -354,6 +356,10 @@ final class TodoHubStore {
     func reconnect() async {
         // Another hub's memories must not show while the panel refetches.
         memoryPanelCache.removeAll()
+        focusHubGeneration += 1
+        loadedFocus = nil
+        focusCandidates = []
+        focusError = nil
         startNewBaseline()
         stopLiveUpdates()
         await refresh()
@@ -1570,6 +1576,67 @@ final class TodoHubStore {
 
     // --- Today ---------------------------------------------------------------------------
 
+    private var focusHubGeneration = 0
+    private var loadedFocus: FocusPlan?
+    private(set) var focusCandidates: [FocusEntry] = []
+    private(set) var focusError: String?
+    private(set) var isSavingFocus = false
+    var focusPlan: FocusPlan? { loadedFocus?.day == FocusPlan.day() ? loadedFocus : nil }
+
+    func keepFocusDayCurrent() async {
+        while !Task.isCancelled {
+            let nextDay = FocusPlan.nextDay(after: .now)
+            await loadFocus()
+            do {
+                try await Task.sleep(for: .seconds(max(0, nextDay.timeIntervalSinceNow)))
+            } catch {
+                return
+            }
+        }
+    }
+
+    func loadFocus() async {
+        guard let client = hubClient() else { return }
+        let day = FocusPlan.day()
+        let generation = focusHubGeneration
+        do {
+            let response = try await client.focusPlan(day: day)
+            guard generation == focusHubGeneration, day == FocusPlan.day() else { return }
+            if loadedFocus?.day != day || (loadedFocus?.revision ?? 0) <= response.plan.revision {
+                loadedFocus = response.plan
+                focusCandidates = response.candidates
+                focusError = nil
+            }
+        } catch {
+            guard generation == focusHubGeneration, day == FocusPlan.day(), focusPlan == nil else { return }
+            focusError = (error as? TodoHubError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    func saveFocus(_ plan: FocusPlan) async throws {
+        let day = plan.day
+        guard !isSavingFocus, day == FocusPlan.day(), loadedFocus?.day == day,
+              plan.revision == loadedFocus?.revision else {
+            throw TodoHubError.conflict("The plan changed. Review it and try again.")
+        }
+        let generation = focusHubGeneration
+        isSavingFocus = true
+        defer { isSavingFocus = false }
+        do {
+            guard !isOffline else { throw OfflineChangeError() }
+            let saved = try await requireClient().saveFocusPlan(plan, day: day)
+            guard generation == focusHubGeneration, day == FocusPlan.day() else {
+                throw TodoHubError.conflict("Today has changed. Open the current plan and try again.")
+            }
+            if loadedFocus?.day != day || (loadedFocus?.revision ?? 0) <= saved.revision {
+                loadedFocus = saved
+            }
+        } catch let error as TodoHubError {
+            if case .conflict = error { await loadFocus() }
+            throw error
+        }
+    }
+
     private(set) var briefing: Briefing?
     private(set) var reminders: [Reminder] = []
     private(set) var people: [Person] = []
@@ -1582,6 +1649,7 @@ final class TodoHubStore {
         if demo != nil { return }
         #endif
         guard let client = try? requireClient() else { return }
+        async let focus: Void = loadFocus()
         async let b = try? client.today()
         async let r = try? client.listReminders()
         async let p = try? client.listPeople()
@@ -1591,6 +1659,7 @@ final class TodoHubStore {
         if let reminders { self.reminders = reminders }
         if let people { self.people = people }
         if let settings { todaySettings = settings }
+        await focus
     }
 
     func saveReminder(id: String?, _ body: ReminderRequestBody) async throws -> String {

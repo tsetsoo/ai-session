@@ -192,7 +192,7 @@ final class AppModel {
     var sidebarSelection: SidebarItem?
     /// Automation mode: which list, and what fills the big pane. Kept while in Sessions mode, so
     /// switching back returns to the same place (an unsaved job form included).
-    /// Sessions or Automation (the Mac's mode switch; the phone selects its Automation tab).
+    /// The Mac's window mode. The phone routes Today and Automation to their own tabs.
     var appMode: AppMode = .sessions
     var automationItem: AutomationItem = .jobs
     /// Automation → Ideas showing only this project (from a project page's ideas link).
@@ -485,6 +485,13 @@ final class AppModel {
     /// `UIApplicationShortcutItems` type of the Home-screen "New Todo" quick action.
     static let newTodoShortcutType = "com.aisessionremote.newTodo"
 
+    func openToday() {
+        if appMode == .today { Task { await store.loadToday() } }
+        todayItem = .today
+        todaySelection = nil
+        appMode = .today
+    }
+
     /// Routes notification taps (`pendingOpenTodoID`) and the Home-screen quick action
     /// (`quickAddFocusRequested`) into the shells. The main window calls it; repeating is
     /// harmless. Setting the hooks replays a tap or quick action that launched the app.
@@ -493,13 +500,7 @@ final class AppModel {
             Task { await self?.openFromNotification(todoId) }
         }
         NotificationCenterCoordinator.shared.onOpenToday = { [weak self] in
-            guard let self else { return }
-            if self.appMode == .today {
-                Task { await self.store.loadToday() }
-            }
-            self.todayItem = .today
-            self.todaySelection = nil
-            self.appMode = .today
+            self?.openToday()
         }
         NotificationCenterCoordinator.shared.onReminderChanged = { [weak self] in
             Task { await self?.store.loadToday() }

@@ -37,7 +37,17 @@ struct AISessionRemoteApp: App {
         }
     }
 
-    @State private var model = AppModel()
+    @State private var model: AppModel = {
+        let model = AppModel()
+        #if os(macOS)
+        #if DEBUG
+        if DemoFixtures.isEnabled || ProcessInfo.processInfo.arguments.contains("-demoProjects") { return model }
+        #endif
+        model.appMode = .today
+        #endif
+        return model
+    }()
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("terminal.fontSize") private var terminalFontSize = TerminalAppearance.defaultFontSize
 
     var body: some Scene {
@@ -45,6 +55,9 @@ struct AISessionRemoteApp: App {
             RootView()
                 .skinned()
                 .environment(model)
+                .task(id: scenePhase) {
+                    if scenePhase == .active { await model.store.keepFocusDayCurrent() }
+                }
                 // Notification permission is asked only from Settings → Notifications.
                 .onAppear {
                     model.installSystemEntryPoints()

@@ -147,9 +147,13 @@ struct MacShell: View {
                 if model.appMode == .automation {
                     AutomationListColumn(onOpenTodo: openTodoFromAutomation)
                 } else if model.appMode == .today {
-                    TodayListColumn(onOpenTodo: openTodoFromAutomation) { conversation in
-                        guard let todo = store.todos.first(where: { $0.id == conversation.todoId }) else { return }
-                        showConversation(for: todo, conversation: conversation)
+                    if model.isConfigured {
+                        TodayListColumn(onOpenTodo: openTodoFromAutomation) { conversation in
+                            guard let todo = store.todos.first(where: { $0.id == conversation.todoId }) else { return }
+                            showConversation(for: todo, conversation: conversation)
+                        }
+                    } else {
+                        notConfigured
                     }
                 } else {
                     contentColumn
@@ -1385,6 +1389,11 @@ struct ConversationDetail: View {
             toolbarRequest: toolbarRequest, onPopOut: popOutAction, onDeleted: onDeleted
         )
         .id(todo.id)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if isFrontmost, !poppedOut {
+                ConversationFocusStrip(todo: todo, store: model.store, onToday: model.openToday)
+            }
+        }
         .onChange(of: todo.id, initial: true) { _, id in
             // A request left for another todo must not fire when that one is selected again.
             // Clear it before select: an immediate attach writes a new request.

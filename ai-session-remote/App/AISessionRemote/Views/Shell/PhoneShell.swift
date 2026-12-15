@@ -3,7 +3,7 @@ import AISessionCore
 import SwiftData
 import SwiftUI
 
-/// The iPhone app opens on Conversations, badged with the Needs-you count.
+/// The iPhone app opens on Today. Conversations is badged with the Needs-you count.
 /// Each tab is its own navigation stack with a large title and ⚙ for Settings; opening a todo
 /// pushes its conversation full screen, without the tab bar. Opening never starts the agent: a
 /// running conversation attaches, anything else shows Start / Resume.
@@ -39,7 +39,7 @@ struct PhoneShell: View {
 
     @Environment(AppModel.self) private var model
     @Query(sort: \HostEntity.displayName) private var hosts: [HostEntity]
-    @State private var tab: Tab = .conversations
+    @State private var tab: Tab = .today
     @State private var todosPath: [Route] = []
     @State private var conversationsPath: [Route] = []
     @State private var projectsPath: [Route] = []
@@ -99,6 +99,23 @@ struct PhoneShell: View {
 
     var body: some View {
         TabView(selection: $tab) {
+            NavigationStack {
+                Group {
+                    if isConfigured {
+                        PhoneTodayRoot(store: store, onOpenTodo: openTodoFromAutomation, onOpenConversation: { conversation in
+                            showConversation(for: conversation.todoId, key: conversation.listKey)
+                        }, onOpenDay: openUpdateDay)
+                    } else {
+                        notConfigured
+                    }
+                }
+                .phoneTab("Today", openSettings: openSettings)
+            }
+            .id(todayNavigationID)
+            .tabItem { Label("Today", systemImage: "sun.max") }
+            .badge(store.dueReminderCount)
+            .tag(Tab.today)
+
             NavigationStack(path: $conversationsPath) {
                 conversationsRoot
                     .phoneTab("Conversations", openSettings: openSettings)
@@ -147,23 +164,6 @@ struct PhoneShell: View {
             .tabItem { Label("Automation", systemImage: "bolt.horizontal.circle") }
             .badge(store.pendingIdeaCount)
             .tag(Tab.automation)
-
-            NavigationStack {
-                Group {
-                    if isConfigured {
-                        PhoneTodayRoot(store: store, onOpenTodo: openTodoFromAutomation, onOpenConversation: { conversation in
-                            showConversation(for: conversation.todoId, key: conversation.listKey)
-                        }, onOpenDay: openUpdateDay)
-                    } else {
-                        notConfigured
-                    }
-                }
-                .phoneTab("Today", openSettings: openSettings)
-            }
-            .id(todayNavigationID)
-            .tabItem { Label("Today", systemImage: "sun.max") }
-            .badge(store.dueReminderCount)
-            .tag(Tab.today)
         }
         .tint(DS.accent)
         .onChange(of: model.appMode, initial: true) { _, mode in
