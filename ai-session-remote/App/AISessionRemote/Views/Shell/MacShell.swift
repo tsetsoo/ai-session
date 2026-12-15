@@ -204,6 +204,9 @@ struct MacShell: View {
                 #endif
             }
         }
+        .onChange(of: store.todayAccessDenied, initial: true) { _, denied in
+            if denied, model.appMode == .today { model.appMode = .sessions }
+        }
         .onChange(of: model.appMode) { _, mode in
             if mode != .sessions { model.selectedProjectID = nil }
         }

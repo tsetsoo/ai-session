@@ -360,6 +360,7 @@ final class TodoHubStore {
         loadedFocus = nil
         focusCandidates = []
         focusError = nil
+        todayAccessDenied = false
         startNewBaseline()
         stopLiveUpdates()
         await refresh()
@@ -1580,6 +1581,7 @@ final class TodoHubStore {
     private var loadedFocus: FocusPlan?
     private(set) var focusCandidates: [FocusEntry] = []
     private(set) var focusError: String?
+    private(set) var todayAccessDenied = false
     private(set) var isSavingFocus = false
     var focusPlan: FocusPlan? { loadedFocus?.day == FocusPlan.day() ? loadedFocus : nil }
 
@@ -1596,17 +1598,23 @@ final class TodoHubStore {
     }
 
     func loadFocus() async {
-        guard let client = hubClient() else { return }
+        guard !todayAccessDenied, let client = hubClient() else { return }
         let day = FocusPlan.day()
         let generation = focusHubGeneration
         do {
             let response = try await client.focusPlan(day: day)
-            guard generation == focusHubGeneration, day == FocusPlan.day() else { return }
+            guard generation == focusHubGeneration, day == FocusPlan.day(), !todayAccessDenied else { return }
             if loadedFocus?.day != day || (loadedFocus?.revision ?? 0) <= response.plan.revision {
                 loadedFocus = response.plan
                 focusCandidates = response.candidates
                 focusError = nil
             }
+        } catch TodoHubError.server(status: 403, message: _) {
+            guard generation == focusHubGeneration, day == FocusPlan.day() else { return }
+            loadedFocus = nil
+            focusCandidates = []
+            todayAccessDenied = true
+            focusError = "This account has access to shared sessions."
         } catch {
             guard generation == focusHubGeneration, day == FocusPlan.day(), focusPlan == nil else { return }
             focusError = (error as? TodoHubError)?.userMessage ?? error.localizedDescription

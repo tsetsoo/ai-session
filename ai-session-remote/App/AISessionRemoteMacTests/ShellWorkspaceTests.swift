@@ -11,6 +11,21 @@ final class ShellWorkspaceTests: XCTestCase {
         return defaults
     }
 
+    func testScopedHubDisablesTodayNavigation() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ScopedFocusHub.self]
+        let client = TodoHubClient(baseURL: try XCTUnwrap(URL(string: "https://hub.invalid")), token: nil,
+                                   session: URLSession(configuration: config))
+        let store = TodoHubStore(cache: TodoHubStore.scratchCache(), makeClient: { client })
+        let model = AppModel(store: store, demo: false)
+
+        await store.loadFocus()
+        XCTAssertTrue(store.todayAccessDenied)
+        XCTAssertNil(store.focusPlan)
+        model.openToday()
+        XCTAssertEqual(model.appMode, .sessions)
+    }
+
     func testTodayKeepsItsConversationAndPreservesTheSessionsSelection() {
         let model = AppModel(store: TodoHubStore(cache: TodoHubStore.scratchCache()), demo: false)
         model.sidebarSelection = .review
@@ -158,4 +173,20 @@ final class ShellWorkspaceTests: XCTestCase {
         XCTAssertNil(workspace.selectedID)
         XCTAssertEqual(ShellWorkspace(defaults: defaults).shells, [other])
     }
+}
+
+
+private final class ScopedFocusHub: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let response = HTTPURLResponse(
+            url: url, statusCode: 403, httpVersion: nil, headerFields: nil
+        ) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

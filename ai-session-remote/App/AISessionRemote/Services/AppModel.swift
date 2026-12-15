@@ -549,6 +549,7 @@ final class AppModel {
     static let newTodoShortcutType = "com.aisessionremote.newTodo"
 
     func openToday() {
+        guard !store.todayAccessDenied else { return }
         if appMode == .today { Task { await store.loadToday() } }
         todayItem = .today
         todaySelection = nil

@@ -119,7 +119,9 @@ struct WorkspaceNavigation: View {
 
     var body: some View {
         VStack(spacing: 3) {
-            destination(.today, icon: "sun.max", shortcut: "3")
+            if !model.store.todayAccessDenied {
+                destination(.today, icon: "sun.max", shortcut: "3")
+            }
             destination(.sessions, icon: "bubble.left.and.text.bubble.right", shortcut: "1",
                         count: Set(model.board.needsYou.map(\.todoId)).count)
             destination(.automation, icon: "bolt.horizontal.circle", shortcut: "2")

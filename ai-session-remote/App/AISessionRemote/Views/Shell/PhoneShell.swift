@@ -101,22 +101,24 @@ struct PhoneShell: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack(path: $todayPath) {
-                Group {
-                    if isConfigured {
-                        PhoneTodayRoot(store: store, onOpenTodo: { openTodayConversation($0) }, onOpenConversation: { conversation in
-                            openTodayConversation(conversation.todoId, key: conversation.listKey)
-                        }, onShow: { todayPath.append(.todayPage($0)) })
-                    } else {
-                        notConfigured
+            if !store.todayAccessDenied {
+                NavigationStack(path: $todayPath) {
+                    Group {
+                        if isConfigured {
+                            PhoneTodayRoot(store: store, onOpenTodo: { openTodayConversation($0) }, onOpenConversation: { conversation in
+                                openTodayConversation(conversation.todoId, key: conversation.listKey)
+                            }, onShow: { todayPath.append(.todayPage($0)) })
+                        } else {
+                            notConfigured
+                        }
                     }
+                    .phoneTab("Today", openSettings: openSettings)
+                    .navigationDestination(for: Route.self) { destination($0, path: $todayPath, in: .today) }
                 }
-                .phoneTab("Today", openSettings: openSettings)
-                .navigationDestination(for: Route.self) { destination($0, path: $todayPath, in: .today) }
+                .tabItem { Label("Today", systemImage: "sun.max") }
+                .badge(store.dueReminderCount)
+                .tag(Tab.today)
             }
-            .tabItem { Label("Today", systemImage: "sun.max") }
-            .badge(store.dueReminderCount)
-            .tag(Tab.today)
 
             NavigationStack(path: $conversationsPath) {
                 conversationsRoot
@@ -172,9 +174,12 @@ struct PhoneShell: View {
             if mode == .automation {
                 tab = .automation
                 model.appMode = .sessions
-            } else if mode == .today {
+            } else if mode == .today, !store.todayAccessDenied {
                 tab = .today
             }
+        }
+        .onChange(of: store.todayAccessDenied, initial: true) { _, denied in
+            if denied, tab == .today { tab = .conversations }
         }
         .onChange(of: model.todayNavigationRequest) { _, _ in
             todayPath = []
@@ -414,7 +419,7 @@ struct PhoneShell: View {
 
     private func syncWorkspaceSelection() {
         let showsToday = tab == .today
-        if showsToday { model.appMode = .today }
+        if showsToday, !store.todayAccessDenied { model.appMode = .today }
         else if model.appMode == .today { model.appMode = .sessions }
         if let id = openTodoID {
             if model.selectedTodoID != id,
