@@ -247,7 +247,9 @@ pub async fn put(
 
         if let Some(scope) = &scope {
             if saved.closed {
-                return Ok(forbidden("The focus plan is closed."));
+                return Ok(
+                    HttpResponse::Conflict().json(json!({"error": "The focus plan is closed."}))
+                );
             }
             for entry in &plan.entries {
                 if !can_access(&tx, scope, &entry.todo_id)? {
@@ -488,5 +490,20 @@ mod tests {
         assert_eq!(full["main_todo_id"], "private");
         assert_eq!(full["active_todo_id"], "private");
         assert_eq!(full["closed"], false);
+
+        let mut closed = full;
+        closed["closed"] = json!(true);
+        closed["active_todo_id"] = serde_json::Value::Null;
+        assert_eq!(put(&pool, today, closed).await.0, StatusCode::OK);
+        let view: serde_json::Value =
+            test::call_and_read_body_json(&app, request(Method::GET, today).to_request()).await;
+        let denied = test::call_service(
+            &app,
+            request(Method::PUT, today)
+                .set_json(&view["plan"])
+                .to_request(),
+        )
+        .await;
+        assert_eq!(denied.status(), StatusCode::CONFLICT);
     }
 }

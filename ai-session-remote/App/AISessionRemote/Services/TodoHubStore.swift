@@ -1661,8 +1661,14 @@ final class TodoHubStore {
                 savedFocusDays.sort(by: >)
             }
         } catch let error as TodoHubError {
-            if case .conflict = error { await loadFocus(day: day) }
-            if case .server(status: 403, message: _) = error, generation == focusHubGeneration { denyFocusAccess() }
+            if generation == focusHubGeneration {
+                // A scoped save can be refused for one entry. Use a fresh GET to
+                // distinguish that from loss of access to the Today workspace.
+                switch error {
+                case .conflict, .server(status: 403, message: _): await loadFocus(day: day)
+                default: break
+                }
+            }
             throw error
         }
     }
