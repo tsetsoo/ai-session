@@ -35,6 +35,8 @@ struct TodayListColumn: View {
                 TodaySummaryList(store: model.store, onOpenTodo: onOpenTodo, onOpenConversation: onOpenConversation, onShow: { item in
                     model.todayItem = item
                 })
+            case .todaysTodos:
+                TodayTodosList(store: model.store, onOpenTodo: onOpenTodo)
             case .reminders:
                 RemindersList(store: model.store, selection: $model.todaySelection)
             case .people:
@@ -58,7 +60,7 @@ struct TodayDetailColumn: View {
     var body: some View {
         let store = model.store
         switch model.todayItem {
-        case .today:
+        case .today, .todaysTodos:
             ContentUnavailableView("Select an outcome", systemImage: "scope",
                                    description: Text("Its conversation opens here alongside your plan."))
         case .settings:
@@ -103,8 +105,8 @@ struct TodaySummaryList: View {
     var body: some View {
         let board = model.board
         let todos = Dictionary(store.todos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        List {
-            FocusPlanSection(store: store, onOpenTodo: onOpenTodo)
+        FocusPlanList(store: store, onOpenTodo: onOpenTodo, onShowTodayTodos: { onShow(.todaysTodos) },
+                      header: { EmptyView() }, footer: {
             attentionSection(board, todos: todos)
             if showsWeeklyRow && WeeklyRecap.isRecapDay(.now) {
                 Button { onShow(.weekly) } label: {
@@ -154,8 +156,7 @@ struct TodaySummaryList: View {
                 }
                 if showOpenConversations { openConversations(board, todos: todos) }
             }
-        }
-        .skinnedList()
+        })
         .navigationTitle("Today")
     }
 
@@ -687,6 +688,7 @@ struct PhoneTodayPage: View {
     var body: some View {
         switch item {
         case .today: EmptyView()
+        case .todaysTodos: TodayTodosList(store: store, onOpenTodo: onOpenTodo)
         case .reminders: PhoneReminders(store: store)
         case .people: PhonePeople(store: store)
         case .weekly: WeeklyView(store: store, onOpenTodo: onOpenTodo, onOpenDay: onOpenDay)

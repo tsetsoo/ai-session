@@ -278,7 +278,7 @@ final class AppModel {
     }
 
     var showsTodayConversation: Bool {
-        appMode == .today && todayItem == .today && todayTodoID != nil
+        appMode == .today && (todayItem == .today || todayItem == .todaysTodos) && todayTodoID != nil
     }
 
     func clearConversationSelection(forTodo id: String) {

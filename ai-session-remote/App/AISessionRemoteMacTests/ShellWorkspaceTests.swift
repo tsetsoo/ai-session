@@ -37,6 +37,9 @@ final class ShellWorkspaceTests: XCTestCase {
         model.selectedConversationID = "focus-conversation"
         XCTAssertTrue(model.showsTodayConversation)
         XCTAssertEqual(model.conversationKey(forTodo: "review-todo"), "review-conversation")
+        model.todayItem = .todaysTodos
+        XCTAssertTrue(model.showsTodayConversation)
+        XCTAssertEqual(model.selectedTodoID, "focus-todo")
 
         model.todayItem = .reminders
         XCTAssertFalse(model.showsTodayConversation)

@@ -116,7 +116,7 @@ struct MacShell: View {
 
     private func openTodayConversation(_ todoID: String, key: String? = nil) {
         guard model.appMode == .today, store.todos.contains(where: { $0.id == todoID }) else { return }
-        model.todayItem = .today
+        if model.todayItem != .todaysTodos { model.todayItem = .today }
         if let key {
             model.selectedConversationID = key
         } else if model.todayTodoID != todoID {

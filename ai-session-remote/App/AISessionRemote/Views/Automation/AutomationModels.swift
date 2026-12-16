@@ -16,11 +16,12 @@ enum AppMode: String, CaseIterable, Identifiable {
 
 /// Today mode's sidebar.
 enum TodayItem: String, CaseIterable, Identifiable, Hashable {
-    case today, reminders, people, weekly, settings
+    case today, todaysTodos, reminders, people, weekly, settings
     var id: String { rawValue }
     var title: String {
         switch self {
         case .today: "Today"
+        case .todaysTodos: "Today's Todos"
         case .reminders: "Reminders"
         case .people: "People & Dates"
         case .weekly: "Weekly"
@@ -30,6 +31,7 @@ enum TodayItem: String, CaseIterable, Identifiable, Hashable {
     var systemImage: String {
         switch self {
         case .today: "sun.max"
+        case .todaysTodos: "checklist"
         case .reminders: "bell"
         case .people: "person.2"
         case .weekly: "calendar.badge.checkmark"
