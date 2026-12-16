@@ -758,7 +758,7 @@ DRIFT_DIR="${SANDBOX}/drift"
 mkdir -p "$DRIFT_DIR"
 DRIFT_HUB_LOG="${DRIFT_DIR}/hub.log"
 DRIFT_HUB_PORT="${DRIFT_DIR}/hub.port"
-python3 - "$DRIFT_HUB_PORT" "$DRIFT_HUB_LOG" "$X_RUN" <<'PY' &
+python3 - "$DRIFT_HUB_PORT" "$DRIFT_HUB_LOG" "$X_RUN" <<'PY' 2>"${DRIFT_DIR}/hub.err" &
 import json, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 port_path, log_path, linked = sys.argv[1:4]
@@ -786,7 +786,7 @@ server.serve_forever()
 PY
 EXTRA_PIDS="$EXTRA_PIDS $!"
 for _ in $(seq 1 200); do [[ -s "$DRIFT_HUB_PORT" ]] && break; sleep 0.1; done
-[[ -s "$DRIFT_HUB_PORT" ]] || fail "the drift test hub did not start"
+[[ -s "$DRIFT_HUB_PORT" ]] || fail "the drift test hub did not start: $(cat "${DRIFT_DIR}/hub.err" 2>/dev/null)"
 DRIFT_CONF="${DRIFT_DIR}/hub.conf"
 printf "TODO_HUB_URL='http://127.0.0.1:%s'\nTODO_HELPER_API_TOKEN='helper-secret'\n" "$(cat "$DRIFT_HUB_PORT")" >"$DRIFT_CONF"
 cat >"${SANDBOX}/fake-drift-status" <<EOF
