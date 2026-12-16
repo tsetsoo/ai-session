@@ -810,7 +810,7 @@ out="$(AI_TODO_HUB_CONF="$DRIFT_CONF" AI_TODO_STATUS_BIN="${SANDBOX}/fake-drift-
 kill -0 "$drift_pid" 2>/dev/null || fail "following the window stopped it"
 grep -q "^PUT /api/conversations/conv-drift/session Bearer helper-secret {\"session_id\":\"$DRIFT_OTHER\",\"expected_session_id\":\"$X_RUN\"}" "$DRIFT_HUB_LOG" \
   || fail "the todo's link did not move to the shown thread: $(cat "$DRIFT_HUB_LOG")"
-ps -ax -o command= | grep -q "helper-secret" && fail "the hub token showed up in ps"
+ps_out=$(ps -ax -o command=); [[ "$ps_out" != *helper-secret* ]] || fail "the hub token showed up in ps"  # not ps | grep: grep's own argv matches
 # Shown thread unknown (an approval prompt hides the footer): nothing moves, exit 97 as before.
 : >"$DRIFT_DIR/unknown"
 : >"$DRIFT_HUB_LOG"
