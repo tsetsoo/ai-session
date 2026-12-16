@@ -52,6 +52,10 @@ public struct FocusPlan: Codable, Equatable, Sendable {
         TodayTime.formatter("yyyy-MM-dd").string(from: date)
     }
 
+    public static func date(forDay day: String) -> Date? {
+        TodayTime.formatter("yyyy-MM-dd").date(from: day)
+    }
+
     public static func nextDay(after date: Date) -> Date {
         TodayTime.calendar.dateInterval(of: .day, for: date)?.end ?? date.addingTimeInterval(60)
     }

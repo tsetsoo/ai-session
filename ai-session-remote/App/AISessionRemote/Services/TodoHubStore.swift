@@ -357,9 +357,9 @@ final class TodoHubStore {
         // Another hub's memories must not show while the panel refetches.
         memoryPanelCache.removeAll()
         focusHubGeneration += 1
-        loadedFocus = nil
-        focusCandidates = []
-        focusError = nil
+        loadedFocus.removeAll()
+        focusErrors.removeAll()
+        savedFocusDays = []
         todayAccessDenied = false
         startNewBaseline()
         stopLiveUpdates()
@@ -1578,12 +1578,16 @@ final class TodoHubStore {
     // --- Today ---------------------------------------------------------------------------
 
     private var focusHubGeneration = 0
-    private var loadedFocus: FocusPlan?
-    private(set) var focusCandidates: [FocusEntry] = []
-    private(set) var focusError: String?
+    private var loadedFocus: [String: FocusPlanResponse] = [:]
+    private var focusErrors: [String: String] = [:]
+    private(set) var savedFocusDays: [String] = []
     private(set) var todayAccessDenied = false
     private(set) var isSavingFocus = false
-    var focusPlan: FocusPlan? { loadedFocus?.day == FocusPlan.day() ? loadedFocus : nil }
+    var focusPlan: FocusPlan? { focusPlan(for: FocusPlan.day()) }
+
+    func focusPlan(for day: String) -> FocusPlan? { loadedFocus[day]?.plan }
+    func focusCandidates(for day: String) -> [FocusEntry] { loadedFocus[day]?.candidates ?? [] }
+    func focusError(for day: String) -> String? { focusErrors[day] }
 
     func keepFocusDayCurrent() async {
         while !Task.isCancelled {
@@ -1597,34 +1601,47 @@ final class TodoHubStore {
         }
     }
 
-    func loadFocus() async {
+    private func denyFocusAccess() {
+        loadedFocus.removeAll()
+        focusErrors.removeAll()
+        savedFocusDays = []
+        todayAccessDenied = true
+    }
+
+    func loadFocusDays() async throws {
         guard !todayAccessDenied, let client = hubClient() else { return }
-        let day = FocusPlan.day()
+        let generation = focusHubGeneration
+        do {
+            let days = try await client.focusPlanDays()
+            guard generation == focusHubGeneration, !todayAccessDenied else { return }
+            savedFocusDays = Array(Set(savedFocusDays).union(days)).sorted(by: >)
+        } catch TodoHubError.server(status: 403, message: _) {
+            if generation == focusHubGeneration { denyFocusAccess() }
+        }
+    }
+
+    func loadFocus(day: String = FocusPlan.day()) async {
+        guard !todayAccessDenied, let client = hubClient() else { return }
         let generation = focusHubGeneration
         do {
             let response = try await client.focusPlan(day: day)
-            guard generation == focusHubGeneration, day == FocusPlan.day(), !todayAccessDenied else { return }
-            if loadedFocus?.day != day || (loadedFocus?.revision ?? 0) <= response.plan.revision {
-                loadedFocus = response.plan
-                focusCandidates = response.candidates
-                focusError = nil
+            guard generation == focusHubGeneration, response.plan.day == day, !todayAccessDenied else { return }
+            if (loadedFocus[day]?.plan.revision ?? 0) <= response.plan.revision {
+                loadedFocus[day] = response
+                focusErrors[day] = nil
             }
         } catch TodoHubError.server(status: 403, message: _) {
-            guard generation == focusHubGeneration, day == FocusPlan.day() else { return }
-            loadedFocus = nil
-            focusCandidates = []
-            todayAccessDenied = true
-            focusError = "This account has access to shared sessions."
+            if generation == focusHubGeneration { denyFocusAccess() }
         } catch {
-            guard generation == focusHubGeneration, day == FocusPlan.day(), focusPlan == nil else { return }
-            focusError = (error as? TodoHubError)?.userMessage ?? error.localizedDescription
+            guard !Task.isCancelled, generation == focusHubGeneration, focusPlan(for: day) == nil else { return }
+            focusErrors[day] = (error as? TodoHubError)?.userMessage ?? error.localizedDescription
         }
     }
 
     func saveFocus(_ plan: FocusPlan) async throws {
         let day = plan.day
-        guard !isSavingFocus, day == FocusPlan.day(), loadedFocus?.day == day,
-              plan.revision == loadedFocus?.revision else {
+        guard !isSavingFocus, !todayAccessDenied, day >= FocusPlan.day(),
+              plan.revision == loadedFocus[day]?.plan.revision else {
             throw TodoHubError.conflict("The plan changed. Review it and try again.")
         }
         let generation = focusHubGeneration
@@ -1633,14 +1650,19 @@ final class TodoHubStore {
         do {
             guard !isOffline else { throw OfflineChangeError() }
             let saved = try await requireClient().saveFocusPlan(plan, day: day)
-            guard generation == focusHubGeneration, day == FocusPlan.day() else {
-                throw TodoHubError.conflict("Today has changed. Open the current plan and try again.")
+            guard generation == focusHubGeneration, saved.day == day, !todayAccessDenied else {
+                throw TodoHubError.conflict("The hub changed. Open the plan and try again.")
             }
-            if loadedFocus?.day != day || (loadedFocus?.revision ?? 0) <= saved.revision {
-                loadedFocus = saved
+            if (loadedFocus[day]?.plan.revision ?? 0) <= saved.revision {
+                loadedFocus[day]?.plan = saved
+            }
+            if !savedFocusDays.contains(day) {
+                savedFocusDays.append(day)
+                savedFocusDays.sort(by: >)
             }
         } catch let error as TodoHubError {
-            if case .conflict = error { await loadFocus() }
+            if case .conflict = error { await loadFocus(day: day) }
+            if case .server(status: 403, message: _) = error, generation == focusHubGeneration { denyFocusAccess() }
             throw error
         }
     }

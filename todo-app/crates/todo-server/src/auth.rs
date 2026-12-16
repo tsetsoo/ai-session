@@ -348,6 +348,9 @@ mod tests {
                 std::fs::write(output.join(format!("scoped-{endpoint}.json")), bytes).unwrap();
             }
         }
+        for path in ["/api/today/focus", "/api/today/focus/2026-12-15"] {
+            assert_eq!(test::call_service(&app, get(path)).await.status(), 403, "{path}");
+        }
         let contoso_get = |path: &str| test::TestRequest::get().uri(path)
             .insert_header(("Authorization", format!("Bearer {SCOPED_TOKEN}"))).to_request();
         assert_eq!(test::call_service(&app, contoso_get("/api/todos/in-project")).await.status(), 404);

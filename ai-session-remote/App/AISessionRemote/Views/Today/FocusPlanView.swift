@@ -4,17 +4,26 @@ import SwiftUI
 struct FocusPlanSection: View {
     let store: TodoHubStore
     let onOpenTodo: (String) -> Void
+    var selectedDay: String? = nil
+    @State private var browsing = false
     @State private var choosing = false
     @State private var wrapUp: FocusPlan?
     @State private var editing: FocusEntry?
     @State private var error: String?
 
+    private var day: String { selectedDay ?? FocusPlan.day() }
+    private var isToday: Bool { day == FocusPlan.day() }
+    private var canEdit: Bool { day >= FocusPlan.day() }
+
     var body: some View {
         Section("Focus plan") {
-            if let plan = store.focusPlan {
+            if selectedDay == nil {
+                Button { browsing = true } label: { Label("Day Plans", systemImage: "calendar") }
+            }
+            if let plan = store.focusPlan(for: day) {
                 capacity(plan)
                 if plan.entries.isEmpty {
-                    Text("Choose a todo and give it an outcome for today.")
+                    Text(canEdit ? "Add a todo and set an outcome for this day." : "No plan was saved for this day.")
                         .foregroundStyle(.secondary)
                 }
                 let featured = featuredEntry(in: plan)
@@ -28,34 +37,40 @@ struct FocusPlanSection: View {
                         ForEach(deferred) { entry in row(entry, in: plan) }
                     }
                 }
-                if plan.closed {
+                if canEdit && plan.closed {
                     Button("Reopen Plan") { change(plan) { $0.closed = false } }
-                } else {
+                } else if canEdit {
                     Button { choosing = true } label: {
-                        Label("Add to Today", systemImage: "plus")
+                        Label(isToday ? "Add to Today" : "Add to Plan", systemImage: "plus")
                     }
-                    if !plan.entries.isEmpty {
+                    if isToday, !plan.entries.isEmpty {
                         Button("Wrap Up Today") { wrapUp = plan }
                     }
                 }
-            } else if let problem = store.focusError {
+            } else if let problem = store.focusError(for: day) {
                 Text(problem).foregroundStyle(.secondary)
-                Button("Retry") { Task { await store.loadFocus() } }
+                Button("Retry") { Task { await store.loadFocus(day: day) } }
             } else {
                 ProgressView()
             }
         }
         .skinnedRows()
+        .task(id: selectedDay) {
+            if let selectedDay { await store.loadFocus(day: selectedDay) }
+        }
+        .sheet(isPresented: $browsing) {
+            FocusPlanBrowser(store: store, onOpenTodo: onOpenTodo)
+        }
         .sheet(isPresented: $choosing) {
-            FocusTodoPicker(store: store)
+            FocusTodoPicker(store: store, day: day)
         }
         .sheet(item: $editing) { entry in
-            FocusEntryEditor(store: store, draft: entry)
+            FocusEntryEditor(store: store, draft: entry, day: day)
         }
         .sheet(isPresented: Binding(get: { wrapUp != nil }, set: { if !$0 { wrapUp = nil } })) {
             if let wrapUp { FocusWrapUp(store: store, plan: wrapUp) }
         }
-        .alert("Couldn't Update Today", isPresented: Binding(
+        .alert("Couldn't Update Plan", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
         )) {
             Button("OK", role: .cancel) {}
@@ -88,7 +103,7 @@ struct FocusPlanSection: View {
     }
 
     private func featuredEntry(in plan: FocusPlan) -> FocusEntry? {
-        guard !plan.closed else { return nil }
+        guard isToday, !plan.closed else { return nil }
         let available = plan.entries.filter { entry in
             !entry.done && !entry.deferred && store.todos.contains { $0.id == entry.todoId }
         }
@@ -125,11 +140,11 @@ struct FocusPlanSection: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Menu {
-                if !plan.closed {
+            if canEdit, !plan.closed {
+                Menu {
                     Button("Edit Outcome and Next Action") { editing = entry }
                     if entry.deferred, todo != nil {
-                        Button("Bring Back Today") {
+                        Button(isToday ? "Bring Back Today" : "Bring Back to Plan") {
                             var returning = entry
                             returning.deferred = false
                             editing = returning
@@ -138,14 +153,16 @@ struct FocusPlanSection: View {
                         if plan.mainTodoId != entry.todoId {
                             Button("Make Main Outcome") { change(plan) { $0.mainTodoId = entry.todoId } }
                         }
-                        Button("Mark Outcome Done") {
-                            change(plan) { updated in
-                                guard let index = updated.entries.firstIndex(where: { $0.id == entry.id }) else { return }
-                                updated.entries[index].done = true
-                                if updated.activeTodoId == entry.id { updated.activeTodoId = nil }
+                        if isToday {
+                            Button("Mark Outcome Done") {
+                                change(plan) { updated in
+                                    guard let index = updated.entries.firstIndex(where: { $0.id == entry.id }) else { return }
+                                    updated.entries[index].done = true
+                                    if updated.activeTodoId == entry.id { updated.activeTodoId = nil }
+                                }
                             }
                         }
-                        Button("Defer to Tomorrow") {
+                        Button(isToday ? "Defer to Tomorrow" : "Defer Outcome") {
                             change(plan) { updated in
                                 guard let index = updated.entries.firstIndex(where: { $0.id == entry.id }) else { return }
                                 updated.entries[index].deferred = true
@@ -154,12 +171,12 @@ struct FocusPlanSection: View {
                             }
                         }
                     }
+                } label: {
+                    Label("Actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                 }
-            } label: {
-                Label("Actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
         }
         .disabled(store.isSavingFocus)
     }
@@ -182,7 +199,7 @@ struct FocusPlanSection: View {
     }
 
     private func open(_ entry: FocusEntry, in plan: FocusPlan) {
-        if plan.closed || entry.done || entry.deferred || plan.activeTodoId == entry.id {
+        if !isToday || plan.closed || entry.done || entry.deferred || plan.activeTodoId == entry.id {
             onOpenTodo(entry.id)
         } else {
             change(plan, open: entry.id) { $0.activeTodoId = entry.id }
@@ -212,14 +229,95 @@ struct FocusPlanSection: View {
     }
 }
 
+private struct FocusPlanBrowser: View {
+    let store: TodoHubStore
+    let onOpenTodo: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var date = Date()
+    @State private var showingSavedDays = true
+    @State private var historyError: String?
+
+    private var day: String { FocusPlan.day(date) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                DatePicker("Plan date", selection: $date, displayedComponents: .date)
+                    .environment(\.timeZone, TodayTime.zone)
+                Button("Today") { date = .now }
+                    .disabled(day == FocusPlan.day())
+                DisclosureGroup("Saved Plans", isExpanded: $showingSavedDays) {
+                    if let historyError {
+                        Text(historyError).foregroundStyle(.secondary)
+                        Button("Retry") { Task { await loadHistory() } }
+                    }
+                    ForEach(store.savedFocusDays, id: \.self) { savedDay in
+                        if let savedDate = FocusPlan.date(forDay: savedDay) {
+                            Button {
+                                date = savedDate
+                                showingSavedDays = false
+                            } label: {
+                                LabeledContent {
+                                    if day == savedDay { Image(systemName: "checkmark").accessibilityHidden(true) }
+                                } label: {
+                                    Text(savedDate.formatted(
+                                        Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: TodayTime.zone)
+                                    ))
+                                }
+                            }
+                            .accessibilityAddTraits(day == savedDay ? .isSelected : [])
+                        }
+                    }
+                }
+                FocusPlanSection(store: store, onOpenTodo: { todoID in
+                    dismiss()
+                    onOpenTodo(todoID)
+                }, selectedDay: day)
+                .id(day)
+            }
+            .skinnedList()
+            .navigationTitle("Day Plans")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .task { await loadHistory() }
+            .refreshable {
+                await loadHistory()
+                await store.loadFocus(day: day)
+            }
+            .onChange(of: store.todayAccessDenied) { _, denied in
+                if denied { dismiss() }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 450, minHeight: 450)
+        #endif
+    }
+
+    private func loadHistory() async {
+        do {
+            try await store.loadFocusDays()
+            historyError = nil
+        } catch {
+            historyError = focusErrorMessage(error)
+        }
+    }
+}
+
 private struct FocusTodoPicker: View {
     let store: TodoHubStore
+    @State private var day: String
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @State private var editing: FocusEntry?
+    @State private var creating = false
+    @State private var created: Todo?
+
+    init(store: TodoHubStore, day: String) {
+        self.store = store
+        _day = State(initialValue: day)
+    }
 
     private var todos: [Todo] {
-        let occupied = Set(store.focusPlan?.entries.filter { !$0.deferred }.map(\.id) ?? [])
+        let occupied = Set(store.focusPlan(for: day)?.entries.filter { !$0.deferred }.map(\.id) ?? [])
         return store.todos.filter {
             !$0.completed && !$0.onHold && !occupied.contains($0.id)
                 && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search))
@@ -236,8 +334,10 @@ private struct FocusTodoPicker: View {
     var body: some View {
         NavigationStack {
             List {
+                Button { creating = true } label: { Label("New Todo", systemImage: "plus") }
+                    .disabled(store.isOffline)
                 let previous = todos.filter { todo in
-                    store.focusCandidates.contains { $0.id == todo.id }
+                    store.focusCandidates(for: day).contains { $0.id == todo.id }
                 }
                 if !previous.isEmpty {
                     Section("From Your Last Plan") { ForEach(previous, content: pickRow) }
@@ -247,10 +347,18 @@ private struct FocusTodoPicker: View {
                 }
             }
             .searchable(text: $search)
-            .navigationTitle("Add to Today")
+            .navigationTitle(day == FocusPlan.day() ? "Add to Today" : "Add to Plan")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .sheet(item: $editing) { entry in
-                FocusEntryEditor(store: store, draft: entry) { dismiss() }
+                FocusEntryEditor(store: store, draft: entry, day: day) { dismiss() }
+            }
+            .sheet(isPresented: $creating, onDismiss: {
+                if let created {
+                    editing = FocusEntry(todoId: created.id, outcome: created.title)
+                    self.created = nil
+                }
+            }) {
+                AddTodoSheet(store: store, onCreated: { created = $0 })
             }
         }
         #if os(macOS)
@@ -260,8 +368,8 @@ private struct FocusTodoPicker: View {
 
     private func pickRow(_ todo: Todo) -> some View {
         Button {
-            var entry = store.focusPlan?.entries.first { $0.id == todo.id }
-                ?? store.focusCandidates.first { $0.id == todo.id }
+            var entry = store.focusPlan(for: day)?.entries.first { $0.id == todo.id }
+                ?? store.focusCandidates(for: day).first { $0.id == todo.id }
                 ?? FocusEntry(todoId: todo.id)
             entry.deferred = false
             editing = entry
@@ -288,16 +396,16 @@ struct FocusEntryEditor: View {
     @State private var confirmReserve = false
     @State private var error: String?
 
-    init(store: TodoHubStore, draft: FocusEntry, onSave: @escaping () -> Void = {}) {
+    init(store: TodoHubStore, draft: FocusEntry, day: String = FocusPlan.day(), onSave: @escaping () -> Void = {}) {
         self.store = store
         _draft = State(initialValue: draft)
-        _original = State(initialValue: store.focusPlan?.entries.first { $0.id == draft.id })
-        _day = State(initialValue: FocusPlan.day())
+        _original = State(initialValue: store.focusPlan(for: day)?.entries.first { $0.id == draft.id })
+        _day = State(initialValue: day)
         self.onSave = onSave
     }
 
     private var proposedPoints: Int {
-        let plan = store.focusPlan
+        let plan = store.focusPlan(for: day)
         let current = plan?.entries.first { $0.id == draft.id && !$0.deferred }
         return (plan?.points ?? 0) - (current?.size.points ?? 0) + (draft.deferred ? 0 : draft.size.points)
     }
@@ -306,7 +414,7 @@ struct FocusEntryEditor: View {
         NavigationStack {
             Form {
                 Text(store.todos.first { $0.id == draft.id }?.title ?? "Todo unavailable")
-                TextField("Outcome for today", text: $draft.outcome, axis: .vertical)
+                TextField("Outcome", text: $draft.outcome, axis: .vertical)
                 Picker("Size", selection: $draft.size) {
                     ForEach(FocusSize.allCases) { size in
                         Text("\(size.title) · \(size.points) points").tag(size)
@@ -321,18 +429,18 @@ struct FocusEntryEditor: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .formStyle(.grouped)
-            .navigationTitle("Today's Outcome")
+            .navigationTitle("Plan Outcome")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        if let plan = store.focusPlan, proposedPoints > max(plan.points, FocusPlan.target) {
+                        if let plan = store.focusPlan(for: day), proposedPoints > max(plan.points, FocusPlan.target) {
                             confirmReserve = true
                         } else {
                             save()
                         }
                     }
-                    .disabled(store.isSavingFocus || store.isOffline || store.focusPlan?.closed != false
+                    .disabled(store.isSavingFocus || store.isOffline || store.focusPlan(for: day)?.closed != false || day < FocusPlan.day()
                               || proposedPoints > FocusPlan.maximum || draft.outcome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               || draft.outcome.unicodeScalars.count > 500 || draft.nextAction.unicodeScalars.count > 500)
                 }
@@ -340,7 +448,7 @@ struct FocusEntryEditor: View {
             .confirmationDialog("Use Reserve Capacity?", isPresented: $confirmReserve, titleVisibility: .visible) {
                 Button("Use Reserve") { save() }
             } message: {
-                Text("This puts today's plan at \(proposedPoints) points.")
+                Text("This puts the plan at \(proposedPoints) points.")
             }
         }
         #if os(macOS)
@@ -349,7 +457,7 @@ struct FocusEntryEditor: View {
     }
 
     private func save() {
-        guard day == FocusPlan.day(), var plan = store.focusPlan, !plan.closed,
+        guard day >= FocusPlan.day(), var plan = store.focusPlan(for: day), !plan.closed,
               original == plan.entries.first(where: { $0.id == draft.id }) else {
             error = "This outcome changed while you were editing. Close the editor and try again."
             return

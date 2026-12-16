@@ -6,6 +6,7 @@ struct AddTodoSheet: View {
     var project: Project?
     var computerID: String?
     let store: TodoHubStore
+    var onCreated: ((Todo) -> Void)?
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -134,7 +135,8 @@ struct AddTodoSheet: View {
             if let todo = await draft.submit(store: store, computerID: chosenComputerID,
                                   lockedProjectID: project?.id) {
                 dismiss()
-                model.pendingOpenTodoID = todo.id
+                if let onCreated { onCreated(todo) }
+                else { model.pendingOpenTodoID = todo.id }
             }
         }
     }

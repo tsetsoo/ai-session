@@ -68,6 +68,19 @@ fn valid_day(date: &str) -> bool {
     date.is_ascii() && valid_date(date)
 }
 
+pub async fn list_days(pool: web::Data<DbPool>) -> HttpResponse {
+    let result = (|| -> FocusResult<Vec<String>> {
+        let conn = pool.get()?;
+        let mut stmt = conn.prepare("SELECT date FROM focus_plans ORDER BY date DESC")?;
+        let dates = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(dates.collect::<rusqlite::Result<_>>()?)
+    })();
+    match result {
+        Ok(dates) => HttpResponse::Ok().json(dates),
+        Err(error) => server_error(error),
+    }
+}
+
 pub async fn get(pool: web::Data<DbPool>, date: web::Path<String>) -> HttpResponse {
     if !valid_day(&date) {
         return HttpResponse::BadRequest().json(json!({"error": "Invalid focus date."}));
@@ -246,5 +259,17 @@ mod tests {
         assert_eq!(next["plan"]["entries"], json!([]));
         assert_eq!(next["candidates"].as_array().unwrap().len(), 6);
         assert_eq!(next["candidates"][0]["next_action"], "Open the draft");
+        assert_eq!(
+            get(&pool, "/api/today/focus").await,
+            (StatusCode::OK, json!(["2026-12-15"]))
+        );
+
+        let mut future = next["plan"].clone();
+        future["entries"] = json!([next["candidates"][0].clone()]);
+        assert_eq!(put(&pool, tomorrow, future).await.0, StatusCode::OK);
+        assert_eq!(
+            get(&pool, "/api/today/focus").await.1,
+            json!(["2026-12-16", "2026-12-15"])
+        );
     }
 }

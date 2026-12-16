@@ -672,6 +672,10 @@ public struct TodoHubClient: Sendable {
         try await decode(Briefing.self, send("GET", "/api/today"))
     }
 
+    public func focusPlanDays() async throws -> [String] {
+        try await decode([String].self, send("GET", "/api/today/focus"))
+    }
+
     public func focusPlan(day: String) async throws -> FocusPlanResponse {
         do {
             return try await decode(FocusPlanResponse.self, send("GET", "/api/today/focus/\(escape(day))"))

@@ -184,6 +184,7 @@ pub(crate) fn api_routes(cfg: &mut web::ServiceConfig) {
         .route("/api/people/{id}", web::delete().to(today::delete_person))
         .route("/api/today", web::get().to(today::today_view))
         .route("/api/today/assistant", web::post().to(today::assistant))
+        .route("/api/today/focus", web::get().to(focus::list_days))
         .route("/api/today/focus/{date}", web::get().to(focus::get))
         .route("/api/today/focus/{date}", web::put().to(focus::put))
         .route("/api/today/settings", web::get().to(today::get_settings))
