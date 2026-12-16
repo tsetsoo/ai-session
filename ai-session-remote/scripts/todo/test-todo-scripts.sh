@@ -7088,6 +7088,14 @@ sys.exit(1)"
   fx_profile
   [[ "$(printf '%s\n' "$fx_rules" | grep -c 'GO_DOWNLOAD')" -ge 1 ]] || fail "the fix profile has no Go download cache rule"
   FX_GO_DOWNLOAD="$(cd "${FXH}/go/pkg/mod/cache/download" && pwd -P)"
+  # A cache whose path a file:// URL would have to encode (space, %, #, ?, comma) gets no
+  # rule: GOPROXY can't name it, so the worker downloads through the egress proxy instead.
+  for fx_odd in 'go mod' 'go%mod' 'go#mod' 'go?mod' 'go,mod'; do
+    mkdir -p "${FXH}/${fx_odd}/cache/download"
+    fx_odd_rules="$(env -u GOPATH HOME="$FXH" GOMODCACHE="${FXH}/${fx_odd}" "$OPEN" --print-worker-profile fix)"
+    [[ "$fx_odd_rules" != *GO_DOWNLOAD* ]] || fail "the fix profile reads a Go download cache at '${fx_odd}'"
+    rm -rf "${FXH:?}/${fx_odd}"
+  done
   fx_allowed "cat '${FXH}/go/pkg/mod/cache/download/example.com/m/@v/list'"
   fx_denied "echo x >>'${FXH}/go/pkg/mod/cache/download/example.com/m/@v/list'"
   fx_denied "echo x >'${FXH}/go/pkg/mod/cache/download/new'"
@@ -7451,7 +7459,7 @@ PY
   for v in HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy; do
     grep -qx "env ${v}=${gw_proxy}" "$GW_OUT" || fail "a guarded worker's ${v}: $(grep "^env ${v}=" "$GW_OUT")"
   done
-  grep -qx 'env NO_PROXY=localhost,127.0.0.1' "$GW_OUT" && grep -qx 'env no_proxy=localhost,127.0.0.1' "$GW_OUT" \
+  grep -qx 'env NO_PROXY=localhost,127.0.0.1,::1' "$GW_OUT" && grep -qx 'env no_proxy=localhost,127.0.0.1,::1' "$GW_OUT" \
     || fail "a guarded worker's NO_PROXY: $(grep -i '^env no_proxy=' "$GW_OUT")"
   grep -qx 'proxy 403' "$GW_OUT" && grep -qx 'direct connect denied' "$GW_OUT" \
     || fail "a guarded worker's network: $(cat "$GW_OUT")"

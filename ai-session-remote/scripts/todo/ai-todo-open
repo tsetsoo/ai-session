@@ -255,7 +255,8 @@ egress_local_port_rules() {
 # guarded worker gets its own GOMODCACHE and finds modules already downloaded here through
 # GOPROXY=file://...: the profile lets it read this folder (GO_DOWNLOAD), never write it
 # (the shared module cache is used unsandboxed later). Nothing for a relative path or one
-# with a comma (GOPROXY's list separator).
+# holding anything but letters, digits and / . _ ~ + @ - : the path goes into GOPROXY as a
+# file:// URL unencoded, where a comma separates entries and space % # ? would change it.
 go_download_cache() {
   go_mod=${GOMODCACHE:-}
   if [ -z "$go_mod" ]; then
@@ -266,7 +267,7 @@ go_download_cache() {
   case "$go_mod" in /*) ;; *) return 0 ;; esac
   [ -d "$go_mod/cache/download" ] || return 0
   go_dl=$(cd "$go_mod/cache/download" && pwd -P) || return 0
-  case "$go_dl" in *,* | *[[:cntrl:]]*) return 0 ;; esac
+  case "$go_dl" in *[!A-Za-z0-9/._~+@-]*) return 0 ;; esac
   printf '%s\n' "$go_dl"
 }
 
@@ -323,7 +324,6 @@ worker_profile() { # <mode>
     fix)
       worker_allow_rules=$(sandbox_allow_rules) || return $?
       worker_port_rules=$(egress_local_port_rules)
-      worker_go_download=$(go_download_cache)
       worker_go_rules=$(go_never_writable_rules)
       ;;
     *)
@@ -627,6 +627,7 @@ while [ "$#" -gt 0 ]; do
     --guarded-worker) guarded_worker=1; shift ;;
     --print-worker-profile)
       [ "$#" -ge 2 ] || usage
+      worker_go_download=$(go_download_cache)
       worker_profile "$2" || exit $?
       exit 0
       ;;
@@ -702,10 +703,12 @@ print(name)
 # Makes every folder under a worker's caches folder writable by its owner, so rm -rf can
 # remove it: Go leaves module dirs 0555 when -modcacherw doesn't reach it (a toolchain
 # switch, or the agent's own GOFLAGS). Folders only, never through a symlink: find doesn't
-# follow them, and chmod -h changes a symlink itself if one is swapped in. Never fails.
+# follow them, -execdir runs chmod from the folder find walked into (so a parent swapped
+# for a symlink while it runs can't redirect it), and chmod -h changes a symlink itself if
+# one is swapped in. Never fails.
 worker_caches_unlock() { # <caches folder>
   [ -d "$1" ] && [ ! -L "$1" ] || return 0
-  find "$1" -type d ! -perm -u+rwx -exec chmod -h u+rwx {} \; 2>/dev/null || true
+  find "$1" -type d ! -perm -u+rwx -execdir chmod -h u+rwx {} \; 2>/dev/null || true
 }
 
 worker_temp_checked() { # <key>
@@ -1569,6 +1572,9 @@ if [ -n "$worker_mode" ]; then
   (umask 077; mkdir -p "$worker_temp")
   worker_temp_checked "$worker_key" >/dev/null ||
     { echo "The $worker_label's temp folder is not where it should be: $worker_temp" >&2; exit 90; }
+  # Once, before the profile: its GO_DOWNLOAD rules and the GOPROXY below must agree (a cache
+  # made between two lookups would leave GOPROXY naming a folder the profile denies).
+  worker_go_download=$(go_download_cache)
   worker_profile=$(worker_profile "$worker_mode") || exit $?
   # tmux carries the profile with the launch arguments. Strip comment and blank lines
   # so a guarded launch with a prompt file fits within tmux's command size limit.
@@ -1617,7 +1623,6 @@ if [ -n "$worker_mode" ]; then
   fi
   worker_cwd=$(cd "$cwd" && pwd -P)
   worker_home=$(cd "$HOME" && pwd -P)
-  worker_go_download=$(go_download_cache)
   # Seatbelt matches real paths: resolve every path parameter, as for HOME and WORKTREE.
   # RUNTIME exists (worker_temp was made inside it); the agent home is made if missing.
   worker_runtime_real=$(cd "$worker_runtime" && pwd -P)
@@ -1683,7 +1688,7 @@ if [ -n "$worker_mode" ]; then
     set -- sh -c 'f=$6;rm -f "$f";/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -B "$1" --port 0 --tool "$2" --hub-url "$3" --allow-file "$4" --log "$5" --port-file "$f" </dev/null >/dev/null 2>&1 &
 i=0;while [ ! -s "$f" ];do i=$((i+1));[ $i -lt 100 ]||exit 95;sleep 0.05;done
 p=$(cat "$f");rm -f "$f";case $p in ""|*[!0-9]*) exit 95;;esac
-x=http://127.0.0.1:$p;n=localhost,127.0.0.1
+x=http://127.0.0.1:$p;n=localhost,127.0.0.1,::1
 export HTTPS_PROXY=$x HTTP_PROXY=$x ALL_PROXY=$x https_proxy=$x http_proxy=$x all_proxy=$x NO_PROXY=$n no_proxy=$n
 shift 6;s=$1;shift;exec "$s" -D "PROXY_PORT=$p" "$@"' ai-todo-egress \
       "${AI_TODO_EGRESS_PROXY_BIN:-$(cd "$(dirname "$0")" && pwd -P)/ai-todo-egress-proxy}" "$tool" "$worker_hub_url" \
