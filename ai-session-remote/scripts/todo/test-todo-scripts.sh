@@ -7032,7 +7032,12 @@ PLIST
   # ~/.ai-remote/egress-local-ports.conf (Seatbelt's "localhost" is every address of this
   # Mac, so no localhost:*). Everything else goes through the proxy, which allows listed
   # hosts only.
-  python3 -u -m http.server 0 --bind 127.0.0.1 >"${FX}/http.out" 2>&1 &
+  # Not `python3 -m http.server`: its bind does a reverse DNS lookup that stalls on CI runners.
+  python3 -u -c 'import socket, http.server as h
+socket.getfqdn = lambda name="": name or "localhost"
+s = h.HTTPServer(("127.0.0.1", 0), h.SimpleHTTPRequestHandler)
+print("port %d" % s.server_port)
+s.serve_forever()' >"${FX}/http.out" 2>&1 &
   EXTRA_PIDS="$EXTRA_PIDS $!"
   fx_http_port=
   for _ in $(seq 1 50); do
