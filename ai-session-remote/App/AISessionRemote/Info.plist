@@ -70,5 +70,18 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>AI Session Planned Todo</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.aisessionremote.focus-todo</string>
+		</dict>
+	</array>
 </dict>
 </plist>

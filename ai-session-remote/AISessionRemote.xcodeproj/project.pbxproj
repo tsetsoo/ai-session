@@ -256,6 +256,7 @@
 		9EACDBA7F1C808B7A9EBA954 /* ChatPromptCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28722A0C4FEBE10DC336E84A /* ChatPromptCard.swift */; };
 		9EF27CDA60B698C2B14EE4C8 /* MemoryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94877436C6D2727F5D498710 /* MemoryViews.swift */; };
 		9FCEB6BCA32D59DAEC5BF7A7 /* CommandPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E4A53D3BFF6584E29811BD0 /* CommandPalette.swift */; };
+		A082168F4BA39EFA3DFFEB2B /* FocusPlanBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFF0281C10F09B42BA2AB30B /* FocusPlanBoard.swift */; };
 		A0A7C2DC31C7BDFF2A0AEB43 /* ChatStyledText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE8C53F9D661BF68CA334B7 /* ChatStyledText.swift */; };
 		A1EDA9CF81D79436D8F724AA /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = C2851F1ABC0544053EA972F7 /* NIOSSH */; };
 		A22C2ED227DF733D3FA7F932 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B30BC89B3A1D2CE46EB6921 /* AppModel.swift */; };
@@ -362,6 +363,7 @@
 		E441B47156DA0093BB3AB081 /* attention-needs-you-neon-noir.caf in Resources */ = {isa = PBXBuildFile; fileRef = 18E5A85839230F850EDEE197 /* attention-needs-you-neon-noir.caf */; };
 		E4427251E3B62EF3BC42901D /* TerminalResizeDebouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 229A4FF6F8B0899EA6FEF4D9 /* TerminalResizeDebouncer.swift */; };
 		E51413F4AD580EB8F2245E62 /* TerminalOutputCoalescer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7B4DE59A842C29732755FED /* TerminalOutputCoalescer.swift */; };
+		E622732F5864581E8A234361 /* FocusPlanBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFF0281C10F09B42BA2AB30B /* FocusPlanBoard.swift */; };
 		E66F716710375D2CAED0DD14 /* PooledSSHConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFFA46BBF4C8FFC2CCE6EE1B /* PooledSSHConnection.swift */; };
 		E7262818704634E6B9AEE94B /* NotificationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D37845B7FF254EEC7823E4C /* NotificationSettingsView.swift */; };
 		E7BD92818C64611AE62AA149 /* TerminalTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D417529F6E6B990D79BF81 /* TerminalTransport.swift */; };
@@ -636,6 +638,7 @@
 		DBCC68C5E2FFB1AFFEC5514E /* TodoRenameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoRenameTests.swift; sourceTree = "<group>"; };
 		DD8D8139CC242C8EF215944D /* ListSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListSelection.swift; sourceTree = "<group>"; };
 		DDF9E40DFD36392D97DCB82A /* ApprovePromptIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovePromptIntent.swift; sourceTree = "<group>"; };
+		DFF0281C10F09B42BA2AB30B /* FocusPlanBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusPlanBoard.swift; sourceTree = "<group>"; };
 		DFFA46BBF4C8FFC2CCE6EE1B /* PooledSSHConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PooledSSHConnection.swift; sourceTree = "<group>"; };
 		E0376DF73A5814B23C3C80EE /* ShellWorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellWorkspaceTests.swift; sourceTree = "<group>"; };
 		E04516709CCAB11CABBE3529 /* TOFUHostKeyStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TOFUHostKeyStoreTests.swift; sourceTree = "<group>"; };
@@ -1006,6 +1009,7 @@
 		7701A9BFBBF8EF85269293DB /* Today */ = {
 			isa = PBXGroup;
 			children = (
+				DFF0281C10F09B42BA2AB30B /* FocusPlanBoard.swift */,
 				904C6911BB56D84B05EA5B24 /* FocusPlanView.swift */,
 				F734A46121C5F35DAB720843 /* TodayPanes.swift */,
 				EB74C80442E0D6535736F811 /* WeeklyView.swift */,
@@ -1478,6 +1482,7 @@
 				9406089777419F1CC417A885 /* DuplicateInMenu.swift in Sources */,
 				8E2A42ABF089C98A8717D509 /* EarlierThreadsSheet.swift in Sources */,
 				3D42B168CBDB20662B902598 /* FileAttachmentButton.swift in Sources */,
+				A082168F4BA39EFA3DFFEB2B /* FocusPlanBoard.swift in Sources */,
 				BE34F4971C657DB06C6BC415 /* FocusPlanView.swift in Sources */,
 				98A1C69A53591DA84B0ECD48 /* FormTextField.swift in Sources */,
 				24750E39423E40466A045301 /* FrameStateView.swift in Sources */,
@@ -1639,6 +1644,7 @@
 				4D0C1AAFE68D17AC4996BB55 /* DuplicateInMenu.swift in Sources */,
 				DF1AF4AD28BA663C84237BB2 /* EarlierThreadsSheet.swift in Sources */,
 				399B06B069F4632E2402C89C /* FileAttachmentButton.swift in Sources */,
+				E622732F5864581E8A234361 /* FocusPlanBoard.swift in Sources */,
 				178CD8CDFDFC581E0DEA5C17 /* FocusPlanView.swift in Sources */,
 				9208C2AE3FC146F0F63CCD2F /* FormTextField.swift in Sources */,
 				EC0EC66AF6A143704EC053CD /* FrameStateView.swift in Sources */,

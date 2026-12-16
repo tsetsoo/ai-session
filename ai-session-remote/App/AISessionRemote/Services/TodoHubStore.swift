@@ -380,6 +380,38 @@ final class TodoHubStore {
         hasLoadedOnce = true
         // As if just fetched: the sync line reads "Synced · just now", not the real cache's age.
         cachedAt = .now
+        seedDemoFocus()
+    }
+
+    /// Three weeks of plans around today, so the day strip and the planning board have content.
+    private func seedDemoFocus() {
+        let today = FocusPlan.day()
+        func entry(_ id: String, _ outcome: String, _ size: String, done: Bool = false) -> [String: Any] {
+            ["todo_id": id, "outcome": outcome, "size": size, "next_action": "", "done": done, "deferred": false]
+        }
+        let plans: [Int: [[String: Any]]] = [
+            -1: [entry("t1", "Rate import runs clean on last night's file", "big", done: true),
+                 entry("t5", "Party-size rates agreed with Santé", "medium")],
+            0: [entry("t1", "Rate import handles the new CSV columns", "big"),
+                entry("t3", "HTIF follow-up sent to all twelve leads", "small"),
+                entry("t4", "Scraper retries stop after three attempts", "medium")],
+            2: [entry("t8", "Comparison page shows live rates", "big")],
+        ]
+        for offset in -10...14 {
+            let day = FocusPlan.day(today, offsetBy: offset)
+            let entries = plans[offset] ?? []
+            let response: [String: Any] = [
+                "plan": ["day": day, "revision": entries.isEmpty ? 0 : 1, "entries": entries,
+                         "main_todo_id": entries.first?["todo_id"] ?? NSNull(), "closed": offset < 0],
+                "candidates": offset == 1 ? [entry("t5", "Party-size rates agreed with Santé", "medium")] : [],
+            ]
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            guard let data = try? JSONSerialization.data(withJSONObject: response),
+                  let decoded = try? decoder.decode(FocusPlanResponse.self, from: data) else { continue }
+            loadedFocus[day] = decoded
+            if !entries.isEmpty { savedFocusDays.append(day) }
+        }
     }
     #endif
 
@@ -1586,6 +1618,12 @@ final class TodoHubStore {
     var focusPlan: FocusPlan? { focusPlan(for: FocusPlan.day()) }
 
     func focusPlan(for day: String) -> FocusPlan? { loadedFocus[day]?.plan }
+    /// Days with something planned: the saved days, minus those read here and found empty.
+    var plannedFocusDays: Set<String> {
+        Set(savedFocusDays.filter { day in
+            loadedFocus[day].map { $0.plan.entries.contains { !$0.deferred } } ?? true
+        })
+    }
     func focusCandidates(for day: String) -> [FocusEntry] { loadedFocus[day]?.candidates ?? [] }
     func focusError(for day: String) -> String? { focusErrors[day] }
 

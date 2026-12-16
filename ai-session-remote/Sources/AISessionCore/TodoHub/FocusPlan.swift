@@ -58,6 +58,21 @@ public struct FocusPlan: Codable, Equatable, Sendable {
         TodayTime.formatter("yyyy-MM-dd").date(from: day)
     }
 
+    /// The day `days` away from `day`; `day` itself when it isn't a date.
+    public static func day(_ day: String, offsetBy days: Int) -> String {
+        guard let date = date(forDay: day),
+              let moved = TodayTime.calendar.date(byAdding: .day, value: days, to: date) else { return day }
+        return self.day(moved)
+    }
+
+    /// Monday to Sunday of the week that holds `day`.
+    public static func week(containing day: String) -> [String] {
+        guard let date = date(forDay: day) else { return [day] }
+        let weekday = TodayTime.calendar.component(.weekday, from: date)
+        let monday = self.day(day, offsetBy: -((weekday + 5) % 7))
+        return (0..<7).map { self.day(monday, offsetBy: $0) }
+    }
+
     public static func nextDay(after date: Date) -> Date {
         TodayTime.calendar.dateInterval(of: .day, for: date)?.end ?? date.addingTimeInterval(60)
     }

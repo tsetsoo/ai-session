@@ -43,6 +43,12 @@ targets:
           - UIApplicationShortcutItemType: com.aisessionremote.newTodo
             UIApplicationShortcutItemTitle: New Todo
             UIApplicationShortcutItemIconSymbolName: plus
+        # A todo dragged into a day on the planning board.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.aisessionremote.focus-todo
+            UTTypeDescription: AI Session Planned Todo
+            UTTypeConformsTo:
+              - public.data
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -176,6 +182,11 @@ targets:
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.aisessionremote.todo
             UTTypeDescription: AI Session Todo
+            UTTypeConformsTo:
+              - public.data
+          # A todo dragged into a day on the planning board.
+          - UTTypeIdentifier: com.aisessionremote.focus-todo
+            UTTypeDescription: AI Session Planned Todo
             UTTypeConformsTo:
               - public.data
         NSHumanReadableCopyright: ""

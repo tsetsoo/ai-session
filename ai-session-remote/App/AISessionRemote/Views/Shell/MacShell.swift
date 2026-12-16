@@ -710,6 +710,10 @@ struct MacShell: View {
             if model.selectedTodoID == nil {
                 model.selectedTodoID = DemoFixtures.value(after: "-uiDemoOpen") ?? model.board.open.first?.todoId
             }
+            // `-uiDemoMode today|automation`: that mode instead of Sessions.
+            if let mode = DemoFixtures.value(after: "-uiDemoMode").flatMap(AppMode.init(rawValue:)) {
+                model.appMode = mode
+            }
             // `-uiDemoPalette <query>`: the ⌘K palette open with that query ("" for none).
             if let query = DemoFixtures.value(after: "-uiDemoPalette") {
                 initialPaletteQuery = query

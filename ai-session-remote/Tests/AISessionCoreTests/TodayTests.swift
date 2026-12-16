@@ -37,6 +37,16 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(ReminderRepeat.weekdays.label, "Weekdays")
     }
 
+    func testFocusDayStepsAndWeeks() {
+        XCTAssertEqual(FocusPlan.day("2026-12-31", offsetBy: 1), "2027-01-01")
+        XCTAssertEqual(FocusPlan.day("2026-03-30", offsetBy: -1), "2026-03-29", "across the clock change")
+        // 2026-12-16 is a Wednesday, 2026-12-20 a Sunday.
+        XCTAssertEqual(FocusPlan.week(containing: "2026-12-16").first, "2026-12-14")
+        XCTAssertEqual(FocusPlan.week(containing: "2026-12-20"),
+                       ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20"])
+        XCTAssertEqual(FocusPlan.week(containing: "2026-12-14").first, "2026-12-14")
+    }
+
     func testSnoozeTimesInSofia() {
         // 2026-11-03 14:20 in Sofia (UTC+2).
         let now = ISO8601DateFormatter().date(from: "2026-11-03T12:20:00Z")!
