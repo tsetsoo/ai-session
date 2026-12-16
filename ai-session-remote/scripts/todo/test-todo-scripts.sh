@@ -489,6 +489,8 @@ class Hub(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def log_message(self, *args):
         pass
+import socket
+socket.getfqdn = lambda name="": name or "localhost"  # HTTPServer.server_bind: no reverse DNS (stalls on CI runners)
 server = HTTPServer(("127.0.0.1", 0), Hub)
 open(port_path, "w").write(str(server.server_port))
 server.serve_forever()
@@ -780,6 +782,8 @@ class Hub(BaseHTTPRequestHandler):
     do_POST = do_PUT = answer
     def log_message(self, *args):
         pass
+import socket
+socket.getfqdn = lambda name="": name or "localhost"  # HTTPServer.server_bind: no reverse DNS (stalls on CI runners)
 server = HTTPServer(("127.0.0.1", 0), Hub)
 open(port_path, "w").write(str(server.server_port))
 server.serve_forever()
@@ -787,7 +791,7 @@ PY
 drift_hub_pid=$!
 EXTRA_PIDS="$EXTRA_PIDS $drift_hub_pid"
 for _ in $(seq 1 200); do [[ -s "$DRIFT_HUB_PORT" ]] && break; sleep 0.1; done
-[[ -s "$DRIFT_HUB_PORT" ]] || fail "the drift test hub did not start: $(cat "${DRIFT_DIR}/hub.err" 2>/dev/null) python3=$(command -v python3) $(python3 --version 2>&1) alive=$(kill -0 "$drift_hub_pid" 2>&1 && echo yes) ps=$(ps -o stat=,command= -p "$drift_hub_pid" 2>&1) lhub=$(cat "$LHUB_PORT_FILE" 2>&1) files=$(ls -la "$DRIFT_DIR" 2>&1 | tr '\n' ' ')"
+[[ -s "$DRIFT_HUB_PORT" ]] || fail "the drift test hub did not start: $(cat "${DRIFT_DIR}/hub.err" 2>/dev/null)"
 DRIFT_CONF="${DRIFT_DIR}/hub.conf"
 printf "TODO_HUB_URL='http://127.0.0.1:%s'\nTODO_HELPER_API_TOKEN='helper-secret'\n" "$(cat "$DRIFT_HUB_PORT")" >"$DRIFT_CONF"
 cat >"${SANDBOX}/fake-drift-status" <<EOF
@@ -1036,6 +1040,8 @@ class Hub(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def log_message(self, *args):
         pass
+import socket
+socket.getfqdn = lambda name="": name or "localhost"  # HTTPServer.server_bind: no reverse DNS (stalls on CI runners)
 server = HTTPServer(("127.0.0.1", 0), Hub)
 open(port_path, "w").write(str(server.server_port))
 server.serve_forever()
@@ -1280,6 +1286,8 @@ class Hub(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+import socket
+socket.getfqdn = lambda name="": name or "localhost"  # HTTPServer.server_bind: no reverse DNS (stalls on CI runners)
 server = HTTPServer(("127.0.0.1", 0), Hub)
 with open(port_path, "w") as f:
     f.write(str(server.server_port))
@@ -5961,6 +5969,8 @@ class Hub(BaseHTTPRequestHandler):
     do_PUT = handle_one
     def log_message(self, *args):
         pass
+import socket
+socket.getfqdn = lambda name="": name or "localhost"  # HTTPServer.server_bind: no reverse DNS (stalls on CI runners)
 server = HTTPServer(("127.0.0.1", 0), Hub)
 open(os.path.join(d, "port"), "w").write(str(server.server_port))
 server.serve_forever()
@@ -7679,6 +7689,8 @@ class Sentry(BaseHTTPRequestHandler):
     do_PUT = handle_any
     def log_message(self, *args):
         pass
+import socket
+socket.getfqdn = lambda name="": name or "localhost"  # HTTPServer.server_bind: no reverse DNS (stalls on CI runners)
 server = HTTPServer(("127.0.0.1", 0), Sentry)
 open(os.path.join(d, "port"), "w").write(str(server.server_port))
 server.serve_forever()
