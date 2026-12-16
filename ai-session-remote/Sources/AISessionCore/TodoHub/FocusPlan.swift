@@ -44,7 +44,9 @@ public struct FocusPlan: Codable, Equatable, Sendable {
     public var mainTodoId: String?
     public var activeTodoId: String?
     public var closed: Bool
+    public var scoped: Bool?
 
+    public var canManageDay: Bool { scoped != true }
     public var points: Int { entries.filter { !$0.deferred }.reduce(0) { $0 + $1.size.points } }
     public var active: FocusEntry? { entries.first { $0.todoId == activeTodoId } }
 

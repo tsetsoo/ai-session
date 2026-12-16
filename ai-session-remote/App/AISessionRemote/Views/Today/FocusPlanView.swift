@@ -88,9 +88,9 @@ struct FocusPlanList<Header: View, Footer: View>: View {
                         ForEach(deferred) { entry in row(entry, in: plan) }
                     }
                 }
-                if canEdit && plan.closed {
+                if canEdit, plan.closed, plan.canManageDay {
                     Button("Reopen Plan") { change(plan) { $0.closed = false } }
-                } else if canEdit {
+                } else if canEdit, !plan.closed {
                     Button { sheet = .pick(day: plan.day, create: false) } label: {
                         Label(isToday ? "Add to Today" : "Add to Plan", systemImage: "plus")
                     }
@@ -98,7 +98,7 @@ struct FocusPlanList<Header: View, Footer: View>: View {
                         Label(isToday ? "New Todo for Today" : "New Todo for This Day", systemImage: "plus.square")
                     }
                     .disabled(store.isOffline)
-                    if isToday, !plan.entries.isEmpty {
+                    if isToday, plan.canManageDay, !plan.entries.isEmpty {
                         Button("Wrap Up Today") { sheet = .wrapUp(plan) }
                     }
                 }
@@ -114,24 +114,29 @@ struct FocusPlanList<Header: View, Footer: View>: View {
 
     private func capacity(_ plan: FocusPlan) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            LabeledContent("Capacity", value: "\(plan.points) / \(FocusPlan.maximum)")
+            LabeledContent(plan.canManageDay ? "Capacity" : "Visible Work",
+                           value: plan.canManageDay ? "\(plan.points) / \(FocusPlan.maximum)" : "\(plan.points) pts")
                 .monospacedDigit()
-            GeometryReader { proxy in
-                let scale = proxy.size.width / Double(FocusPlan.maximum)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.secondary.opacity(0.16))
-                    Capsule().fill(plan.points > FocusPlan.target ? Color.orange : Color.accentColor)
-                        .frame(width: scale * Double(plan.points))
-                    Rectangle().fill(Color.primary.opacity(0.65))
-                        .frame(width: 2)
-                        .offset(x: scale * Double(FocusPlan.target) - 1)
+            if plan.canManageDay {
+                GeometryReader { proxy in
+                    let scale = proxy.size.width / Double(FocusPlan.maximum)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.secondary.opacity(0.16))
+                        Capsule().fill(plan.points > FocusPlan.target ? Color.orange : Color.accentColor)
+                            .frame(width: scale * Double(plan.points))
+                        Rectangle().fill(Color.primary.opacity(0.65))
+                            .frame(width: 2)
+                            .offset(x: scale * Double(FocusPlan.target) - 1)
+                    }
                 }
+                .frame(height: 7)
+                .accessibilityHidden(true)
+                Text(plan.closed ? "Day closed" : "24 planned · \(max(0, FocusPlan.maximum - max(FocusPlan.target, plan.points))) reserve left")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if plan.closed {
+                Text("Day closed").font(.caption).foregroundStyle(.secondary)
             }
-            .frame(height: 7)
-            .accessibilityHidden(true)
-            Text(plan.closed ? "Day closed" : "24 planned · \(max(0, FocusPlan.maximum - max(FocusPlan.target, plan.points))) reserve left")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -183,7 +188,7 @@ struct FocusPlanList<Header: View, Footer: View>: View {
                             sheet = .edit(returning, day: plan.day)
                         }
                     } else if !entry.done && !entry.deferred {
-                        if plan.mainTodoId != entry.todoId {
+                        if plan.canManageDay, plan.mainTodoId != entry.todoId {
                             Button("Make Main Outcome") { change(plan) { $0.mainTodoId = entry.todoId } }
                         }
                         if isToday {
@@ -238,7 +243,7 @@ struct FocusPlanList<Header: View, Footer: View>: View {
     }
 
     private func open(_ entry: FocusEntry, in plan: FocusPlan) {
-        if !isToday || plan.closed || entry.done || entry.deferred || plan.activeTodoId == entry.id {
+        if !isToday || !plan.canManageDay || plan.closed || entry.done || entry.deferred || plan.activeTodoId == entry.id {
             onOpenTodo(entry.id)
         } else {
             change(plan, open: entry.id) { $0.activeTodoId = entry.id }
@@ -533,7 +538,7 @@ struct FocusEntryEditor: View {
         } else {
             plan.entries.append(entry)
         }
-        if plan.mainTodoId == nil, !entry.deferred { plan.mainTodoId = entry.id }
+        if plan.canManageDay, plan.mainTodoId == nil, !entry.deferred { plan.mainTodoId = entry.id }
         Task {
             do {
                 try await store.saveFocus(plan)

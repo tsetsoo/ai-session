@@ -35,7 +35,9 @@ Scoped tokens can also make these writes:
 | Computer | Rename a granted computer and set its MCP defaults. |
 | Conversation | Start a conversation in a granted project on a granted computer. Add an agent from, save, remove, or reopen a conversation when its todo, project and computer are visible to the token. “Continue with this” also requires access to every open conversation it would close. Selecting a research result requires full access. |
 
-Creating a project or creating or deleting a computer, changing a project's folder or repository, and changing a computer's SSH settings require a full-access token. The same applies to WebSocket updates and endpoints for other resources.
+Set `"include_focus_plans": true` on an app token to enable Today for that token. The app can view, add, edit, defer, and finish outcomes for todos within its existing grants. The shared plan keeps its 36-point cap. Day-level controls, including opening or closing the plan and choosing its main or active outcome, require full access.
+
+Creating a project or creating or deleting a computer, changing a project's folder or repository, and changing a computer's SSH settings require a full-access token. The same applies to WebSocket updates and endpoints for other resources, including Today briefing data.
 
 When switching an existing app installation from a full-access token to a scoped token, clear the app's existing hub cache before giving that installation to a restricted user. Older snapshots may contain data downloaded with the full-access token.
 

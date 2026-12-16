@@ -24,6 +24,7 @@ pub struct ResourceScope {
     pub computer_ids: HashSet<String>,
     pub todo_ids: HashSet<String>,
     pub include_computer_projects: bool,
+    pub include_focus_plans: bool,
     helper_computer_id: Option<String>,
 }
 
@@ -117,7 +118,7 @@ impl ScopedTokens {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "Scoped token file must contain non-admin tokens of at least 32 visible ASCII characters"));
         }
         if tokens.values().any(|scope| scope.helper_computer_id.as_ref().is_some_and(|id| {
-            id.trim().is_empty() || id.trim() != id || scope.include_computer_projects
+            id.trim().is_empty() || id.trim() != id || scope.include_computer_projects || scope.include_focus_plans
                 || !scope.project_ids.is_empty() || !scope.computer_ids.is_empty() || !scope.todo_ids.is_empty()
         })) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "A helper token must name exactly one computer and cannot have app grants"));
@@ -173,9 +174,11 @@ pub(crate) fn forbidden(message: &str) -> HttpResponse {
     HttpResponse::Forbidden().json(serde_json::json!({"error": message}))
 }
 
-fn scoped_route(method: &actix_web::http::Method, path: &str) -> bool {
+fn scoped_route(method: &actix_web::http::Method, path: &str, scope: &ResourceScope) -> bool {
     use actix_web::http::Method;
     match (method, path.split('/').collect::<Vec<_>>().as_slice()) {
+        (&Method::GET, ["", "api", "today", "focus"])
+        | (&Method::GET | &Method::PUT, ["", "api", "today", "focus", _]) => scope.include_focus_plans,
         (&Method::PUT | &Method::DELETE, ["", "api", "push", "live-activities", id]) => !id.is_empty(),
         (&Method::GET, ["", "api", "todos" | "projects" | "computers" | "conversations"])
         | (&Method::POST, ["", "api", "todos"]) => true,
@@ -242,7 +245,7 @@ pub async fn require_token<B: MessageBody + 'static>(
                 req.extensions_mut().insert(HelperComputer(id.clone()));
                 return next.call(req).await.map(ServiceResponse::map_into_left_body);
             }
-        } else if scoped_route(req.method(), path) {
+        } else if scoped_route(req.method(), path, &scope) {
             req.extensions_mut().insert(scope);
             return next.call(req).await.map(ServiceResponse::map_into_left_body);
         }

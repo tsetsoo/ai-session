@@ -11,7 +11,9 @@ struct TodaySidebar: View {
 
     var body: some View {
         List(selection: Binding<TodayItem?>(get: { model.todayItem }, set: { if let item = $0 { model.todayItem = item; model.todaySelection = nil } })) {
-            ForEach(TodayItem.allCases.filter { $0 != .today }) { item in
+            ForEach(TodayItem.allCases.filter { item in
+                item != .today && (model.store.focusPlan?.scoped != true || item == .todaysTodos)
+            }) { item in
                 Label(item.title, systemImage: item.systemImage)
                     .badge(item == .reminders ? model.store.dueReminderCount : 0)
                     .tag(item)
@@ -108,7 +110,7 @@ struct TodaySummaryList: View {
         FocusPlanList(store: store, onOpenTodo: onOpenTodo, onShowTodayTodos: { onShow(.todaysTodos) },
                       header: { EmptyView() }, footer: {
             attentionSection(board, todos: todos)
-            if showsWeeklyRow && WeeklyRecap.isRecapDay(.now) {
+            if showsWeeklyRow && store.focusPlan?.scoped != true && WeeklyRecap.isRecapDay(.now) {
                 Button { onShow(.weekly) } label: {
                     Label("Last week's recap", systemImage: "calendar.badge.checkmark")
                 }
@@ -144,7 +146,7 @@ struct TodaySummaryList: View {
                     }
                     .skinnedRows()
                 }
-            } else {
+            } else if store.focusPlan?.scoped != true {
                 Text("Today needs a newer hub.").foregroundStyle(.secondary)
             }
             if !board.open.isEmpty {
@@ -669,7 +671,9 @@ struct PhoneTodayRoot: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        ForEach(TodayItem.allCases.filter { $0 != .today }) { item in
+                        ForEach(TodayItem.allCases.filter { item in
+                            item != .today && (store.focusPlan?.scoped != true || item == .todaysTodos)
+                        }) { item in
                             Button(item.title, systemImage: item.systemImage) { onShow(item) }
                         }
                     } label: { Label("More", systemImage: "list.bullet") }
