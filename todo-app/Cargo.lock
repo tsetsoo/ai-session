@@ -2009,7 +2009,7 @@ version = "0.1.0"
 dependencies = [
  "actix-web",
  "actix-ws",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "chrono-tz",
  "clap",

@@ -21,7 +21,7 @@ tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }
 # 0.13 switched to aws-lc by default; re-run the armv7 zigbuild before bumping.
 reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls", "json"] }
 ring = "0.17"
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
 unicode-normalization = "0.1"
