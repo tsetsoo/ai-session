@@ -21,8 +21,7 @@ struct FocusPlanList<Header: View, Footer: View>: View {
     let store: TodoHubStore
     let onOpenTodo: (String) -> Void
     var selectedDay: String? = nil
-    var showsNavigation = true
-    var onShowTodayTodos: () -> Void = {}
+    var onShowTodayTodos: (() -> Void)? = nil
     @ViewBuilder var header: () -> Header
     @ViewBuilder var footer: () -> Footer
     @State private var sheet: Sheet?
@@ -67,8 +66,10 @@ struct FocusPlanList<Header: View, Footer: View>: View {
 
     private var focusSection: some View {
         Section("Focus plan") {
-            if showsNavigation, selectedDay == nil {
-                Button(action: onShowTodayTodos) { Label("Today's Todos", systemImage: "checklist") }
+            if selectedDay == nil {
+                if let onShowTodayTodos {
+                    Button(action: onShowTodayTodos) { Label("Today's Todos", systemImage: "checklist") }
+                }
                 Button { sheet = .browse } label: { Label("Day Plans", systemImage: "calendar") }
             }
             if let plan = store.focusPlan(for: day) {
@@ -278,70 +279,104 @@ struct TodayTodosList: View {
     let onOpenTodo: (String) -> Void
 
     var body: some View {
-        FocusPlanList(store: store, onOpenTodo: onOpenTodo, showsNavigation: false,
+        FocusPlanList(store: store, onOpenTodo: onOpenTodo,
                       header: { EmptyView() }, footer: { EmptyView() })
             .navigationTitle("Today's Todos")
     }
 }
 
 private struct FocusPlanBrowser: View {
+    private enum Page: Hashable {
+        case addDay
+        case plan(String)
+    }
+
     let store: TodoHubStore
     let onOpenTodo: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var date = Date()
-    @State private var showingSavedDays = true
+    @State private var path: [Page] = []
     @State private var historyError: String?
 
-    private var day: String { FocusPlan.day(date) }
-
     var body: some View {
-        NavigationStack {
-            FocusPlanList(store: store, onOpenTodo: { todoID in
-                dismiss()
-                onOpenTodo(todoID)
-            }, selectedDay: day, header: {
-                DatePicker("Plan date", selection: $date, displayedComponents: .date)
-                    .environment(\.timeZone, TodayTime.zone)
-                Button("Today") { date = .now }
-                    .disabled(day == FocusPlan.day())
-                DisclosureGroup("Saved Plans", isExpanded: $showingSavedDays) {
-                    if let historyError {
-                        Text(historyError).foregroundStyle(.secondary)
-                        Button("Retry") { Task { await loadHistory() } }
-                    }
-                    ForEach(store.savedFocusDays, id: \.self) { savedDay in
-                        if let savedDate = FocusPlan.date(forDay: savedDay) {
-                            Button {
-                                date = savedDate
-                                showingSavedDays = false
-                            } label: {
-                                LabeledContent {
-                                    if day == savedDay { Image(systemName: "checkmark").accessibilityHidden(true) }
-                                } label: {
-                                    Text(savedDate.formatted(
-                                        Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: TodayTime.zone)
-                                    ))
-                                }
-                            }
-                            .accessibilityAddTraits(day == savedDay ? .isSelected : [])
-                        }
+        NavigationStack(path: $path) {
+            days
+                .navigationTitle("Day Plans")
+                .navigationDestination(for: Page.self) { page in
+                    switch page {
+                    case .addDay:
+                        NewFocusDay(store: store) { day in path = [.plan(day)] }
+                    case let .plan(day):
+                        FocusPlanList(store: store, onOpenTodo: { todoID in
+                            dismiss()
+                            onOpenTodo(todoID)
+                        }, selectedDay: day, header: { EmptyView() }, footer: { EmptyView() })
+                            .navigationTitle(dateTitle(day))
+                            .refreshable { await store.loadFocus(day: day) }
                     }
                 }
-            }, footer: { EmptyView() })
-            .navigationTitle("Day Plans")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
-            .task { await loadHistory() }
-            .refreshable {
-                await loadHistory()
-                await store.loadFocus(day: day)
-            }
-            .onChange(of: store.todayAccessDenied) { _, denied in
-                if denied { dismiss() }
-            }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+                .task(id: store.revision) { await loadHistory() }
+                .refreshable { await loadHistory() }
+        }
+        .onChange(of: store.todayAccessDenied) { _, denied in
+            if denied { dismiss() }
         }
         #if os(macOS)
         .frame(minWidth: 450, minHeight: 450)
         #endif
+    }
+
+    private var days: some View {
+        let now = Date.now
+        let today = FocusPlan.day(now)
+        let tomorrow = FocusPlan.day(FocusPlan.nextDay(after: now))
+        let upcoming = store.savedFocusDays.filter { $0 > tomorrow }.reversed()
+        let past = store.savedFocusDays.filter { $0 < today }
+        return List {
+            Section {
+                dayLink(today, title: "Today")
+                dayLink(tomorrow, title: "Tomorrow")
+                NavigationLink(value: Page.addDay) { Label("Add Day", systemImage: "calendar.badge.plus") }
+            }
+            .skinnedRows()
+            if !upcoming.isEmpty {
+                Section("Upcoming Plans") {
+                    ForEach(upcoming, id: \.self) { dayLink($0) }
+                }
+                .skinnedRows()
+            }
+            if !past.isEmpty {
+                Section("Past Plans") {
+                    ForEach(past, id: \.self) { dayLink($0) }
+                }
+                .skinnedRows()
+            }
+            if let historyError {
+                Section {
+                    Text(historyError).foregroundStyle(.secondary)
+                    Button("Retry") { Task { await loadHistory() } }
+                }
+                .skinnedRows()
+            }
+        }
+        .skinnedList()
+    }
+
+    private func dayLink(_ day: String, title: String? = nil) -> some View {
+        NavigationLink(value: Page.plan(day)) {
+            if let title {
+                LabeledContent(title, value: dateTitle(day))
+            } else {
+                Text(dateTitle(day))
+            }
+        }
+    }
+
+    private func dateTitle(_ day: String) -> String {
+        FocusPlan.date(forDay: day)?.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: TodayTime.zone)
+                .weekday(.abbreviated)
+        ) ?? day
     }
 
     private func loadHistory() async {
@@ -350,6 +385,70 @@ private struct FocusPlanBrowser: View {
             historyError = nil
         } catch {
             historyError = focusErrorMessage(error)
+        }
+    }
+}
+
+private struct NewFocusDay: View {
+    let store: TodoHubStore
+    let onOpen: (String) -> Void
+    @State private var date = FocusPlan.nextDay(after: .now)
+    @State private var openingDay: String?
+    @State private var error: String?
+
+    private var day: String { FocusPlan.day(date) }
+    private var opensExistingDay: Bool { day == FocusPlan.day() || store.savedFocusDays.contains(day) }
+    private var scoped: Bool { store.focusPlan?.scoped == true }
+
+    var body: some View {
+        List {
+            Section {
+                DatePicker("Date", selection: $date, in: (FocusPlan.date(forDay: FocusPlan.day()) ?? .now)...,
+                           displayedComponents: .date)
+                    .environment(\.timeZone, TodayTime.zone)
+                    .disabled(openingDay != nil)
+                Button(opensExistingDay || scoped ? "Open Day" : "Add Day") {
+                    openingDay = day
+                }
+                .disabled(openingDay != nil || day < FocusPlan.day() || (!opensExistingDay && !scoped && store.isOffline))
+            } footer: {
+                if scoped { Text("The day appears in your plans after you add your first todo.") }
+            }
+            .skinnedRows()
+            if openingDay != nil {
+                ProgressView()
+            } else if let error {
+                Text(error).foregroundStyle(.secondary)
+            }
+        }
+        .skinnedList()
+        .navigationTitle("Add Day")
+        .onChange(of: day) { _, _ in error = nil }
+        .task(id: openingDay) {
+            if let openingDay { await open(openingDay) }
+        }
+    }
+
+    @MainActor
+    private func open(_ selectedDay: String) async {
+        error = nil
+        defer { openingDay = nil }
+        await store.loadFocus(day: selectedDay)
+        guard !Task.isCancelled else { return }
+        guard let plan = store.focusPlan(for: selectedDay) else {
+            error = store.focusError(for: selectedDay) ?? "Couldn’t load the plan."
+            return
+        }
+        do {
+            if plan.revision == 0, plan.canManageDay, selectedDay != FocusPlan.day() {
+                try await store.saveFocus(plan)
+            }
+            if !Task.isCancelled { onOpen(selectedDay) }
+        } catch TodoHubError.conflict where (store.focusPlan(for: selectedDay)?.revision ?? 0) > 0 {
+            // The refreshed plan already exists if another device reserved the date first.
+            if !Task.isCancelled { onOpen(selectedDay) }
+        } catch {
+            if !Task.isCancelled { self.error = focusErrorMessage(error) }
         }
     }
 }

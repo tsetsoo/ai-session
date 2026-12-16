@@ -57,7 +57,9 @@ pub struct Plan {
 
 fn read_plan(conn: &Connection, date: &str, previous: bool) -> FocusResult<Plan> {
     let sql = if previous {
-        "SELECT plan FROM focus_plans WHERE date < ?1 ORDER BY date DESC LIMIT 1"
+        "SELECT plan FROM focus_plans
+         WHERE date < ?1 AND json_array_length(plan, '$.entries') > 0
+         ORDER BY date DESC LIMIT 1"
     } else {
         "SELECT plan FROM focus_plans WHERE date = ?1"
     };
@@ -389,6 +391,15 @@ mod tests {
         );
 
         let mut future = next["plan"].clone();
+        assert_eq!(put(&pool, tomorrow, future.clone()).await.0, StatusCode::OK);
+        assert_eq!(
+            get(&pool, "/api/today/focus").await.1,
+            json!(["2026-12-16", "2026-12-15"])
+        );
+        let (_, after_empty_day) = get(&pool, "/api/today/focus/2026-12-17").await;
+        assert_eq!(after_empty_day["candidates"], next["candidates"]);
+
+        future["revision"] = json!(1);
         future["entries"] = json!([next["candidates"][0].clone()]);
         assert_eq!(put(&pool, tomorrow, future).await.0, StatusCode::OK);
         assert_eq!(
