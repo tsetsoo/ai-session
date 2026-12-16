@@ -785,7 +785,8 @@ open(port_path, "w").write(str(server.server_port))
 server.serve_forever()
 PY
 EXTRA_PIDS="$EXTRA_PIDS $!"
-for _ in $(seq 1 50); do [[ -s "$DRIFT_HUB_PORT" ]] && break; sleep 0.1; done
+for _ in $(seq 1 200); do [[ -s "$DRIFT_HUB_PORT" ]] && break; sleep 0.1; done
+[[ -s "$DRIFT_HUB_PORT" ]] || fail "the drift test hub did not start"
 DRIFT_CONF="${DRIFT_DIR}/hub.conf"
 printf "TODO_HUB_URL='http://127.0.0.1:%s'\nTODO_HELPER_API_TOKEN='helper-secret'\n" "$(cat "$DRIFT_HUB_PORT")" >"$DRIFT_CONF"
 cat >"${SANDBOX}/fake-drift-status" <<EOF
@@ -799,7 +800,7 @@ chmod +x "${SANDBOX}/fake-drift-status"
 tmux -L "$SOCK" new-session -d -s ai/codex/todo-drift -- sleep 300
 drift_pid=$(tmux -L "$SOCK" list-panes -t "=ai/codex/todo-drift:" -F '#{pane_pid}')
 out="$(AI_TODO_HUB_CONF="$DRIFT_CONF" AI_TODO_STATUS_BIN="${SANDBOX}/fake-drift-status" AI_TODO_OPEN_DETACH=1 \
-  "$OPEN" "ai/codex/todo-drift" '~/programming' "$X_RUN" codex 2>"$DRIFT_DIR/err")" || fail "opening a moved window failed: $(cat "$DRIFT_DIR/err")"
+  "$OPEN" "ai/codex/todo-drift" '~/programming' "$X_RUN" codex 2>"$DRIFT_DIR/err")" || fail "opening a moved window failed: $(cat "$DRIFT_DIR/err"); hub log: $(cat "$DRIFT_HUB_LOG" 2>/dev/null)"
 [[ "$out" == attach ]] || fail "a moved window printed '$out'"
 kill -0 "$drift_pid" 2>/dev/null || fail "following the window stopped it"
 grep -q "^PUT /api/conversations/conv-drift/session Bearer helper-secret {\"session_id\":\"$DRIFT_OTHER\",\"expected_session_id\":\"$X_RUN\"}" "$DRIFT_HUB_LOG" \
