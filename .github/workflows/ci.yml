@@ -1,8 +1,8 @@
 name: CI
 
 # Pull requests only. Pushes to main are covered by deploy-pi.yml, which gates
-# the deploy on Clippy and then cross-compiles the server itself — running these
-# jobs there too would just do the same work twice per push.
+# the deploy on Clippy — running these jobs there too would just do the same
+# work twice per push.
 # Cargo runs in todo-app/. Session-app pull requests do not build the server.
 on:
   pull_request:
