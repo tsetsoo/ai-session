@@ -21,7 +21,9 @@ From `todo-app/`:
 - `cargo build -p todo-server`
 - `./build.sh` for a release binary at `target/release/todo-server`
 
-GitHub Actions for the server live in `.github/workflows/` at this repo's root and run Cargo in `todo-app/`. A push to `main` publishes `pi-latest` on this public repo only when server files change. The Pi downloads it from `https://github.com/tsetsoo/ai-session/releases/download/pi-latest`.
+GitHub Actions for the server live in `.github/workflows/` at this repo's root and run Cargo in `todo-app/`. A push to `main` that changes server files runs `Deploy hub` (`deploy-pi.yml`): lint and the released-client compatibility check, then it moves the `pi-latest` tag to that commit.
+
+Since December 2026 the hub runs on a Mac, not the Pi. The Mac reads the `pi-latest` tag every two minutes and builds that commit itself, so deploying is still a push to `main`, and the workflow must keep moving the tag. The Mac's setup, updater and backups live in the private repo `tsetsoo/mac-server`. `todo-app/deploy/pi/` is kept for the record and no longer runs anywhere; the `pi-latest` release assets are frozen at the last Pi build.
 
 From `ai-session-remote/`:
 

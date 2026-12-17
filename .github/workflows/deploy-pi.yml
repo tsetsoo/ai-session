@@ -1,14 +1,13 @@
-name: Deploy Pi
+name: Deploy hub
 
 on:
   push:
     branches: [main]
-    # Don't spend a deploy on commits that cannot change the artifact. An
+    # Don't spend a deploy on commits that cannot change the server. An
     # allowlist, not paths-ignore: this repo also contains the session app, and
     # paths-ignore would still deploy when every changed file is outside
     # todo-app. A commit that touches the server and something else still
-    # deploys. Host-side scripts and units are copied to the Pi by hand and
-    # never reach the tarball.
+    # deploys.
     paths:
       - "todo-app/crates/**"
       - "todo-app/Cargo.toml"
@@ -34,8 +33,7 @@ defaults:
     working-directory: todo-app
 
 jobs:
-  # The deploy job cross-compiles the server. Run lint and released-client
-  # compatibility checks before publishing the Pi artifact.
+  # Lint and released-client compatibility checks gate the deploy.
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -79,102 +77,21 @@ jobs:
           fi
           ../ai-session-remote/scripts/check-hub-compatibility.sh
 
-  build:
-    name: Build armv7
+  # The server host builds the release itself: every two minutes it reads this
+  # tag and, if it moved, builds that commit, switches to it and rolls back if
+  # the new one does not answer. Moving the tag is the whole deploy, so it only
+  # happens after the checks above pass. The tag keeps its old name because the
+  # host is configured to follow it.
+  mark:
+    name: Move the deploy tag
     needs: [clippy, mac-compatibility]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb # nightly
-        with:
-          targets: armv7-unknown-linux-gnueabihf
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: todo-app
-          key: deploy-pi
-
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        with:
-          version: "0.16.0"
-
-      - name: Install cargo-zigbuild
-        run: cargo install cargo-zigbuild --version 0.24.1 --locked
-
-      - name: Cross-compile server (armv7, glibc <= 2.28 for Raspbian Buster)
-        run: cargo zigbuild --release -p todo-server --target armv7-unknown-linux-gnueabihf.2.28
-
-      - name: Pack release
-        run: |
-          stage="$(mktemp -d)"
-          cp "target/armv7-unknown-linux-gnueabihf/release/todo-server" "$stage/todo-server"
-          chmod +x "$stage/todo-server"
-          # The payload is just the server binary and its SHA. The Pi's updater must be
-          # the current deploy/pi/todo-update.sh (no frontend-dist requirement) before
-          # this ships: an older updater rejects a payload without frontend-dist/.
-          printf '%s\n' "${GITHUB_SHA}" > "$stage/SHA"
-          tar -C "$stage" -czf todo-pi.tar.gz todo-server SHA
-          printf '%s\n' "${GITHUB_SHA}" > SHA
-          ls -lh todo-pi.tar.gz SHA
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pi-release
-          path: |
-            todo-app/todo-pi.tar.gz
-            todo-app/SHA
-          if-no-files-found: error
-
-  # Holds the signing key and the write token. Runs no third-party action after
-  # checkout: only first-party checkout/download-artifact, then openssl and gh.
-  publish:
-    name: Sign + publish pi-latest
-    needs: [build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pi-release
-          path: todo-app
-
-      - name: Verify artifact
-        run: ls -lh todo-pi.tar.gz SHA
-
-      - name: Sign release
-        env:
-          PI_RELEASE_SIGNING_KEY: ${{ secrets.PI_RELEASE_SIGNING_KEY }}
+      - name: Point pi-latest at this commit
         run: |
-          # Fail closed: never publish an unsigned release. The Pi refuses one anyway.
-          if [ -z "$PI_RELEASE_SIGNING_KEY" ]; then
-            echo "::error::PI_RELEASE_SIGNING_KEY is not set; refusing to publish an unsigned Pi release"
-            exit 1
-          fi
-          key="$RUNNER_TEMP/pi-release-signing-key"
-          trap 'rm -f "$key"' EXIT
-          ( umask 077; printf '%s\n' "$PI_RELEASE_SIGNING_KEY" > "$key" )
-          chmod 0600 "$key"
-          openssl dgst -sha256 -sign "$key" -out todo-pi.tar.gz.sig todo-pi.tar.gz
-          ls -l todo-pi.tar.gz.sig
-
-      - name: Publish pi-latest release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if gh release view pi-latest >/dev/null 2>&1; then
-            gh release upload pi-latest todo-pi.tar.gz todo-pi.tar.gz.sig SHA --clobber
-          else
-            gh release create pi-latest todo-pi.tar.gz todo-pi.tar.gz.sig SHA \
-              --title "Pi deploy (rolling)" \
-              --notes "Rolling artifact for raspberrypi. Updated when the server changes on main." \
-              --latest=false
-          fi
-          # Move tag to this commit so release points at current main tip
           git tag -f pi-latest "$GITHUB_SHA"
           git push -f origin refs/tags/pi-latest
