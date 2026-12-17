@@ -2,6 +2,10 @@ import AISessionCore
 import SwiftTerm
 import XCTest
 @testable import AISessionRemote
+#if os(iOS)
+import SwiftUI
+import UIKit
+#endif
 
 /// A terminal that connects instantly and can report a close later, the way a Cursor pane
 /// exits after the SSH channel is already up.
@@ -32,6 +36,53 @@ private final class ClosingTransport: TerminalTransport {
 
 @MainActor
 final class TerminalReconnectTests: XCTestCase {
+    #if os(iOS)
+    func testPhoneReconnectReattachesTheOriginalTodoConversation() async throws {
+        let config = HostConnectionConfig(host: "mac", port: 22, username: "test-user", privateKeyPEM: Data())
+        let conversation = Conversation(
+            id: "second-conversation", todoId: "t1",
+            computer: Computer(id: "c1", name: "Test Mac", hostname: "mac", username: "test-user"),
+            cwd: "~/proj", tool: "claude", tmuxName: "todo-t1-second",
+            sessionId: "second-session", status: .idle
+        )
+        let open = OpenTodoConversation(conversation: conversation, hostID: UUID(), config: config, title: "Fix it")
+        let expectedMode = TerminalMode.attach(open.attachCommand)
+        let handle = TerminalHandle()
+        var attempts: [(HostConnectionConfig, TerminalMode, ClosingTransport)] = []
+        let surface = TerminalSurface(config: open.config, mode: expectedMode, focusOnConnect: false, handle: handle) {
+            config, mode in
+            let transport = ClosingTransport()
+            attempts.append((config, mode, transport))
+            return transport
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 500))
+        window.rootViewController = UIHostingController(rootView: surface)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        try await waitForState(.connected, on: handle)
+        XCTAssertEqual(attempts.count, 1)
+        try XCTUnwrap(attempts.first).2.closePane(exitStatus: nil)
+        try await waitForState(.failed, on: handle)
+
+        // The chat's Reconnect button calls this same handle.
+        handle.reconnect()
+        try await waitForState(.connected, on: handle)
+        XCTAssertEqual(attempts.map(\.0), [open.config, open.config])
+        XCTAssertEqual(attempts.map(\.1), [expectedMode, expectedMode])
+    }
+
+    private func waitForState(_ expected: TerminalConnectionState, on handle: TerminalHandle) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(5)
+        while handle.connectionState != expected && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try XCTUnwrap(handle.connectionState == expected ? true : nil,
+                      "Expected \(expected), got \(handle.connectionState)")
+    }
+    #endif
+
     func testHitTargetPutsTheCardInFrontOfTheGrid() {
         XCTAssertEqual(TerminalHitTarget.resolve(isFrontmost: true, isDisconnected: true), .cover)
         XCTAssertEqual(TerminalHitTarget.resolve(isFrontmost: true, isDisconnected: false), .grid)
