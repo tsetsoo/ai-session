@@ -1043,6 +1043,28 @@ fn done(result: Result<impl serde::Serialize, WatchError>, broadcaster: &Broadca
     }
 }
 
+pub async fn handoff_status(pool: web::Data<DbPool>, path: web::Path<String>) -> HttpResponse {
+    let conn = conn!(pool);
+    let status = (|| -> Result<Option<serde_json::Value>, WatchError> {
+        let prefix = format!("{GUARDED_HANDOFF_PREFIX}{}\n", path.into_inner());
+        let latest = conn.query_row(
+            "SELECT r.id, c.status, c.status_turn_ns IS NOT NULL, c.paused_kind IS NOT NULL FROM job_runs r LEFT JOIN conversations c ON c.id = r.conversation_id
+             WHERE substr(r.note, 1, length(?1)) = ?1 ORDER BY r.rowid DESC LIMIT 1",
+            [prefix],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?,
+                      row.get::<_, bool>(2)?, row.get::<_, bool>(3)?)),
+        ).optional()?;
+        let Some((id, status, has_turn, paused)) = latest else { return Ok(None) };
+        let Some(mut run) = load_run(&conn, &id)? else { return Ok(None) };
+        run.note = None;
+        Ok(Some(serde_json::json!({"run": run, "conversation_status": status, "has_turn": has_turn, "paused": paused})))
+    })();
+    match status {
+        Ok(status) => HttpResponse::Ok().json(status),
+        Err(error) => respond(error),
+    }
+}
+
 pub async fn approve_handoff(
     pool: web::Data<DbPool>,
     broadcaster: web::Data<Broadcaster>,

@@ -1198,6 +1198,11 @@ final class TodoHubStore {
         refreshSoon()
     }
 
+    func guardedHandoffStatus(conversationID: String) async throws -> GuardedHandoffStatus? {
+        guard let client = hubClient() else { throw TodoHubError.invalidBaseURL }
+        return try await client.guardedHandoffStatus(id: conversationID)
+    }
+
     func approveGuardedHandoff(_ conversation: Conversation, message: String) async throws {
         guard let client = hubClient() else { throw TodoHubError.invalidBaseURL }
         let closed = try await client.approveGuardedHandoff(

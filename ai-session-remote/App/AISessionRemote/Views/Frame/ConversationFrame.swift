@@ -69,6 +69,11 @@ struct ConversationFrame: View {
     @State private var showingDeleteConfirmation = false
     @State private var renameTarget: Todo?
     @State private var showingCloseConfirmation = false
+    @State private var handoffFollowUp: GuardedHandoffStatus?
+    @State private var handoffFollowUpSourceID: String?
+    @State private var handoffRetryRun: JobRun?
+    @State private var isRetryingHandoff = false
+    @State private var handoffRetryError: String?
     @State private var guardedHandoffSource: Conversation?
     @State private var guardedHandoffMessage = ""
     @State private var guardedHandoffError: String?
@@ -182,6 +187,22 @@ struct ConversationFrame: View {
 
     private var frame: some View {
         serversPresentation(frameContent)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let handoffFollowUp, handoffFollowUpSourceID == conversation?.id {
+                    handoffFollowUpBar(handoffFollowUp)
+                }
+            }
+            .task(id: "\(handoffStatusSourceID ?? "")|\(conversation?.status == .closed)") {
+                await observeHandoffStatus(handoffStatusSourceID)
+            }
+            .confirmationDialog("Retry guarded handoff?", isPresented: Binding(
+                get: { handoffRetryRun != nil },
+                set: { if !$0 { handoffRetryRun = nil } }
+            ), presenting: handoffRetryRun) { run in
+                Button("Retry Handoff") { retryHandoffFromConversation(run) }
+            } message: { _ in
+                Text("Close the previous follow-up from its conversation before retrying. This queues the same approved instructions.")
+            }
             .sheet(isPresented: Binding(
                 get: { guardedHandoffSource != nil },
                 set: { if !$0 && !submittingGuardedHandoff { guardedHandoffSource = nil } }
@@ -1380,6 +1401,100 @@ struct ConversationFrame: View {
 
     private func showCopied() {
         copied.show(true)
+    }
+
+    private var handoffStatusSourceID: String? {
+        guard isFrontmost, !store.isOffline, let conversation, !conversation.id.isEmpty else { return nil }
+        return conversation.id
+    }
+
+    private func observeHandoffStatus(_ sourceID: String?) async {
+        guard let sourceID else { return }
+        if handoffFollowUpSourceID != sourceID { handoffRetryError = nil }
+        while !Task.isCancelled {
+            do {
+                let latest = try await store.guardedHandoffStatus(conversationID: sourceID)
+                guard !Task.isCancelled, conversation?.id == sourceID else { return }
+                handoffFollowUpSourceID = latest == nil ? nil : sourceID
+                handoffFollowUp = latest
+                if latest == nil { return }
+            } catch TodoHubError.server(let status, _) where (400..<500).contains(status) && status != 408 && status != 429 {
+                return
+            } catch {
+                // A failed request does not tell us whether approval queued a handoff.
+                // Keep checking while this conversation is visible.
+            }
+            try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
+    private func handoffFollowUpBar(_ followUp: GuardedHandoffStatus) -> some View {
+        let run = followUp.run
+        let canRetry = run.state == "failed" || run.state == "missed"
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(handoffStatusTitle(followUp)).font(.callout.weight(.medium))
+                Spacer()
+                if let todoID = run.todoId, let appModel {
+                    Button("Open Follow-up", systemImage: "arrow.up.forward.app") {
+                        Task { await appModel.openFromNotification(todoID) }
+                    }
+                }
+                if canRetry {
+                    Button("Retry", systemImage: "arrow.clockwise") {
+                        if run.todoId == nil {
+                            retryHandoffFromConversation(run)
+                        } else {
+                            handoffRetryRun = run
+                        }
+                    }
+                    .disabled(isRetryingHandoff || store.isOffline)
+                }
+            }
+            if canRetry, let result = run.result {
+                Text(result).font(.caption).foregroundStyle(.secondary)
+            }
+            if let handoffRetryError {
+                Text(handoffRetryError).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .padding(8)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func handoffStatusTitle(_ followUp: GuardedHandoffStatus) -> String {
+        switch followUp.run.state {
+        case "failed", "missed": return "Guarded follow-up failed"
+        case "due", "waiting": return "Guarded follow-up queued"
+        case "running": return "Guarded follow-up starting"
+        case "done":
+            switch followUp.conversationStatus {
+            case .busy: return "Guarded follow-up running"
+            case .waiting: return "Guarded follow-up needs input"
+            case .idle where followUp.paused: return "Guarded follow-up paused"
+            case .idle where followUp.hasTurn: return "Guarded follow-up ready to review"
+            case .closed: return "Guarded follow-up closed"
+            default: return "Guarded follow-up started"
+            }
+        default: return "Guarded follow-up"
+        }
+    }
+
+    private func retryHandoffFromConversation(_ run: JobRun) {
+        guard let sourceID = handoffFollowUpSourceID, !isRetryingHandoff else { return }
+        isRetryingHandoff = true
+        handoffRetryError = nil
+        Task {
+            defer { isRetryingHandoff = false }
+            do {
+                try await store.retryGuardedHandoff(run)
+                let latest = try await store.guardedHandoffStatus(conversationID: sourceID)
+                if conversation?.id == sourceID { handoffFollowUp = latest }
+            } catch {
+                if conversation?.id == sourceID { handoffRetryError = error.localizedDescription }
+            }
+        }
     }
 
     private var guardedHandoffDraft: String? {

@@ -181,6 +181,13 @@ public struct JobRun: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var attemptEffort: String?
 }
 
+public struct GuardedHandoffStatus: Decodable, Sendable {
+    public let run: JobRun
+    public let conversationStatus: ConversationStatus?
+    public let hasTurn: Bool
+    public let paused: Bool
+}
+
 public struct SchedulerJob: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String

@@ -1938,6 +1938,8 @@ mod watch_runner_tests {
         let message = "Update the parser and verify the booking fixture.";
         let (code, _) = post(&pool, &route, json!({"message": message, "status_revision": 6})).await;
         assert_eq!(code, StatusCode::CONFLICT);
+        let (_, absent) = get(&pool, &route).await;
+        assert!(absent.is_null());
         let approval = json!({"message": message, "status_revision": 7});
         for _ in 0..2 {
             let (code, closed) = post(&pool, &route, approval.clone()).await;
@@ -1968,6 +1970,25 @@ mod watch_runner_tests {
         assert_ne!(fix["conversation_id"], conversation);
         let prompt = fix["prompt"].as_str().unwrap();
         assert!(prompt.contains(message) && prompt.contains(conversation));
+        let followup_conversation = fix["conversation_id"].as_str().unwrap();
+        let followup_status = format!("/api/conversations/{conversation}/guarded-handoff");
+        conn.execute("UPDATE conversations SET status = 'idle' WHERE id = ?1", [followup_conversation]).unwrap();
+        let (code, cold) = get(&pool, &followup_status).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(cold["conversation_status"], "idle");
+        assert_eq!(cold["has_turn"], false);
+        assert_eq!(cold["paused"], false);
+        conn.execute(
+            "UPDATE conversations SET status_turn_ns = 1, paused_kind = 'limit' WHERE id = ?1",
+            [followup_conversation],
+        ).unwrap();
+        let (_, paused) = get(&pool, &followup_status).await;
+        assert_eq!(paused["has_turn"], true);
+        assert_eq!(paused["paused"], true);
+        conn.execute("UPDATE conversations SET paused_kind = NULL WHERE id = ?1", [followup_conversation]).unwrap();
+        let (_, completed) = get(&pool, &followup_status).await;
+        assert_eq!(completed["has_turn"], true);
+        assert_eq!(completed["paused"], false);
         assert_eq!(issue(&conn, "b1").1.as_deref(), Some(source.as_str()));
 
         let (code, _) = post(&pool, &format!("/api/runs/{followup}/finish"),
@@ -1992,6 +2013,11 @@ mod watch_runner_tests {
         let (code, next) = post(&pool, &format!("/api/runs/{early_failure}/retry"), json!({})).await;
         assert_eq!(code, StatusCode::CREATED);
         assert_eq!(next["note"], replacement["note"]);
+        let (code, status) = get(&pool, &format!("/api/conversations/{conversation}/guarded-handoff")).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(status["run"]["id"], next["id"]);
+        assert_eq!(status["run"]["state"], "due");
+        assert!(status["run"]["note"].is_null());
     }
 
     #[actix_web::test]
