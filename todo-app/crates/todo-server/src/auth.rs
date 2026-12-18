@@ -726,6 +726,8 @@ mod tests {
             (OTHER, "/api/watch/runs/r1/release", serde_json::json!({"keys": ["mine"]}), 404),
             (OTHER, "/api/watch/runs/r1/overwhelmed", serde_json::json!({"why": "x"}), 404),
             (MAC, "/api/watch/runs/missing/release", serde_json::json!({"keys": ["mine"]}), 404),
+            (MAC, "/api/conversations/source/guarded-handoff",
+                serde_json::json!({"message": "prepare a patch", "status_revision": 1}), 403),
             (MAC, "/api/watch/runs/r1/context", key.clone(), 200),
             (MAC, "/api/watch/runs/r1/checkpoint", serde_json::json!({"key": "mine", "note": "x"}), 404),
             (MAC, "/api/watch/runs/r1/overwhelmed", serde_json::json!({"why": "too many"}), 200),

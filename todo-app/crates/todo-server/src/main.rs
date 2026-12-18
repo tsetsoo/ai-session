@@ -215,6 +215,7 @@ pub(crate) fn api_routes(cfg: &mut web::ServiceConfig) {
         )
         .route("/api/watch/issues", web::get().to(watch::list_issues))
         .route("/api/watch/issues/{id}/resolve", web::post().to(watch::resolve_issue))
+        .route("/api/conversations/{id}/guarded-handoff", web::post().to(watch::approve_handoff))
         .route("/api/watch/issues/{id}/retry", web::post().to(watch::retry_issue))
         .route("/api/watch/issues/{id}/resolve-result", web::post().to(watch::resolve_result))
         .route("/api/watch/runs/{id}/handoff-nudge", web::post().to(watch::run_handoff_nudge))

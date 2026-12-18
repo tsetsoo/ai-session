@@ -1191,18 +1191,29 @@ final class TodoHubStore {
         #if DEBUG
         if demo != nil { return } // demo data: nothing runs on a computer
         #endif
-        let result = try await NIOSSHClient().exec(
-            config,
-            command: TmuxCommandBuilder.killSessionExact(tmuxName: conversation.tmuxName)
-        )
-        // 1 = no such session (already gone), which is fine for "close".
-        guard result.exitCode == 0 || result.exitCode == 1 else {
-            throw SSHRemoteError.commandFailed(exitCode: result.exitCode, stderr: result.stderr)
-        }
+        try await stopConversationTerminal(conversation, config: config)
         guard let client = hubClient() else { throw TodoHubError.invalidBaseURL }
         let closed = try await client.closeConversation(id: conversation.id)
         remember(closed)
         refreshSoon()
+    }
+
+    func approveGuardedHandoff(_ conversation: Conversation, message: String) async throws {
+        guard let client = hubClient() else { throw TodoHubError.invalidBaseURL }
+        let closed = try await client.approveGuardedHandoff(
+            id: conversation.id, message: message, statusRevision: conversation.statusRevision
+        )
+        remember(closed)
+        refreshSoon()
+    }
+
+    func stopConversationTerminal(_ conversation: Conversation, config: HostConnectionConfig) async throws {
+        let result = try await NIOSSHClient().exec(
+            config, command: TmuxCommandBuilder.killSessionExact(tmuxName: conversation.tmuxName)
+        )
+        guard result.exitCode == 0 || result.exitCode == 1 else {
+            throw SSHRemoteError.commandFailed(exitCode: result.exitCode, stderr: result.stderr)
+        }
     }
 
     /// "Continue with this": `chosen` becomes the todo's main conversation; the others are closed
@@ -1567,6 +1578,13 @@ final class TodoHubStore {
             _ = try await client.retryRun(id: attempt.runId, confirmedUnsent: confirmedUnsent)
         }
         await loadAllIdeas()
+    }
+
+    func retryGuardedHandoff(_ run: JobRun) async throws {
+        try await perform { client in
+            _ = try await client.retryRun(id: run.id, confirmedUnsent: run.todoId != nil)
+        }
+        await loadRecentRuns()
     }
 
     /// The computer a project's conversations usually run on.
