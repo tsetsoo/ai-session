@@ -278,6 +278,10 @@ public struct TodoHubClient: Sendable {
         try await decode(Conversation.self, send("POST", "/api/conversations/\(escape(id))/close"))
     }
 
+    public func guardedHandoffStatus(id: String) async throws -> GuardedHandoffStatus? {
+        try await decode(GuardedHandoffStatus?.self, send("GET", "/api/conversations/\(escape(id))/guarded-handoff"))
+    }
+
     public func approveGuardedHandoff(id: String, message: String, statusRevision: Int) async throws -> Conversation {
         struct Approval: Encodable {
             let message: String
