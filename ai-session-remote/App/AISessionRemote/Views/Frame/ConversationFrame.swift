@@ -69,6 +69,10 @@ struct ConversationFrame: View {
     @State private var showingDeleteConfirmation = false
     @State private var renameTarget: Todo?
     @State private var showingCloseConfirmation = false
+    @State private var guardedHandoffSource: Conversation?
+    @State private var guardedHandoffMessage = ""
+    @State private var guardedHandoffError: String?
+    @State private var submittingGuardedHandoff = false
     @State private var failure: ActionFailure?
     @State private var sheet: FrameSheet?
     @State private var sidePanel: ConversationSidePanel?
@@ -178,6 +182,12 @@ struct ConversationFrame: View {
 
     private var frame: some View {
         serversPresentation(frameContent)
+            .sheet(isPresented: Binding(
+                get: { guardedHandoffSource != nil },
+                set: { if !$0 && !submittingGuardedHandoff { guardedHandoffSource = nil } }
+            )) {
+                guardedHandoffSheet
+            }
     }
 
     @ViewBuilder
@@ -204,6 +214,15 @@ struct ConversationFrame: View {
                     ToolBand(tool: tool, onWorkers: toolBandWorkersAction, onBrowser: browserAction)
                 }
                 limitsBar
+                if let conversation, let message = guardedHandoffDraft {
+                    Button("Approve & Hand Off") {
+                        guardedHandoffMessage = message
+                        guardedHandoffError = nil
+                        guardedHandoffSource = conversation
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(6)
+                }
             }
         }
         .overlay(alignment: .leading) {
@@ -1361,6 +1380,69 @@ struct ConversationFrame: View {
 
     private func showCopied() {
         copied.show(true)
+    }
+
+    private var guardedHandoffDraft: String? {
+        guard !store.isOffline, let conversation, conversation.status == .idle,
+              conversation.paused == nil, conversation.label == nil else { return nil }
+        let notes = (store.openWatchIssues + store.recentWatchIssues)
+            .filter { $0.todoId == conversation.todoId && $0.watcher == "scrape-health" && $0.outcome == "needs_you" }
+            .compactMap { issue in issue.outcomeNote.map { "\(issue.title)\n\($0)" } }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n\n")
+    }
+
+    private var guardedHandoffSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Approve guarded handoff").font(.headline)
+            if let project = store.project(id: todo.projectId) {
+                Text(project.name).font(.subheadline)
+            }
+            Text("The next agent can edit code and run tests in an isolated worktree. This conversation closes after the follow-up is queued.")
+                .font(.callout)
+            TextEditor(text: $guardedHandoffMessage)
+                .accessibilityLabel("Handover message")
+                .frame(minHeight: 160)
+            if let guardedHandoffError {
+                Text(guardedHandoffError).font(.callout).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { guardedHandoffSource = nil }
+                Button("Approve & Queue", action: submitGuardedHandoff)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(guardedHandoffMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || guardedHandoffMessage.utf8.count > 8_000)
+            }
+        }
+        .padding()
+        .frame(idealWidth: 480, idealHeight: 300)
+        .disabled(submittingGuardedHandoff)
+        .interactiveDismissDisabled(submittingGuardedHandoff)
+    }
+
+    private func submitGuardedHandoff() {
+        guard let source = guardedHandoffSource, !submittingGuardedHandoff else { return }
+        let message = guardedHandoffMessage
+        let config = readyConversation?.config
+        submittingGuardedHandoff = true
+        guardedHandoffError = nil
+        Task {
+            defer { submittingGuardedHandoff = false }
+            do {
+                try await store.approveGuardedHandoff(source, message: message)
+            } catch {
+                guardedHandoffError = error.localizedDescription
+                return
+            }
+            guardedHandoffSource = nil
+            loader.reset()
+            do {
+                let host = try config ?? HostLookup.config(for: source.computer, in: hosts)
+                try await store.stopConversationTerminal(source, config: host)
+            } catch {
+                failure = ActionFailure(title: "Handoff Queued", message: "The original terminal could not be stopped.")
+            }
+        }
     }
 
     /// Close from the menu or the column toolbar: asks first while the tool is still working,

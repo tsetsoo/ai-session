@@ -772,12 +772,15 @@ def nudge_handoffs(hub, computer_id, candidates):
 
 # --- Tick ---------------------------------------------------------------------------
 
-def run_folder(action, folders):
+def run_folder(action, folders, *, resolve_symlinks=False):
     """The folder a run's conversation works in (its project's, or a folder inside it)."""
     project_folder = expand(folders.get(action.get("project_id")))
     folder = expand(action.get("folder")) if action.get("folder") else project_folder
     if not project_folder or not folder or not os.path.isdir(folder):
         raise RuntimeError("project folder not found on this computer")
+    if resolve_symlinks:
+        project_folder = os.path.realpath(project_folder)
+        folder = os.path.realpath(folder)
     # The hub only names folders inside a project this computer knows: a job can't point a
     # conversation at an arbitrary place.
     if folder != project_folder and not folder.startswith(project_folder.rstrip("/") + "/"):
@@ -807,8 +810,10 @@ def link_antigravity_session(hub, route, session_id):
 def start_run(hub, computer_id, due, folders):
     run, job = due["run"], due["job"]
     action = job["action"]
-    folder = run_folder(action, folders)
-    watching = (run.get("note") or "").startswith("watch:")
+    note = run.get("note") or ""
+    watching = note.startswith("watch:")
+    guarded_handoff = note.startswith("guarded-handoff:")
+    folder = run_folder(action, folders, resolve_symlinks=guarded_handoff)
     # The hub gives its hidden Sentry job this name and maps each issue to a component.
     # A configured Sentry publisher needs the entire isolated checkout to land fixes
     # across components. Keep host-local files such as copied dotenv out of that checkout.
@@ -823,7 +828,7 @@ def start_run(hub, computer_id, due, folders):
     base = (due.get("group") or {}).get("base_sha") or None
     root, path, is_git, branch = make_worktree(
         folder, action["project_id"], run["id"], job.get("name") or "job", base,
-        include_local_files=not sentry_project,
+        include_local_files=not (sentry_project or guarded_handoff),
     )
     if sentry_project:
         path = root
@@ -831,7 +836,7 @@ def start_run(hub, computer_id, due, folders):
     if not is_git and int((due.get("group") or {}).get("attempts") or 1) > 1:
         raise RuntimeError("research with several agents needs a git repo; %s is not one" % tilde(folder))
     # A debugging run reports its issues with ai-todo-watch, which only works in a worktree.
-    if watching and not is_git:
+    if (watching or guarded_handoff) and not is_git:
         raise RuntimeError("a debugging run needs a git repo; %s is not one (map the issue to a repo folder)" % tilde(folder))
     keep_worktree = False
     try:
@@ -843,6 +848,9 @@ def start_run(hub, computer_id, due, folders):
             body["guarded_worker"] = True
             if sentry_project:
                 body["sentry_merge_requests"] = True
+        if guarded_handoff:
+            body["guarded_worker"] = True
+            body["supports_guarded_handoff"] = True
         if run.get("attempt_effort"):
             body["supports_effort"] = True
         if branch:
@@ -862,6 +870,8 @@ def start_run(hub, computer_id, due, folders):
         keep_worktree = True
         if not isinstance(started, dict) or not started.get("tmux_name"):
             raise RuntimeError("the hub's start answer is empty")
+        if guarded_handoff and (not started.get("guarded") or started.get("read_only_worker")):
+            raise RuntimeError("the hub did not authorize a guarded handoff")
         ensure_state()
         fd, prompt_file = tempfile.mkstemp(dir=STATE_DIR, prefix="prompt.")
         with os.fdopen(fd, "w") as f:
@@ -1031,7 +1041,7 @@ def cmd_tick(args):
     group_bases = {}
     due = None
     try:
-        due = hub.request("GET", "/api/runner/due", query={"computer_id": computer_id}) or {}
+        due = hub.request("GET", "/api/runner/due", query={"computer_id": computer_id, "guarded_handoff": "1"}) or {}
         nudge_handoffs(hub, computer_id, due.get("handoff_nudges"))
         settings = due.get("settings") or {}
         runs = due.get("runs") or []

@@ -470,6 +470,10 @@ struct ActivityDetail: View {
     let onOpenTodo: (String) -> Void
     /// What the run's todo used (its conversations and their sub-agents).
     @State private var usage: UsageSummary?
+    @State private var retryingHandoff = false
+    @State private var confirmingHandoffRetry = false
+    @State private var handoffRetryError: String?
+    @State private var retriedHandoffID: String?
 
     var body: some View {
         if let recent = store.recentRuns?.first(where: { $0.id == runID }) {
@@ -496,6 +500,23 @@ struct ActivityDetail: View {
                     }
                 }
                 Section {
+                    if run.note?.hasPrefix("guarded-handoff:") == true,
+                       run.state == "failed" || run.state == "missed" {
+                        Button("Retry Guarded Handoff", systemImage: "arrow.clockwise") {
+                            if run.todoId == nil {
+                                retryHandoff(run)
+                            } else {
+                                confirmingHandoffRetry = true
+                            }
+                        }
+                        .disabled(retryingHandoff || retriedHandoffID == run.id)
+                        if retriedHandoffID == run.id {
+                            Text("Handoff queued.").foregroundStyle(.secondary)
+                        }
+                        if let handoffRetryError {
+                            Text(handoffRetryError).foregroundStyle(.red)
+                        }
+                    }
                     if let onOpenJob {
                         Button("Open Job", systemImage: "clock.arrow.circlepath") { onOpenJob(run.jobId) }
                     }
@@ -507,6 +528,11 @@ struct ActivityDetail: View {
             .skinnedList()
             .formStyle(.grouped)
             .navigationTitle(recent.jobName)
+            .confirmationDialog("Retry guarded handoff?", isPresented: $confirmingHandoffRetry) {
+                Button("Retry Handoff") { retryHandoff(run) }
+            } message: {
+                Text("Close the previous follow-up from its conversation before retrying. This queues the same approved instructions.")
+            }
             .task(id: "\(run.id)|\(run.state)") {
                 usage = nil
                 guard let todoId = run.todoId else { return }
@@ -516,4 +542,18 @@ struct ActivityDetail: View {
             AutomationEmpty(text: "Choose a run to see what happened.")
         }
     }
+    private func retryHandoff(_ run: JobRun) {
+        retryingHandoff = true
+        handoffRetryError = nil
+        Task {
+            defer { retryingHandoff = false }
+            do {
+                try await store.retryGuardedHandoff(run)
+                retriedHandoffID = run.id
+            } catch {
+                handoffRetryError = error.localizedDescription
+            }
+        }
+    }
+
 }

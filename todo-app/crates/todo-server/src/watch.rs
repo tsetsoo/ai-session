@@ -149,7 +149,7 @@ const AT_WORK: &str = "(r.state IN ('due','waiting')
                 OR (c.status = 'idle' AND c.status_turn_ns IS NULL AND c.created_at >= ?G)))))";
 
 pub(crate) fn at_work_count(conn: &Connection, debug_job_id: &str, now: DateTime<Utc>, except: Option<&str>) -> rusqlite::Result<usize> {
-    let sql = format!("SELECT COUNT(*) FROM job_runs r WHERE r.job_id = ?1 AND (?2 IS NULL OR r.id != ?2) AND {}", AT_WORK.replace("?G", "?3"));
+    let sql = format!("SELECT COUNT(*) FROM job_runs r WHERE r.job_id = ?1 AND (?2 IS NULL OR r.id != ?2) AND COALESCE(r.note, '') NOT LIKE 'guarded-handoff:%' AND {}", AT_WORK.replace("?G", "?3"));
     let n: i64 = conn.query_row(
         &sql,
         params![debug_job_id, except, sql_time(now - Duration::minutes(UNKNOWN_GRACE_MINUTES))],
@@ -180,7 +180,7 @@ pub(crate) fn queue_debug_runs(conn: &Connection, job: &Job, now: DateTime<Utc>)
     if watch.watcher == "scrape-health" {
         conn.execute(
             "UPDATE job_runs AS r SET state = 'skipped', result = 'no fresh issues to investigate', updated_at = ?2
-             WHERE r.job_id = ?1 AND r.state IN ('due','waiting') AND NOT EXISTS (
+             WHERE r.job_id = ?1 AND r.note LIKE 'watch:%' AND r.state IN ('due','waiting') AND NOT EXISTS (
                  SELECT 1 FROM watch_issues i WHERE i.watcher = 'scrape-health' AND i.state = 'open'
                    AND i.taken_run_id IS NULL AND i.investigation_eligible AND i.investigation_expires_at > ?3
                    AND r.note = 'watch:' || COALESCE(i.folder, '')
@@ -723,6 +723,78 @@ fn requeue_for_issue(conn: &Connection, filter: &str, value: &str, now: DateTime
     Ok(())
 }
 
+pub(crate) const GUARDED_HANDOFF_PREFIX: &str = "guarded-handoff:";
+
+#[derive(serde::Deserialize)]
+pub struct ApproveHandoff {
+    message: String,
+    status_revision: i64,
+}
+
+fn approve_handoff_db(
+    conn: &Connection,
+    conversation_id: &str,
+    request: &ApproveHandoff,
+    now: DateTime<Utc>,
+) -> Result<todo_shared::Conversation, WatchError> {
+    let message = request.message.trim();
+    if message.is_empty() || message.len() > 8_000 || message.contains('\0') {
+        return Err(WatchError::BadRequest("Enter a handover message of up to 8000 bytes"));
+    }
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let prefix = format!("{GUARDED_HANDOFF_PREFIX}{conversation_id}\n");
+    let source = tx.query_row(
+        "SELECT r.job_id, r.note, c.status, c.status_revision, t.project_id
+         FROM conversations c JOIN job_runs r ON r.todo_id = c.todo_id JOIN todos t ON t.id = c.todo_id
+         JOIN jobs j ON j.id = r.job_id
+         WHERE c.id = ?1 AND c.label IS NULL AND r.note LIKE 'watch:%' AND j.watch_debug_for = 'scrape-health'
+           AND EXISTS (SELECT 1 FROM watch_issues i WHERE i.taken_run_id = r.id
+                       AND i.outcome = 'needs_you' AND i.outcome_note != '')",
+        [conversation_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                 row.get::<_, String>(2)?, row.get::<_, i64>(3)?, row.get::<_, Option<String>>(4)?)),
+    ).optional()?.ok_or(WatchError::NotFound("No scrape-health handover is available for this conversation"))?;
+    let (job_id, source_note, status, revision, project) = source;
+    let project = project.ok_or(WatchError::Conflict("The investigation project is unavailable"))?;
+    let configured_project = load_job(&tx, &job_id)?
+        .and_then(|job| job.action.conversation_parts().map(|parts| parts.project_id.to_string()));
+    if configured_project.as_deref() != Some(&project) || project.contains('\n') {
+        return Err(WatchError::Conflict("The investigation project has changed"));
+    }
+    let folder = source_note.strip_prefix("watch:").unwrap_or_default();
+    if folder.contains('\n') {
+        return Err(WatchError::BadRequest("Invalid investigation folder"));
+    }
+    let note = format!("{prefix}{project}\n{folder}\n{message}");
+    let existing: Option<String> = tx.query_row(
+        "SELECT note FROM job_runs WHERE job_id = ?1 AND retry_of IS NULL AND substr(note, 1, length(?2)) = ?2",
+        params![job_id, prefix],
+        |row| row.get(0),
+    ).optional()?;
+    if let Some(existing) = existing {
+        if existing != note || status != "closed" {
+            return Err(WatchError::Conflict("A guarded handoff was already approved for this conversation"));
+        }
+    } else {
+        if status != "idle" || revision != request.status_revision {
+            return Err(WatchError::Conflict("The investigation changed. Review it again before handing off"));
+        }
+        tx.execute(
+            "INSERT INTO job_runs (id, job_id, due_at, state, note) VALUES (?1, ?2, ?3, 'due', ?4)",
+            params![Uuid::new_v4().to_string(), job_id, sql_time(now), note],
+        )?;
+        tx.execute(
+            "UPDATE conversations SET status = 'closed', pending_approval = NULL, status_message = NULL,
+                 status_updated_at = datetime('now') WHERE id = ?1",
+            [conversation_id],
+        )?;
+    }
+    let closed = crate::conversations::load_conversation_by_id(&tx, conversation_id)?
+        .ok_or(WatchError::NotFound("Conversation not found"))?;
+    tx.commit()?;
+    Ok(closed)
+}
+
 pub(crate) const OUTCOMES: [&str; 3] = ["fixed", "needs_you", "cant_fix"];
 
 #[derive(Debug, serde::Deserialize)]
@@ -760,7 +832,10 @@ pub(crate) fn outcome_db(conn: &Connection, run_id: &str, req: &OutcomeRequest, 
     let changed = conn.execute(
         "UPDATE watch_issues SET outcome = ?3, outcome_note = ?4, updated_at = ?5,
              commits = CASE WHEN ?3 != 'fixed' THEN NULL WHEN ?6 = '[]' THEN commits ELSE ?6 END
-         WHERE taken_run_id = ?1 AND key = ?2 AND ((incident_generation IS NULL AND investigation_group = '') OR state = 'open')",
+         WHERE taken_run_id = ?1 AND key = ?2
+           AND ((incident_generation IS NULL AND investigation_group = '') OR state = 'open'
+                OR (watcher = 'scrape-health' AND state = 'cleared' AND ?3 = 'needs_you'
+                    AND (outcome IS NULL OR outcome = 'needs_you')))",
         params![run_id, req.key.trim(), req.outcome, note, sql_time(now), serde_json::to_string(&commits).unwrap_or_default()],
     )?;
     if changed == 0 {
@@ -966,6 +1041,16 @@ fn done(result: Result<impl serde::Serialize, WatchError>, broadcaster: &Broadca
         }
         Err(e) => respond(e),
     }
+}
+
+pub async fn approve_handoff(
+    pool: web::Data<DbPool>,
+    broadcaster: web::Data<Broadcaster>,
+    path: web::Path<String>,
+    request: web::Json<ApproveHandoff>,
+) -> HttpResponse {
+    let conn = conn!(pool);
+    done(approve_handoff_db(&conn, &path, &request, Utc::now()), &broadcaster)
 }
 
 pub async fn list_issues(pool: web::Data<DbPool>, query: web::Query<std::collections::HashMap<String, String>>) -> HttpResponse {
