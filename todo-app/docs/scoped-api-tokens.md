@@ -47,8 +47,10 @@ Use the full-access token for <user>’s app. Use separate scoped tokens for Sun
 
 | Installation | Computers |
 | --- | --- |
-| Sundial | Sundial and <user> |
-| contoso | contoso and <user> |
+| Sundial | Sundial, contoso and <user> |
+| contoso | Sundial, contoso and <user> |
+
+Both restricted installations list all three computers, so each sees the other's conversations. To separate them again, drop the other computer's id from each grant and restart the hub.
 
 Machine-wide enforcement also requires removing full-access credentials from accounts on the restricted Macs and preventing those accounts from reaching a full-access account over SSH. Existing host helpers use endpoints outside the scoped app policy. Plan their credential migration before revoking the shared token, so status reporting and background jobs continue to work.
 
