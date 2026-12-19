@@ -225,6 +225,14 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
         conn.execute_batch("ALTER TABLE job_runs ADD COLUMN attempt_effort TEXT;")
             .expect("Failed to add research effort");
     }
+    if target_version >= 49 && !column_exists(&conn, "job_runs", "handoff_result").expect("Failed to inspect job runs") {
+        conn.execute_batch("ALTER TABLE job_runs ADD COLUMN handoff_result TEXT;")
+            .expect("Failed to add guarded handoff results");
+    }
+    if target_version >= 49 && !column_exists(&conn, "job_runs", "handoff_result_token").expect("Failed to inspect job runs") {
+        conn.execute_batch("ALTER TABLE job_runs ADD COLUMN handoff_result_token TEXT;")
+            .expect("Failed to add guarded handoff result credentials");
+    }
     if target_version >= 48 {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS sentry_merge_requests (
@@ -1259,7 +1267,8 @@ fn table_sql(conn: &Connection, table: &str) -> rusqlite::Result<Option<String>>
 /// - v46: Live Activity token registrations and prompt identity.
 /// - v47: `job_runs.attempt_effort` for Research Now (additive).
 /// - v48: Sentry merge request submissions and results.
-pub const SCHEMA_VERSION: i64 = 48;
+/// - v49: guarded handoff review results.
+pub const SCHEMA_VERSION: i64 = 49;
 
 /// The database's schema version. Databases written before versioning (user_version 0)
 /// are classified once by their table definitions; after startup the number is stored.

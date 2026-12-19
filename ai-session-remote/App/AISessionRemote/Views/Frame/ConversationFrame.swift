@@ -1451,6 +1451,25 @@ struct ConversationFrame: View {
                     .disabled(isRetryingHandoff || store.isOffline)
                 }
             }
+            if let result = followUp.fixResult {
+                DisclosureGroup("Reported fix result") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let commit = result.commit {
+                            Text(verbatim: commit).font(.caption.monospaced()).textSelection(.enabled)
+                        } else {
+                            Text("No commit reported").font(.caption)
+                        }
+                        Text(handoffTestTitle(result.testStatus)).font(.caption.weight(.medium))
+                        Text(verbatim: result.tests).font(.caption).textSelection(.enabled)
+                        if !result.uncertainty.isEmpty {
+                            Text("Remaining uncertainty").font(.caption.weight(.medium))
+                            Text(verbatim: result.uncertainty).font(.caption).textSelection(.enabled)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.callout)
+            }
             if canRetry, let result = run.result {
                 Text(result).font(.caption).foregroundStyle(.secondary)
             }
@@ -1461,6 +1480,15 @@ struct ConversationFrame: View {
         .padding(8)
         .background(.regularMaterial)
         .overlay(alignment: .top) { Divider() }
+    }
+
+    private func handoffTestTitle(_ status: String) -> String {
+        switch status {
+        case "passed": return "Tests passed"
+        case "failed": return "Tests failed"
+        case "not-run": return "Tests not run"
+        default: return "Test results"
+        }
     }
 
     private func handoffStatusTitle(_ followUp: GuardedHandoffStatus) -> String {

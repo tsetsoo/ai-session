@@ -1048,21 +1048,79 @@ pub async fn handoff_status(pool: web::Data<DbPool>, path: web::Path<String>) ->
     let status = (|| -> Result<Option<serde_json::Value>, WatchError> {
         let prefix = format!("{GUARDED_HANDOFF_PREFIX}{}\n", path.into_inner());
         let latest = conn.query_row(
-            "SELECT r.id, c.status, c.status_turn_ns IS NOT NULL, c.paused_kind IS NOT NULL FROM job_runs r LEFT JOIN conversations c ON c.id = r.conversation_id
+            "SELECT r.id, c.status, c.status_turn_ns IS NOT NULL, c.paused_kind IS NOT NULL, r.handoff_result FROM job_runs r LEFT JOIN conversations c ON c.id = r.conversation_id
              WHERE substr(r.note, 1, length(?1)) = ?1 ORDER BY r.rowid DESC LIMIT 1",
             [prefix],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?,
-                      row.get::<_, bool>(2)?, row.get::<_, bool>(3)?)),
+                      row.get::<_, bool>(2)?, row.get::<_, bool>(3)?, row.get::<_, Option<String>>(4)?)),
         ).optional()?;
-        let Some((id, status, has_turn, paused)) = latest else { return Ok(None) };
+        let Some((id, status, has_turn, paused, result)) = latest else { return Ok(None) };
         let Some(mut run) = load_run(&conn, &id)? else { return Ok(None) };
         run.note = None;
-        Ok(Some(serde_json::json!({"run": run, "conversation_status": status, "has_turn": has_turn, "paused": paused})))
+        let result = result.and_then(|json| serde_json::from_str::<HandoffResult>(&json).ok());
+        Ok(Some(serde_json::json!({
+            "run": run, "conversation_status": status, "has_turn": has_turn, "paused": paused, "fix_result": result
+        })))
     })();
     match status {
         Ok(status) => HttpResponse::Ok().json(status),
         Err(error) => respond(error),
     }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct HandoffResult {
+    commit: Option<String>,
+    test_status: String,
+    tests: String,
+    #[serde(default)]
+    uncertainty: String,
+}
+
+pub async fn submit_handoff_result(
+    pool: web::Data<DbPool>,
+    path: web::Path<String>,
+    body: web::Json<HandoffResult>,
+    broadcaster: web::Data<Broadcaster>,
+    helper: RequestHelper,
+    request: actix_web::HttpRequest,
+) -> HttpResponse {
+    let conn = conn!(pool);
+    let result = (|| -> Result<_, WatchError> {
+        require_helper_run(&conn, &path, &helper)?;
+        let token: Option<String> = conn.query_row(
+            "SELECT handoff_result_token FROM job_runs WHERE id = ?1",
+            [path.as_str()], |row| row.get::<_, Option<String>>(0),
+        ).optional()?.flatten();
+        let credential = request.headers().get("X-Handoff-Result-Token");
+        let matches = token.as_ref().zip(credential).is_some_and(|(expected, supplied)| {
+            crate::auth::constant_time_eq(expected.as_bytes(), supplied.as_bytes())
+        });
+        if !matches {
+            return Err(WatchError::NotFound("Active guarded handoff run not found"));
+        }
+        let mut report = body.into_inner();
+        report.tests = report.tests.trim().to_owned();
+        report.uncertainty = report.uncertainty.trim().to_owned();
+        if !matches!(report.test_status.as_str(), "passed" | "failed" | "not-run")
+            || report.tests.is_empty() || report.tests.len() > 2_000 || report.uncertainty.len() > 2_000
+            || report.commit.as_ref().is_some_and(|sha| !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(WatchError::BadRequest("Provide a valid commit, test status, and bounded review notes"));
+        }
+        let json = serde_json::json!(report).to_string();
+        let changed = conn.execute(
+            "UPDATE job_runs SET handoff_result = ?2 WHERE id = ?1
+               AND substr(note, 1, length(?3)) = ?3 AND state IN ('running', 'done')
+               AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = job_runs.conversation_id AND c.status != 'closed')",
+            params![path.as_str(), json, GUARDED_HANDOFF_PREFIX],
+        )?;
+        if changed == 0 {
+            return Err(WatchError::NotFound("Active guarded handoff run not found"));
+        }
+        Ok(serde_json::json!({"ok": true}))
+    })();
+    done(result, &broadcaster)
 }
 
 pub async fn approve_handoff(

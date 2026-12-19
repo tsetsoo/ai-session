@@ -138,7 +138,7 @@ impl ApiToken {
 }
 
 /// Compare without short-circuiting on the first differing byte.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -213,7 +213,7 @@ fn helper_route(method: &actix_web::http::Method, path: &str) -> bool {
         (&Method::PATCH, ["", "api", "ideas" | "memories", id]) => !id.is_empty(),
         (&Method::PUT, ["", "api", "conversations", id, "session"])
         | (&Method::POST, ["", "api", "runs", id, "claim" | "wait" | "start" | "finish" | "report"])
-        | (&Method::POST, ["", "api", "watch", "runs", id, "handoff-nudge" | "context" | "resolve" | "outcome" | "checkpoint" | "release" | "overwhelmed" | "merge-request" | "merge-request-result"])
+        | (&Method::POST, ["", "api", "watch", "runs", id, "handoff-nudge" | "context" | "resolve" | "outcome" | "checkpoint" | "handoff-result" | "release" | "overwhelmed" | "merge-request" | "merge-request-result"])
         | (&Method::POST, ["", "api", "watch", "issues", id, "resolve-result"])
         | (&Method::PUT, ["", "api", "computers", id, "watchers" | "job-templates" | "tools" | "health"]) => !id.is_empty(),
         _ => false,
