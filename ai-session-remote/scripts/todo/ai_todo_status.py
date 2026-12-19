@@ -2101,7 +2101,11 @@ def watch():
                 health["runtime_connected"] = True
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 client = None
-            atomic_json(root() / "claude-health.json", health)
+            health["checked_ns"] = time.time_ns()
+            try:
+                atomic_json(root() / "claude-health.json", health)
+            except OSError:
+                pass
             time.sleep(1 if health["runtime_connected"] else 5)
     if "claude" in enabled:
         threading.Thread(target=claude_loop, daemon=True).start()
@@ -2135,6 +2139,10 @@ def watch():
             if client:
                 client.close()
             client = None
+        health["checked_ns"] = time.time_ns()
         health["delivery"] = read_json(root() / "delivery.json", {})
-        atomic_json(root() / "health.json", health)
+        try:
+            atomic_json(root() / "health.json", health)
+        except OSError:
+            pass
         time.sleep(1)

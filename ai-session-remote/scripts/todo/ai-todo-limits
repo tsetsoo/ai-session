@@ -323,6 +323,10 @@ def claude_monthly(extra):
 def claude_windows():
     token = claude_token()
     if not token:
+        # A known account without accessible credentials is a failed refresh,
+        # so it cannot overwrite an existing quota reading with an empty one.
+        if claude_account_id():
+            raise RequestFailed()
         return []
     data = http_json(
         "GET",

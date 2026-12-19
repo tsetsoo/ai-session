@@ -5901,6 +5901,25 @@ status=0
 ! grep -q "$TOKEN" "${SANDBOX}/limits-claude-401.out" "${SANDBOX}/limits-claude-401.err" || fail "token leaked on 401"
 pass "limits_claude_signed_out_or_rejected: no login prints an empty list; a failed request exits 75 and prints nothing"
 
+# A known account whose credentials cannot be read must keep its last quota.
+rm -f "${HOME}/.claude/.credentials.json"
+printf '%s\n' '{"oauthAccount":{"accountUuid":"acct-test"}}' >"${HOME}/.claude.json"
+export AI_TODO_LIMITS_CACHE=1 AI_TODO_HUB_CONF="${SANDBOX}/no-hub.conf"
+mkdir -p "${HOME}/.ai-remote/limits-cache"
+python3 - "${HOME}/.ai-remote/limits-cache/claude.json" <<'PYTEST'
+import json, sys, time
+json.dump({"at": time.time() - 300, "windows": [{"kind": "5h", "used_percent": 42}]}, open(sys.argv[1], "w"))
+PYTEST
+"$LIMITS" --tool claude >"${SANDBOX}/limits-claude-credential-unavailable.out" || fail "known account lost its cached quota"
+python3 - "${SANDBOX}/limits-claude-credential-unavailable.out" <<'PYTEST' || fail "known account replaced cached quota"
+import json, sys
+assert json.load(open(sys.argv[1]))["windows"][0]["used_percent"] == 42
+PYTEST
+unset AI_TODO_LIMITS_CACHE AI_TODO_HUB_CONF
+rm -f "${HOME}/.claude.json" "${HOME}/.ai-remote/limits-cache/claude.json"
+printf '%s\n' "{\"claudeAiOauth\":{\"accessToken\":\"${TOKEN}\",\"expiresAt\":9999999999999}}" >"${HOME}/.claude/.credentials.json"
+pass "limits_claude_inaccessible_credentials_keep_cached_reading"
+
 # The cache: a fresh reading is reused, a 429 pauses requests and shows the last reading.
 export AI_TODO_LIMITS_CACHE=1
 export AI_TODO_HUB_CONF="${SANDBOX}/no-hub.conf"   # local cache only here; the hub is tested next
