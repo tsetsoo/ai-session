@@ -2109,6 +2109,17 @@ def watch():
             time.sleep(1 if health["runtime_connected"] else 5)
     if "claude" in enabled:
         threading.Thread(target=claude_loop, daemon=True).start()
+        def claude_limits_loop():
+            # This service runs in the login session, where macOS can access Claude's
+            # Keychain item. SSH readers then reuse the helper's local quota cache.
+            helper = Path(__file__).with_name("ai-todo-limits")
+            while True:
+                try:
+                    run_group([str(helper), "--tool", "claude"], timeout=30)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+                time.sleep(60)
+        threading.Thread(target=claude_limits_loop, daemon=True).start()
     def reap_loop():
         while True:
             time.sleep(60)
