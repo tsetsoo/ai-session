@@ -603,6 +603,11 @@ public struct TodoHubClient: Sendable {
         return try await decode(JobRun.self, send("POST", "/api/runs/\(escape(id))/retry", query: query))
     }
 
+    public func searchWatchInvestigations(_ query: String) async throws -> [WatchInvestigationMatch] {
+        try await decode([WatchInvestigationMatch].self,
+                         send("GET", "/api/watch/investigations/search", query: [.init(name: "q", value: query)]))
+    }
+
     /// Watcher issues: `open` (open or resolving) or `recent` (cleared in the last 7 days).
     public func listWatchIssues(state: String) async throws -> [WatchIssue] {
         try await decode([WatchIssue].self, send("GET", "/api/watch/issues", query: [URLQueryItem(name: "state", value: state)]))

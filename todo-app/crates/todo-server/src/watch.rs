@@ -1043,6 +1043,105 @@ fn done(result: Result<impl serde::Serialize, WatchError>, broadcaster: &Broadca
     }
 }
 
+#[derive(serde::Deserialize)]
+pub struct InvestigationSearch {
+    q: String,
+}
+
+pub async fn search_investigations(
+    pool: web::Data<DbPool>,
+    query: web::Query<InvestigationSearch>,
+) -> HttpResponse {
+    let words: Vec<_> = query.q.split_whitespace().collect();
+    if words.is_empty() {
+        return HttpResponse::Ok().json(Vec::<serde_json::Value>::new());
+    }
+    if query.q.len() > 200 || words.len() > 12 {
+        return bad_request("Search needs at most 12 words and 200 bytes");
+    }
+    let conn = conn!(pool);
+    let result = (|| -> rusqlite::Result<Vec<serde_json::Value>> {
+        let mut stmt = conn.prepare(
+            "WITH saved_fixes AS (
+                 SELECT id, todo_id, conversation_id AS fix_conversation_id, updated_at, handoff_result,
+                        substr(note, length(?2) + 1) AS handover
+                 FROM job_runs
+                 WHERE handoff_result IS NOT NULL AND substr(note, 1, length(?2)) = ?2
+             ), fix_projects AS (
+                 SELECT *, substr(handover, 1, instr(handover, char(10)) - 1) AS conversation_id,
+                        substr(handover, instr(handover, char(10)) + 1) AS project_and_message
+                 FROM saved_fixes
+             ), fix_folders AS (
+                 SELECT *, substr(project_and_message, instr(project_and_message, char(10)) + 1) AS folder_and_message
+                 FROM fix_projects
+             ), incidents AS (
+                 SELECT 'issue:' || i.id AS id, i.taken_run_id AS run_id, i.title, i.updated_at,
+                        i.outcome_note AS summary, i.key || char(10) || i.details AS evidence
+                 FROM watch_issues i WHERE i.watcher = 'scrape-health'
+                 UNION ALL
+                 SELECT 'history:' || h.issue_id || ':' || h.run_id, h.run_id, h.title, h.updated_at,
+                        h.summary, h.evidence
+                 FROM watch_investigation_history h
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM watch_issues i WHERE i.id = h.issue_id AND i.taken_run_id = h.run_id
+                 )
+             ), records AS (
+                 SELECT i.id, i.title, i.updated_at, issue_conversation.todo_id AS source_todo_id,
+                        NULL AS fix_todo_id, i.summary, NULL AS commit_sha,
+                        NULL AS tests, NULL AS test_status, NULL AS uncertainty, i.evidence
+                 FROM incidents i LEFT JOIN job_runs r ON r.id = i.run_id
+                 LEFT JOIN conversations issue_conversation ON issue_conversation.id = r.conversation_id
+                 UNION ALL
+                 SELECT 'fix:' || f.id, COALESCE(t.title, 'Guarded scrape-health fix'), f.updated_at,
+                        c.todo_id, fix_conversation.todo_id, NULL, json_extract(f.handoff_result, '$.commit'),
+                        json_extract(f.handoff_result, '$.tests'),
+                        json_extract(f.handoff_result, '$.test_status'),
+                        json_extract(f.handoff_result, '$.uncertainty'),
+                        substr(f.folder_and_message, instr(f.folder_and_message, char(10)) + 1)
+                        || COALESCE(char(10) || char(10) || (
+                            SELECT group_concat(i.title || char(10) || i.evidence ||
+                                   COALESCE(char(10) || i.summary, ''), char(10) || char(10))
+                            FROM incidents i WHERE i.run_id = source_run.id
+                        ), '')
+                 FROM fix_folders f LEFT JOIN todos t ON t.id = f.todo_id
+                 LEFT JOIN conversations c ON c.id = f.conversation_id
+                 LEFT JOIN job_runs source_run ON source_run.conversation_id = f.conversation_id
+                 LEFT JOIN conversations fix_conversation ON fix_conversation.id = f.fix_conversation_id
+             )
+             SELECT id, title, updated_at, source_todo_id, fix_todo_id, summary, commit_sha, tests, test_status, uncertainty, evidence
+             FROM records
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM json_each(?1) word WHERE instr(lower(
+                     title || char(10) || COALESCE(summary, '') || char(10) || COALESCE(commit_sha, '') ||
+                     char(10) || COALESCE(tests, '') || char(10) || COALESCE(test_status, '') ||
+                     char(10) || COALESCE(uncertainty, '') || char(10) || evidence
+                 ), lower(word.value)) = 0
+             )
+             ORDER BY updated_at DESC, id LIMIT 50"
+        )?;
+        let rows = stmt.query_map(params![serde_json::json!(words).to_string(), GUARDED_HANDOFF_PREFIX], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "title": row.get::<_, String>(1)?,
+                "updated_at": row.get::<_, String>(2)?,
+                "source_todo_id": row.get::<_, Option<String>>(3)?,
+                "fix_todo_id": row.get::<_, Option<String>>(4)?,
+                "summary": row.get::<_, Option<String>>(5)?,
+                "commit": row.get::<_, Option<String>>(6)?,
+                "tests": row.get::<_, Option<String>>(7)?,
+                "test_status": row.get::<_, Option<String>>(8)?,
+                "uncertainty": row.get::<_, Option<String>>(9)?,
+                "evidence": row.get::<_, String>(10)?,
+            }))
+        })?;
+        rows.collect()
+    })();
+    match result {
+        Ok(results) => HttpResponse::Ok().json(results),
+        Err(error) => server_error(error),
+    }
+}
+
 pub async fn handoff_status(pool: web::Data<DbPool>, path: web::Path<String>) -> HttpResponse {
     let conn = conn!(pool);
     let status = (|| -> Result<Option<serde_json::Value>, WatchError> {

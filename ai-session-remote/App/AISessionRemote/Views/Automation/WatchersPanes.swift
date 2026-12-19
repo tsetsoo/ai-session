@@ -25,6 +25,8 @@ struct WatchersListContent<Row: View>: View {
     let store: TodoHubStore
     /// The Mac's selected issue; nil on the phone, whose rows push.
     var selection: Binding<String?>?
+    let onOpenTodo: (String) -> Void
+    @State private var showingInvestigationSearch = false
     @ViewBuilder let row: (WatchIssue) -> Row
 
     private var watchJobs: [(SchedulerJob, WatchJobAction)] {
@@ -36,6 +38,10 @@ struct WatchersListContent<Row: View>: View {
 
     var body: some View {
         List(selection: selection ?? .constant(nil)) {
+            Button("Search investigations", systemImage: "magnifyingglass") {
+                showingInvestigationSearch = true
+            }
+            .disabled(store.isOffline)
             if watchJobs.isEmpty {
                 Text("No watch jobs yet. Make one in Jobs (Does: Watch).").font(.callout).foregroundStyle(.secondary)
             }
@@ -58,6 +64,101 @@ struct WatchersListContent<Row: View>: View {
         }
         .skinnedList()
         .task(id: store.revision) { await store.loadRecentWatchIssues() }
+        .sheet(isPresented: $showingInvestigationSearch) {
+            InvestigationSearchSheet(store: store) { todoID in
+                showingInvestigationSearch = false
+                onOpenTodo(todoID)
+            }
+        }
+    }
+}
+
+private struct InvestigationSearchSheet: View {
+    let store: TodoHubStore
+    let onOpenTodo: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var results: [WatchInvestigationMatch]?
+    @State private var error: String?
+
+    private var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if searchTerm.isEmpty {
+                    Text("Search saved scrape-health investigations and fix results.")
+                        .foregroundStyle(.secondary)
+                } else if let error {
+                    Text(error).foregroundStyle(DS.warning)
+                } else if let results {
+                    if results.isEmpty {
+                        Text("No matching investigations").foregroundStyle(.secondary)
+                    }
+                    ForEach(results) { match in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: match.title).font(.headline)
+                            Text(ago(match.updatedAt)).font(.caption).foregroundStyle(.secondary)
+                            if let summary = match.summary, !summary.isEmpty {
+                                Text(verbatim: summary).font(.callout).textSelection(.enabled)
+                            }
+                            if let commit = match.commit {
+                                Text(verbatim: commit).font(.caption.monospaced()).textSelection(.enabled)
+                            }
+                            if let tests = match.tests {
+                                if let testStatus = match.testStatus {
+                                    Text(testStatus == "passed" ? "Tests passed" :
+                                         testStatus == "failed" ? "Tests failed" : "Tests not run")
+                                        .font(.caption.weight(.medium))
+                                }
+                                Text(verbatim: tests).font(.callout).textSelection(.enabled)
+                            }
+                            if let uncertainty = match.uncertainty, !uncertainty.isEmpty {
+                                Text("Remaining uncertainty").font(.caption.weight(.medium))
+                                Text(verbatim: uncertainty).font(.callout).textSelection(.enabled)
+                            }
+                            if !match.evidence.isEmpty {
+                                DisclosureGroup(match.tests == nil ? "Incident evidence" : "Handover and incident evidence") {
+                                    Text(verbatim: match.evidence).font(.callout).textSelection(.enabled)
+                                }
+                            }
+                            HStack {
+                                if let id = match.sourceTodoId {
+                                    Button("Open investigation") { onOpenTodo(id) }.buttonStyle(.borderless)
+                                }
+                                if let id = match.fixTodoId {
+                                    Button("Open fix") { onOpenTodo(id) }.buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    ProgressView()
+                }
+            }
+            .searchable(text: $query, prompt: "Provider, error, symptom, or commit")
+            .navigationTitle("Search investigations")
+            .toolbar { Button("Done") { dismiss() } }
+        }
+        #if os(macOS)
+        .frame(minWidth: 560, minHeight: 420)
+        #endif
+        .task(id: searchTerm) {
+            let term = searchTerm
+            results = nil
+            error = nil
+            guard !term.isEmpty else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(260))
+                let matches = try await store.searchWatchInvestigations(term)
+                guard !Task.isCancelled, term == searchTerm else { return }
+                results = matches
+            } catch {
+                guard !Task.isCancelled, term == searchTerm else { return }
+                self.error = error.localizedDescription
+            }
+        }
     }
 }
 
@@ -129,7 +230,7 @@ struct WatchersList: View {
     let onOpenTodo: (String) -> Void
 
     var body: some View {
-        WatchersListContent(store: store, selection: $selection) { issue in
+        WatchersListContent(store: store, selection: $selection, onOpenTodo: onOpenTodo) { issue in
             WatchIssueRow(issue: issue, store: store, onOpenTodo: onOpenTodo).tag(issue.id)
         }
         .navigationTitle("Watchers")

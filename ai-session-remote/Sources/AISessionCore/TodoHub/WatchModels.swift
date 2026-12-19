@@ -35,6 +35,20 @@ public struct WatchJobAction: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct WatchInvestigationMatch: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let updatedAt: String
+    public let sourceTodoId: String?
+    public let fixTodoId: String?
+    public let summary: String?
+    public let commit: String?
+    public let tests: String?
+    public let testStatus: String?
+    public let uncertainty: String?
+    public let evidence: String
+}
+
 /// A watcher problem: `state` open / resolving / cleared; `outcome` fixed / needs_you / cant_fix.
 public struct WatchIssue: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String

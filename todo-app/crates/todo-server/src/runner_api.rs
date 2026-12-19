@@ -1940,7 +1940,9 @@ mod watch_runner_tests {
         let conn = pool.get().unwrap();
         seed_watch(&conn, Some("claude"));
         conn.execute("UPDATE jobs SET action = json_set(action, '$.watcher', 'scrape-health') WHERE id = 'w'", []).unwrap();
-        let report = scrape_report(vec![problem("b1", "Empty result", Some("backend"))]);
+        let mut failure = problem("b1", "Empty result", Some("backend"));
+        failure.details = "Quendoo booking page returned 503".into();
+        let report = scrape_report(vec![failure]);
         report_db(&conn, &running_check(&conn, "c1"), &report, chrono::Utc::now()).unwrap();
         let source = debug_runs(&conn).pop().unwrap();
         let (code, _) = post(&pool, &format!("/api/runs/{source}/claim"), json!({"computer_id": "mac"})).await;
@@ -2035,6 +2037,29 @@ mod watch_runner_tests {
         let (_, status) = get(&pool, &followup_status).await;
         assert_eq!(status["fix_result"], result);
 
+        let (code, matches) = get(&pool, "/api/watch/investigations/search?q=parser+fixture").await;
+        assert_eq!(code, StatusCode::OK);
+        let matches = matches.as_array().unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["id"], format!("fix:{followup}"));
+        assert_eq!(matches[0]["source_todo_id"], started["todo_id"]);
+        assert_eq!(matches[0]["fix_todo_id"], fix["todo_id"]);
+        let evidence = matches[0]["evidence"].as_str().unwrap();
+        assert!(evidence.starts_with(message));
+        assert!(evidence.contains("Quendoo booking page returned 503"));
+        assert_eq!(matches[0]["commit"], result["commit"]);
+        assert!(matches[0]["handoff_result_token"].is_null());
+
+        conn.execute("UPDATE watch_issues SET state = 'cleared', cleared_at = '2020-01-01' WHERE key = 'b1'", []).unwrap();
+        let (_, archived) = get(&pool, "/api/watch/investigations/search?q=EMPTY+template").await;
+        let archived_issue = archived.as_array().unwrap().iter()
+            .find(|entry| entry["id"].as_str().unwrap().starts_with("issue:")).unwrap();
+        assert_eq!(archived_issue["title"], "Empty result");
+        assert_eq!(archived_issue["source_todo_id"], started["todo_id"]);
+        let (_, literal) = get(&pool, "/api/watch/investigations/search?q=%25").await;
+        assert_eq!(literal, json!([]));
+        conn.execute("UPDATE watch_issues SET state = 'open', cleared_at = NULL WHERE key = 'b1'", []).unwrap();
+
         assert_eq!(issue(&conn, "b1").1.as_deref(), Some(source.as_str()));
 
         let (code, _) = post(&pool, &format!("/api/runs/{followup}/finish"),
@@ -2076,6 +2101,37 @@ mod watch_runner_tests {
         let legacy_prompt = legacy["prompt"].as_str().unwrap();
         assert!(!legacy_prompt.contains("ai-todo-watch handoff-result"));
         assert!(legacy_prompt.contains("in your final message"));
+
+        // A later incident reuses the same watcher issue ID.
+        report_db(&conn, &running_check(&conn, "c2"), &scrape_report(vec![]), chrono::Utc::now()).unwrap();
+        let reopened = scrape_report(vec![problem("b1", "New incident", Some("backend"))]);
+        report_db(&conn, &running_check(&conn, "c3"), &reopened, chrono::Utc::now()).unwrap();
+        assert_ne!(issue(&conn, "b1").1.as_deref(), Some(source.as_str()));
+        let (_, prior) = get(&pool, "/api/watch/investigations/search?q=EMPTY+template").await;
+        let history = prior.as_array().unwrap().iter()
+            .find(|entry| entry["id"].as_str().unwrap().starts_with("history:")).unwrap();
+        assert_eq!(history["title"], "Empty result");
+        assert_eq!(history["summary"], "The parser misses the current template");
+        assert_eq!(history["source_todo_id"], started["todo_id"]);
+
+        let query = format!("/api/watch/investigations/search?q=Quendoo+{}", result["commit"].as_str().unwrap());
+        let (code, combined) = get(&pool, &query).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(combined.as_array().unwrap().len(), 1);
+        assert_eq!(combined[0]["id"], format!("fix:{followup}"));
+
+        conn.execute("DELETE FROM conversations WHERE id = ?1", [conversation]).unwrap();
+        let (code, retained) = get(&pool, &query).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(retained.as_array().unwrap().len(), 1);
+        assert_eq!(retained[0]["id"], format!("fix:{followup}"));
+        assert!(retained[0]["source_todo_id"].is_null());
+        assert_eq!(retained[0]["fix_todo_id"], fix["todo_id"]);
+        let (_, prior) = get(&pool, "/api/watch/investigations/search?q=EMPTY+template").await;
+        let history = prior.as_array().unwrap().iter()
+            .find(|entry| entry["id"].as_str().unwrap().starts_with("history:")).unwrap();
+        assert_eq!(history["summary"], "The parser misses the current template");
+        assert!(history["source_todo_id"].is_null());
     }
 
     #[actix_web::test]

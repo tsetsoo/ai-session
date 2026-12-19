@@ -243,6 +243,9 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
             );",
         ).expect("Failed to create the Sentry merge request queue");
     }
+    if target_version >= 50 {
+        create_watch_investigation_history(&conn).expect("Failed to create scrape investigation history");
+    }
     if version <= target_version {
         conn.pragma_update(None, "user_version", target_version)
             .expect("Failed to record the schema version");
@@ -251,6 +254,28 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
     }
 
     pool
+}
+
+fn create_watch_investigation_history(conn: &Connection) -> rusqlite::Result<()> {
+    // Capture the last saved evidence in the same transaction that detaches an investigation.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS watch_investigation_history (
+            issue_id TEXT NOT NULL, run_id TEXT NOT NULL, title TEXT NOT NULL,
+            evidence TEXT NOT NULL, summary TEXT NOT NULL, updated_at TEXT NOT NULL,
+            PRIMARY KEY (issue_id, run_id)
+        );
+        CREATE INDEX IF NOT EXISTS watch_investigation_history_run ON watch_investigation_history(run_id);
+        CREATE TRIGGER IF NOT EXISTS archive_scrape_investigation
+        BEFORE UPDATE OF taken_run_id ON watch_issues
+        WHEN OLD.watcher = 'scrape-health' AND OLD.taken_run_id IS NOT NULL
+             AND NEW.taken_run_id IS NOT OLD.taken_run_id AND length(trim(OLD.outcome_note)) > 0
+        BEGIN
+            INSERT INTO watch_investigation_history (issue_id, run_id, title, evidence, summary, updated_at)
+            VALUES (OLD.id, OLD.taken_run_id, OLD.title, OLD.key || char(10) || OLD.details, OLD.outcome_note, OLD.updated_at)
+            ON CONFLICT(issue_id, run_id) DO UPDATE SET title = excluded.title, evidence = excluded.evidence,
+                summary = excluded.summary, updated_at = excluded.updated_at;
+        END;"
+    )
 }
 
 /// Extend the provider checks while preserving existing rows, indexes, and foreign keys.
@@ -1268,7 +1293,8 @@ fn table_sql(conn: &Connection, table: &str) -> rusqlite::Result<Option<String>>
 /// - v47: `job_runs.attempt_effort` for Research Now (additive).
 /// - v48: Sentry merge request submissions and results.
 /// - v49: guarded handoff review results.
-pub const SCHEMA_VERSION: i64 = 49;
+/// - v50: scrape-health investigation snapshots.
+pub const SCHEMA_VERSION: i64 = 50;
 
 /// The database's schema version. Databases written before versioning (user_version 0)
 /// are classified once by their table definitions; after startup the number is stored.
