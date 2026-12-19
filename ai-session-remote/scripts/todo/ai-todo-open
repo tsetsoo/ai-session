@@ -1,4 +1,5 @@
 #!/bin/sh
+# Supports handoff result credential v1
 # Open a todo's AI conversation in tmux: attach if its session is running,
 # otherwise start it (resuming the conversation if it already exists).
 # Clients (iPhone / Mac app) run this as the PTY command over SSH, with the
@@ -1589,6 +1590,18 @@ if [ -n "$worker_mode" ]; then
   (
     set +eu
     TODO_HUB_URL= TODO_API_TOKEN= TODO_HELPER_API_TOKEN= TODO_COMPUTER_ID=
+    handoff_result_token=
+    if [ "$worker_mode" = fix ]; then
+      handoff_result_token=${AI_TODO_NEW_HANDOFF_RESULT_TOKEN:-}
+      if [ -z "$handoff_result_token" ] && [ -f "$worker_hub_conf" ] && [ ! -L "$worker_hub_conf" ]; then
+        handoff_result_token=$(sed -n "s/^TODO_HANDOFF_RESULT_TOKEN='\([a-f0-9]*\)'$/\1/p" "$worker_hub_conf")
+      fi
+      case "$handoff_result_token" in
+        '' ) ;;
+        *[!0-9a-f]* ) exit 1 ;;
+        * ) [ "${#handoff_result_token}" -eq 32 ] || exit 1 ;;
+      esac
+    fi
     src=${AI_TODO_HUB_CONF:-$HOME/.ai-remote/todo-hub.conf}
     # shellcheck source=/dev/null
     [ ! -r "$src" ] || . "$src" >/dev/null 2>&1
@@ -1610,12 +1623,14 @@ if [ -n "$worker_mode" ]; then
       [ -z "$TODO_HUB_URL" ] || printf "TODO_HUB_URL='%s'\n" "$TODO_HUB_URL"
       [ -z "$TODO_COMPUTER_ID" ] || printf "TODO_COMPUTER_ID='%s'\n" "$TODO_COMPUTER_ID"
       [ -z "$token" ] || printf "%s='%s'\n" "$token_key" "$token"
+      [ -z "$handoff_result_token" ] || printf "TODO_HANDOFF_RESULT_TOKEN='%s'\n" "$handoff_result_token"
     } >"$tmp" && mv -f "$tmp" "$worker_hub_conf"; then
       exit 0
     fi
     rm -f "$tmp"
     exit 1
   ) || { echo "Could not write the $worker_label's hub config" >&2; exit 90; }
+  unset AI_TODO_NEW_HANDOFF_RESULT_TOKEN
   if [ "$tool" = codex ]; then
     worker_agent_home=${CODEX_HOME:-"$HOME/.codex"}
   else

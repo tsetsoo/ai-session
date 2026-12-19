@@ -103,6 +103,17 @@ pub(crate) async fn call_as(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    call_as_with_header(pool, helper, method, uri, body, None).await
+}
+
+pub(crate) async fn call_as_with_header(
+    pool: &DbPool,
+    helper: Option<&str>,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    header: Option<(&str, &str)>,
+) -> (StatusCode, Value) {
     use crate::auth::{require_token, ApiToken, ScopedTokens};
     const ADMIN: &str = "test-admin-token";
     let token = helper.map_or(ADMIN.to_string(), |id| format!("helper-token-{id:0<32}"));
@@ -123,6 +134,9 @@ pub(crate) async fn call_as(
     )
     .await;
     let mut req = test::TestRequest::default().method(method).uri(uri).insert_header(("Authorization", format!("Bearer {token}")));
+    if let Some(header) = header {
+        req = req.insert_header(header);
+    }
     if let Some(body) = body {
         req = req.set_json(body);
     }

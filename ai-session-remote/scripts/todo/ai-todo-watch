@@ -1,4 +1,5 @@
 #!/bin/sh
+# Supports handoff result credential v1
 # For a debugging conversation started by a watcher: report on the issues it took.
 #
 # Usage:
@@ -46,7 +47,7 @@ AI_DIR = os.path.join(HOME, ".ai-remote")
 TREES = os.environ.get("AI_TODO_RUNNER_WORKTREES") or os.path.join(AI_DIR, "worktrees")
 WATCHERS = os.environ.get("AI_TODO_WATCHERS_DIR") or os.path.join(AI_DIR, "watchers")
 OUTCOMES = ("fixed", "needs_you", "cant_fix")
-USAGE = "usage: ai-todo-watch outcome <key> fixed|needs_you|cant_fix \"<note>\" [--commit <sha>]... | context <sentry:key> | resolve <sentry:key> | merge-request [<full sha> \"<test results>\"] | checkpoint <key> \"<note>\" | release <key>... | overwhelmed \"<why>\""
+USAGE = "usage: ai-todo-watch outcome <key> fixed|needs_you|cant_fix \"<note>\" [--commit <sha>]... | context <sentry:key> | resolve <sentry:key> | merge-request [<full sha> \"<test results>\"] | handoff-result <sha|-> <passed|failed|not-run> \"<tests>\" \"<uncertainty>\" | checkpoint <key> \"<note>\" | release <key>... | overwhelmed \"<why>\""
 
 
 def die(message, code):
@@ -73,10 +74,12 @@ def config():
     return values
 
 
-def request(conf, path, body):
+def request(conf, path, body, *, handoff_token=None):
     url = conf["TODO_HUB_URL"].rstrip("/") + path
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST")
     req.add_header("Content-Type", "application/json")
+    if handoff_token:
+        req.add_header("X-Handoff-Result-Token", handoff_token)
     token = conf.get("TODO_HELPER_API_TOKEN") or conf.get("TODO_API_TOKEN")
     if token:
         req.add_header("Authorization", "Bearer " + token)
@@ -121,6 +124,8 @@ def redactor(conf):
                         secrets.append(raw)
     except OSError:
         pass
+    if conf.get("TODO_HANDOFF_RESULT_TOKEN"):
+        secrets.append(conf["TODO_HANDOFF_RESULT_TOKEN"])
     return lambda text: ai_todo_redact.redact(text, secrets)
 
 
@@ -147,6 +152,10 @@ def main(argv):
             commits.append(rest[1])
             rest = rest[2:]
         if len(args) != 3 or args[1] not in OUTCOMES or not args[0].strip():
+            die(USAGE, 64)
+    elif command == "handoff-result":
+        if (len(args) != 4 or (args[0] != "-" and not re.fullmatch(r"[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64}", args[0]))
+                or args[1] not in ("passed", "failed", "not-run") or not args[2].strip()):
             die(USAGE, 64)
     elif command == "checkpoint":
         if len(args) != 2 or not all(a.strip() for a in args):
@@ -198,6 +207,19 @@ def main(argv):
             print("Draft merge request queued for %s." % result["sha"])
         else:
             print("No draft merge request requested for this run.")
+    elif command == "handoff-result":
+        redact = redactor(conf)
+        commit, status, tests, uncertainty = args
+        token = conf.get("TODO_HANDOFF_RESULT_TOKEN")
+        if not token:
+            die("ai-todo-watch: this run has no result credential; report the result in chat", 65)
+        request(conf, path, {
+            "commit": None if commit == "-" else commit.lower(),
+            "test_status": status,
+            "tests": redact(tests.strip()),
+            "uncertainty": redact(uncertainty.strip()),
+        }, handoff_token=token)
+        print("Saved the guarded follow-up result.")
     elif command == "checkpoint":
         note = redactor(conf)(" ".join(args[1].split()))[:500]
         request(conf, path, {"key": args[0].strip(), "note": note})
