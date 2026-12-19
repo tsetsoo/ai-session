@@ -1810,6 +1810,10 @@ final class TodoHubStore {
         await refresh()
     }
 
+    func searchWatchInvestigations(_ query: String) async throws -> [WatchInvestigationMatch] {
+        try await requireClient().searchWatchInvestigations(query)
+    }
+
     /// Reloads only the recently cleared issues: every refresh already brings the open ones.
     func loadRecentWatchIssues() async {
         #if DEBUG

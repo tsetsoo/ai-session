@@ -244,7 +244,7 @@ private struct PhoneWatchersList: View {
     let onOpenTodo: (String) -> Void
 
     var body: some View {
-        WatchersListContent(store: store) { issue in
+        WatchersListContent(store: store, onOpenTodo: onOpenTodo) { issue in
             NavigationLink {
                 WatchIssueDetail(store: store, issueID: issue.id, onOpenTodo: onOpenTodo)
             } label: {
