@@ -111,7 +111,7 @@ class RestartTests(unittest.TestCase):
     # State
 
     def test_state_is_the_cautious_one(self):
-        self.assertEqual(restart.conversation_state("claude", self.sid), {"state": "unknown", "tasks": 0})
+        self.assertEqual(restart.conversation_state("claude", self.sid), {"state": "unknown", "tasks": 0, "monitors": 0})
         self.publish("idle")
         self.assertEqual(restart.conversation_state("claude", self.sid)["state"], "idle")
         status.atomic_json(status.root() / "claude-runtime.json",
@@ -122,13 +122,17 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(restart.conversation_state("claude", self.sid)["state"], "idle", "a stale snapshot doesn't count")
         self.publish("idle", tasks=[{"id": "t1", "type": "local_agent"}])
         self.assertEqual(restart.conversation_state("claude", self.sid)["tasks"], 1)
+        self.publish("idle", tasks=[{"id": "m1", "type": "monitor"}, {"id": "t1", "type": "local_agent"}])
+        self.assertEqual(restart.conversation_state("claude", self.sid)["tasks"], 1)
+        self.assertEqual(restart.conversation_state("claude", self.sid)["monitors"], 1)
 
     # Refusals
 
     def test_refuses_working_waiting_unknown_and_background(self):
         before = self.start()
         for state, tasks, reason in (("busy", None, "busy"), ("waiting", None, "waiting"),
-                                     (None, None, "unknown"), ("idle", [{"id": "b", "type": "shell"}], "background")):
+                                     (None, None, "unknown"), ("idle", [{"id": "b", "type": "shell"}], "background"),
+                                     ("idle", [{"id": "m", "type": "monitor"}], "monitor")):
             if state:
                 self.publish(state, tasks)
             else:
@@ -139,6 +143,13 @@ class RestartTests(unittest.TestCase):
         # --force is the user's "restart anyway" for working or waiting; background tasks still refuse.
         self.publish("idle", [{"id": "b", "type": "shell"}])
         self.assertEqual(restart.restart(self.name, self.sid, "claude", force=True)[1]["reason"], "background")
+        self.publish("idle", [{"id": "m", "type": "monitor"}, {"id": "b", "type": "shell"}])
+        self.assertEqual(restart.restart(self.name, self.sid, "claude", force=True)[1]["reason"], "background")
+        # A monitor may have ended without a hook: once the user says so, it restarts.
+        self.publish("idle", [{"id": "m", "type": "monitor"}])
+        code, result = restart.restart(self.name, self.sid, "claude", force=True)
+        self.assertEqual((code, result["result"]), (0, "stopped"))
+        before = self.start()
         self.publish("busy")
         code, result = restart.restart(self.name, self.sid, "claude", force=True)
         self.assertEqual((code, result["result"]), (0, "stopped"))

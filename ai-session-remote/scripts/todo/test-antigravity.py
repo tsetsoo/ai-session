@@ -101,7 +101,7 @@ class AntigravityTests(unittest.TestCase):
             self.assertEqual(agy.main(["ready", other, identity], lambda: self.binary), 1)
             with patch.object(restart, "tmux_args", return_value=["tmux"]), patch.object(restart.time, "time_ns", return_value=2**63 - 1):
                 self.assertEqual(restart.conversation_state("antigravity", SID, "ai/antigravity/todo-test"),
-                                 {"state": "unknown", "tasks": 0})
+                                 {"state": "unknown", "tasks": 0, "monitors": 0})
             agy.read_statusline(SID, {"conversation_id": "another", "agent_state": "idle"})
             self.assertEqual(agy.main(["ready", SID, identity], lambda: self.binary), 2)
 

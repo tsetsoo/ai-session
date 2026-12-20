@@ -55,6 +55,7 @@ MESSAGES = {
     "waiting": "It's waiting for your answer or approval.",
     "unknown": "Its state can't be read, so it may be working.",
     "background": "It has background tasks running, which a restart would end.",
+    "monitor": "It may still have a monitor watching: Claude doesn't report when one ends. A restart would end it.",
 }
 
 
@@ -230,8 +231,9 @@ def takeover(name, sid):
 
 
 def conversation_state(tool, sid, name=None):
-    """{"state": busy | waiting | idle | unknown, "tasks": n}: the cautious one of the last
-    published state and the live runtime's, waiting before busy before idle."""
+    """{"state": busy | waiting | idle | unknown, "tasks": n, "monitors": n}: the cautious one of
+    the last published state and the live runtime's, waiting before busy before idle. Claude's
+    monitors are counted apart: no hook says when one ends, so the last Stop's list can outlive it."""
     if tool == "antigravity":
         from ai_todo_antigravity import pane_identity, pane_state
         try:
@@ -239,10 +241,10 @@ def conversation_state(tool, sid, name=None):
         except (OSError, subprocess.TimeoutExpired):
             snapshot = None
         if not snapshot:
-            return {"state": "unknown", "tasks": 0}
+            return {"state": "unknown", "tasks": 0, "monitors": 0}
         fresh = 0 <= time.time_ns() - snapshot.get("observed_ns", 0) <= 30_000_000_000
         state = snapshot["state"]
-        return {"state": state if fresh or state == "mismatch" else "unknown", "tasks": snapshot["tasks"]}
+        return {"state": state if fresh or state == "mismatch" else "unknown", "tasks": snapshot["tasks"], "monitors": 0}
     prefix = "claude." if tool == "claude" else ""
     record = status.read_json(status.root() / (prefix + sid + ".json"), {}) or {}
     body = record.get("body") if isinstance(record.get("body"), dict) else {}
@@ -252,8 +254,9 @@ def conversation_state(tool, sid, name=None):
         if live:
             seen.append(live[1][0] if isinstance(live[1], (list, tuple)) and live[1] else None)
     state = next((s for s in ("waiting", "busy", "idle") if s in seen), "unknown")
-    tasks = status.claude_open_tasks(record.get("claude_turn") or {}) if tool == "claude" else None
-    return {"state": state, "tasks": len(tasks) if isinstance(tasks, list) else 0}
+    tasks = (status.claude_open_tasks(record.get("claude_turn") or {}) if tool == "claude" else None) or []
+    monitors = sum(1 for task in tasks if task.get("type") == "monitor")
+    return {"state": state, "tasks": len(tasks) - monitors, "monitors": monitors}
 
 
 def tmux_args():
@@ -369,6 +372,9 @@ def restart(name, sid, tool, force=False, chrome="keep", cwd=None, mcp=None, wor
         result["state"] = state["state"]
         if state["tasks"]:
             return REFUSED, dict(result, result="refused", reason="background", message=MESSAGES["background"])
+        if state.get("monitors") and not force:
+            # Often already ended, and it can't be told: the user decides.
+            return REFUSED, dict(result, result="refused", reason="monitor", message=MESSAGES["monitor"])
         if tool == "antigravity":
             if state["state"] == "mismatch":
                 return REFUSED, dict(result, result="refused", reason="mismatch",
@@ -519,7 +525,8 @@ def close_unused(hub, now=None, dry_run=False, idle_s=None):
         if now - written < idle_s:
             continue  # a turn ran lately
         state = conversation_state(tool, sid)
-        reason = "background" if state["tasks"] else (None if state["state"] == "idle" else state["state"])
+        reason = "background" if state["tasks"] else "monitor" if state.get("monitors") \
+            else (None if state["state"] == "idle" else state["state"])
         if reason:
             left.append({"tmux": name, "reason": reason})
             continue

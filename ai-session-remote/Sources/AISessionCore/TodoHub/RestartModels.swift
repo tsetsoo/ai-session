@@ -30,7 +30,7 @@ public enum ChromeChoice: String, CaseIterable, Sendable, Equatable {
 /// What a restart did. `result`: restarted, stopped (the app reattaches), refused or failed.
 public struct RestartResult: Decodable, Equatable, Sendable {
     public var result: String
-    /// Refused: busy, waiting, unknown or background.
+    /// Refused: busy, waiting, unknown, monitor (may have ended unreported) or background.
     public var reason: String?
     public var message: String?
     /// Failed: writer (another Codex holds it) or reopen.
@@ -41,7 +41,7 @@ public struct RestartResult: Decodable, Equatable, Sendable {
     public var mode: String?
 
     public var isRefused: Bool { result == "refused" }
-    /// Working or waiting can be restarted anyway once the user says so; background tasks can't.
+    /// Working, waiting or a monitor can be restarted anyway once the user says so; background tasks can't.
     public var canForce: Bool { isRefused && reason != "background" && reason != "mismatch" }
 
     public static func decode(_ data: Data) throws -> RestartResult {
