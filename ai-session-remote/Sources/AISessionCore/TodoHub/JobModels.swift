@@ -324,8 +324,15 @@ public struct JobTemplate: Codable, Equatable, Hashable, Identifiable, Sendable 
         computerId == nil || computerId == projectComputerId
     }
 
-    /// The templates worth showing: those with at least one project on their computer.
+    /// Show watcher previews once, including when an existing job is on a different computer.
+    /// Other templates are offered for computers with a project.
     public static func offered(_ templates: [JobTemplate], projectComputerIds: Set<String>) -> [JobTemplate] {
-        templates.filter { t in projectComputerIds.contains { t.isOffered(forProjectOn: $0) } }
+        var offeredWatchers = Set<String>()
+        return templates.filter { template in
+            if let watcher = template.watcher {
+                return offeredWatchers.insert(watcher).inserted
+            }
+            return projectComputerIds.contains(where: template.isOffered(forProjectOn:))
+        }
     }
 }

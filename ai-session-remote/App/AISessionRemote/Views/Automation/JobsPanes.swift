@@ -308,6 +308,18 @@ struct JobFormPane: View {
     @State private var errorMessage: String?
 
     private var isWatcherTemplate: Bool { draft.watcherTemplateRunbook != nil }
+    private var templateComputers: [Computer] {
+        let projectComputers = Set(store.projects.map(\.computer.id))
+        let watcherComputers = Set(store.jobTemplates.filter { $0.watcher == draft.watcher }.compactMap(\.computerId))
+        return store.computers.filter { projectComputers.contains($0.id) && watcherComputers.contains($0.id) }
+    }
+
+    private var templateCanEnable: Bool {
+        templateComputers.contains { $0.id == draft.computerId }
+            && store.projects.contains { $0.id == draft.projectId && $0.computer.id == draft.computerId }
+            && installedTemplateWatcher?.missingSettings.isEmpty == true
+    }
+
     private var installedTemplateWatcher: WatcherInfo? {
         store.watchersByComputer[draft.computerId]?.first { $0.name == draft.watcher }
     }
@@ -382,6 +394,11 @@ struct JobFormPane: View {
                 // A job made from a template is named after its project ("Weekly upkeep · app").
                 guard draft.templateTitle != nil, let project = store.project(id: new) else { return }
                 draft.chooseProject(new, name: project.name)
+            }
+            .onChange(of: draft.computerId) { _, selected in
+                guard isWatcherTemplate, let project = store.project(id: draft.projectId),
+                      project.computer.id != selected else { return }
+                draft.chooseProject("", name: "")
             }
             .onChange(of: draft.kind) { old, new in
                 // A new watch job checks every 10 minutes unless the cron was changed.
@@ -461,7 +478,14 @@ struct JobFormPane: View {
             case .watch:
                 Section {
                     if isWatcherTemplate {
-                        LabeledContent("Computer", value: store.computers.first { $0.id == draft.computerId }?.name ?? "Unavailable")
+                        Picker("Computer", selection: $draft.computerId) {
+                            Text("Choose…").tag("")
+                            ForEach(templateComputers, id: \.id) { Text($0.name).tag($0.id) }
+                        }
+                        if templateComputers.isEmpty {
+                            Label("No computer has both a project and this watcher.", systemImage: "info.circle")
+                                .foregroundStyle(.secondary)
+                        }
                     } else {
                         Picker("Computer", selection: $draft.computerId) {
                             if draft.computerId.isEmpty { Text("Choose…").tag("") }
@@ -471,7 +495,7 @@ struct JobFormPane: View {
                     let installed = store.watchersByComputer[draft.computerId] ?? []
                     if isWatcherTemplate {
                         LabeledContent("Watcher", value: "Scrape health")
-                        if installedTemplateWatcher == nil {
+                        if !draft.computerId.isEmpty && installedTemplateWatcher == nil {
                             Label(store.watchersByComputer[draft.computerId] == nil
                                   ? "Checking watcher availability" : "Watcher unavailable on this computer",
                                   systemImage: "info.circle")
@@ -542,7 +566,7 @@ struct JobFormPane: View {
                     Button(isWatcherTemplate ? "Enable Watcher" : job == nil ? "Create Job" : "Save", action: save)
                         .buttonStyle(.borderedProminent)
                         .disabled(saving || !draft.canSave || store.isOffline ||
-                                  (isWatcherTemplate && installedTemplateWatcher?.missingSettings.isEmpty != true))
+                                  (isWatcherTemplate && !templateCanEnable))
                     Button("Cancel") { onDone(nil) }
                 }
             }
