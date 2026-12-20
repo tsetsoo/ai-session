@@ -311,6 +311,8 @@ public struct JobTemplate: Codable, Equatable, Hashable, Identifiable, Sendable 
     /// `choose`, or a project name to preselect.
     public var project: String
     public var prompt: String
+    public var watcher: String? = nil
+    public var runbook: String? = nil
     /// The computer that reported it. The hub lists every computer's copy, so the name alone
     /// is not unique; nil from a hub that predates the field.
     public var computerId: String?

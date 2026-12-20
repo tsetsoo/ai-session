@@ -80,6 +80,23 @@ final class WatchTests: XCTestCase {
         XCTAssertEqual(JobDraft.watchCron, "*/10 * * * *")
     }
 
+    func testScrapeHealthTemplateCreatesWatcherDraftOnlyAfterProjectSelection() throws {
+        let json = """
+        {"name":"scrape-health-watcher","title":"Scrape health","description":"Checks the report",
+         "cron":"*/10 * * * *","tool":"claude","priority":"urgent","limit":"always",
+         "project":"choose","prompt":"","watcher":"scrape-health","runbook":"Review evidence","computer_id":"mac"}
+        """
+        let template = try TodoHubClient.makeDecoder().decode(JobTemplate.self, from: Data(json.utf8))
+        var draft = JobDraft(template: template, projects: [])
+        XCTAssertFalse(draft.canSave)
+        XCTAssertEqual(draft.watcherTemplateRunbook, "Review evidence")
+        draft.chooseProject("ps", name: "Sundial")
+        XCTAssertTrue(draft.canSave)
+        XCTAssertEqual(draft.trigger, .cron("*/10 * * * *"))
+        guard case let .watch(watch) = draft.createRequest.action else { return XCTFail("Expected a watcher") }
+        XCTAssertEqual(watch, WatchJobAction(projectId: "ps", computerId: "mac", watcher: "scrape-health", debugTool: "claude", prompt: ""))
+    }
+
     func testIssueDecodesNewFieldsAndOldHub() throws {
         let old = try issue(taken: "r1", outcome: "fixed")
         XCTAssertNil(old.branch)

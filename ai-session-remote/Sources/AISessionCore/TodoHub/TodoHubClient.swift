@@ -630,7 +630,7 @@ public struct TodoHubClient: Sendable {
 
     /// Ready-made job plugins the computers reported.
     public func listJobTemplates() async throws -> [JobTemplate] {
-        try await decode([JobTemplate].self, send("GET", "/api/job-templates"))
+        try await decode([JobTemplate].self, send("GET", "/api/job-templates", query: [.init(name: "include_watchers", value: "true")]))
     }
 
     // --- Today -------------------------------------------------------------------------

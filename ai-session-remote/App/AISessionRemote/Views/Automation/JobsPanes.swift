@@ -301,32 +301,92 @@ struct JobFormPane: View {
     /// The job being edited; nil for a new one.
     let job: SchedulerJob?
     @Binding var draft: JobDraft
+    var onOpenExistingJob: ((String) -> Void)?
     let onDone: (_ savedJobID: String?) -> Void
 
     @State private var saving = false
     @State private var errorMessage: String?
 
+    private var isWatcherTemplate: Bool { draft.watcherTemplateRunbook != nil }
+    private var installedTemplateWatcher: WatcherInfo? {
+        store.watchersByComputer[draft.computerId]?.first { $0.name == draft.watcher }
+    }
+    private var existingWatcherJob: SchedulerJob? {
+        guard isWatcherTemplate else { return nil }
+        return store.jobs.first {
+            if case let .watch(watch) = $0.action { return watch.watcher == draft.watcher }
+            return false
+        }
+    }
+
+    private var reviewsInvestigation: Bool {
+        if let existingWatcherJob, case let .watch(watch) = existingWatcherJob.action {
+            return watch.debugTool != nil
+        }
+        return !draft.debugTool.isEmpty
+    }
+
     var body: some View {
         Form {
+            if let runbook = draft.watcherTemplateRunbook {
+                Section("Review automation") {
+                    if let description = draft.watcherTemplateDescription {
+                        Text(verbatim: description)
+                    }
+                    Text("The watcher reads its configured report over SSH.")
+                    if let existingWatcherJob {
+                        LabeledContent("Existing job", value: existingWatcherJob.name)
+                        LabeledContent("Schedule", value: ScheduleLabel.text(for: existingWatcherJob))
+                        LabeledContent("Status", value: existingWatcherJob.enabled ? "Enabled" : "Off")
+                    }
+                    if reviewsInvestigation {
+                        Text("An eligible incident can start a read-only investigation. A separate guarded fix run requires your approval.")
+                        DisclosureGroup("Investigation runbook") {
+                            Text(verbatim: runbook).font(.callout).textSelection(.enabled)
+                        }
+                    }
+                    if let existingWatcherJob {
+                        Button("Open existing job", systemImage: "arrow.up.forward.app") {
+                            if let onOpenExistingJob { onOpenExistingJob(existingWatcherJob.id) }
+                            else { onDone(existingWatcherJob.id) }
+                        }
+                    }
+                }
+            }
+            if existingWatcherJob == nil {
+                jobConfiguration
+            }
+        }
+        .skinnedList()
+        .formStyle(.grouped)
+        .navigationTitle(isWatcherTemplate ? "Review watcher" : job == nil ? "New Job" : "Edit \(job?.name ?? "")")
+    }
+
+    private var jobConfiguration: some View {
+        Group {
             if let kind = draft.unsupportedKind {
                 Label("This is a \(kind) job. Update the app to edit it.", systemImage: "info.circle")
             }
             Section("Job") {
                 TextField("Name", text: $draft.name)
-                Picker("Does", selection: $draft.kind) {
-                    ForEach(JobDraft.Kind.allCases) { Text($0.rawValue).tag($0) }
+                if isWatcherTemplate {
+                    LabeledContent("Does", value: "Watch")
+                } else {
+                    Picker("Does", selection: $draft.kind) {
+                        ForEach(JobDraft.Kind.allCases) { Text($0.rawValue).tag($0) }
+                    }
                 }
-                .task(id: "\(draft.kind.rawValue)|\(draft.computerId)") { if draft.kind == .watch { await store.loadWatchers(computerId: draft.computerId) } }
-                .onChange(of: draft.projectId) { _, new in
-                    // A job made from a template is named after its project ("Weekly upkeep · app").
-                    guard draft.templateTitle != nil, let project = store.project(id: new) else { return }
-                    draft.chooseProject(new, name: project.name)
-                }
-                .onChange(of: draft.kind) { old, new in
-                    // A new watch job checks every 10 minutes unless the cron was changed.
-                    if new == .watch, job == nil, draft.cron == JobDraft().cron { draft.cron = JobDraft.watchCron }
-                    if old == .watch, job == nil, draft.cron == JobDraft.watchCron { draft.cron = JobDraft().cron }
-                }
+            }
+            .task(id: "\(draft.kind.rawValue)|\(draft.computerId)") { if draft.kind == .watch { await store.loadWatchers(computerId: draft.computerId) } }
+            .onChange(of: draft.projectId) { _, new in
+                // A job made from a template is named after its project ("Weekly upkeep · app").
+                guard draft.templateTitle != nil, let project = store.project(id: new) else { return }
+                draft.chooseProject(new, name: project.name)
+            }
+            .onChange(of: draft.kind) { old, new in
+                // A new watch job checks every 10 minutes unless the cron was changed.
+                if new == .watch, job == nil, draft.cron == JobDraft().cron { draft.cron = JobDraft.watchCron }
+                if old == .watch, job == nil, draft.cron == JobDraft.watchCron { draft.cron = JobDraft().cron }
             }
             Section {
                 Toggle("On a schedule", isOn: $draft.usesCron)
@@ -337,6 +397,9 @@ struct JobFormPane: View {
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
+                }
+                if isWatcherTemplate && draft.usesCron && draft.cron == JobDraft.watchCron {
+                    Label("Every 10 minutes", systemImage: "calendar").font(.callout).foregroundStyle(.secondary)
                 }
                 if let saved = savedScheduleText {
                     Label(saved, systemImage: "calendar").font(.callout).foregroundStyle(.secondary)
@@ -397,12 +460,24 @@ struct JobFormPane: View {
                 }
             case .watch:
                 Section {
-                    Picker("Computer", selection: $draft.computerId) {
-                        if draft.computerId.isEmpty { Text("Choose…").tag("") }
-                        ForEach(store.computers, id: \.id) { Text($0.name).tag($0.id) }
+                    if isWatcherTemplate {
+                        LabeledContent("Computer", value: store.computers.first { $0.id == draft.computerId }?.name ?? "Unavailable")
+                    } else {
+                        Picker("Computer", selection: $draft.computerId) {
+                            if draft.computerId.isEmpty { Text("Choose…").tag("") }
+                            ForEach(store.computers, id: \.id) { Text($0.name).tag($0.id) }
+                        }
                     }
                     let installed = store.watchersByComputer[draft.computerId] ?? []
-                    if installed.isEmpty {
+                    if isWatcherTemplate {
+                        LabeledContent("Watcher", value: "Scrape health")
+                        if installedTemplateWatcher == nil {
+                            Label(store.watchersByComputer[draft.computerId] == nil
+                                  ? "Checking watcher availability" : "Watcher unavailable on this computer",
+                                  systemImage: "info.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if installed.isEmpty {
                         TextField("Watcher", text: $draft.watcher)
                             .font(.body.monospaced())
                             #if os(iOS)
@@ -427,15 +502,19 @@ struct JobFormPane: View {
                     }
                     Picker("Project", selection: $draft.projectId) {
                         if draft.projectId.isEmpty { Text("Choose…").tag("") }
-                        ForEach(store.projects, id: \.id) { Text($0.name).tag($0.id) }
+                        ForEach(store.projects.filter { !isWatcherTemplate || $0.computer.id == draft.computerId }, id: \.id) {
+                            Text($0.name).tag($0.id)
+                        }
                     }
-                    Picker("Fix with", selection: $draft.debugTool) {
+                    Picker(isWatcherTemplate ? "Investigate with" : "Fix with", selection: $draft.debugTool) {
                         Text("Claude").tag("claude")
-                        Text("Codex").tag("codex")
-                        Text("Antigravity").tag("antigravity")
+                        if !isWatcherTemplate {
+                            Text("Codex").tag("codex")
+                            Text("Antigravity").tag("antigravity")
+                        }
                         Text("Nobody (push only)").tag("")
                     }
-                    if !draft.debugTool.isEmpty {
+                    if !draft.debugTool.isEmpty && !isWatcherTemplate {
                         VStack(alignment: .leading) {
                             Text("Extra instructions (optional)").font(.caption).foregroundStyle(.secondary)
                             TextEditor(text: $draft.prompt).frame(minHeight: 100).font(.body)
@@ -460,17 +539,14 @@ struct JobFormPane: View {
             }
             Section {
                 HStack {
-                    Button(job == nil ? "Create Job" : "Save", action: save)
+                    Button(isWatcherTemplate ? "Enable Watcher" : job == nil ? "Create Job" : "Save", action: save)
                         .buttonStyle(.borderedProminent)
-                        .disabled(saving || !draft.canSave || store.isOffline)
+                        .disabled(saving || !draft.canSave || store.isOffline ||
+                                  (isWatcherTemplate && installedTemplateWatcher?.missingSettings.isEmpty != true))
                     Button("Cancel") { onDone(nil) }
                 }
             }
         }
-        .skinnedList()
-        .formStyle(.grouped)
-        .navigationTitle(job == nil ? "New Job" : "Edit \(job?.name ?? "")")
-
     }
 
     /// The saved job's schedule in words (and next run) while the cron field still holds it.

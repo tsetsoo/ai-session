@@ -1549,6 +1549,9 @@ pub async fn run_overwhelmed(
 /// A computer's job plugins (manifests with their prompts), as its runner reported them.
 pub(crate) fn set_job_templates_db(conn: &Connection, computer_id: &str, templates: &[todo_shared::JobTemplate]) -> Result<(), WatchError> {
     for t in templates {
+        if t.watcher.is_some() || t.runbook.is_some() {
+            return Err(WatchError::BadRequest("Watcher templates are supplied by the hub"));
+        }
         if t.name.trim().is_empty() || crate::cron::parse(&t.cron).is_err() {
             return Err(WatchError::BadRequest("each job template needs a name and a valid cron"));
         }
@@ -1597,9 +1600,54 @@ pub async fn put_job_templates(
     done(set_job_templates_db(&conn, &path, &body).map(|_| serde_json::json!({"ok": true})), &broadcaster)
 }
 
-pub async fn list_job_templates(pool: web::Data<DbPool>) -> HttpResponse {
+fn scrape_health_templates(conn: &Connection) -> rusqlite::Result<Vec<todo_shared::JobTemplate>> {
+    let mut stmt = conn.prepare("SELECT id, watchers FROM computers WHERE watchers IS NOT NULL")?;
+    let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    let runbook = include_str!("scrape-health-runbook.md");
+    let runbook = runbook.find("## Triage").map(|start| &runbook[start..]).unwrap_or(runbook);
+    let mut templates = Vec::new();
+    for row in rows {
+        let (computer_id, raw) = row?;
+        let installed = serde_json::from_str::<Vec<todo_shared::WatcherInfo>>(&raw).unwrap_or_default();
+        if installed.iter().any(|watcher| watcher.name == "scrape-health") {
+            templates.push(todo_shared::JobTemplate {
+                name: "scrape-health-watcher".into(),
+                title: "Scrape health".into(),
+                description: "Checks the scrape-health report for failed runs and sustained outages.".into(),
+                cron: "*/10 * * * *".into(),
+                tool: "claude".into(),
+                model: None,
+                priority: "urgent".into(),
+                limit: "always".into(),
+                project: "choose".into(),
+                prompt: String::new(),
+                watcher: Some("scrape-health".into()),
+                runbook: Some(runbook.into()),
+                computer_id: Some(computer_id),
+            });
+        }
+    }
+    Ok(templates)
+}
+
+#[derive(serde::Deserialize)]
+pub struct JobTemplateOptions {
+    #[serde(default)]
+    include_watchers: bool,
+}
+
+pub async fn list_job_templates(
+    pool: web::Data<DbPool>,
+    query: web::Query<JobTemplateOptions>,
+) -> HttpResponse {
     let conn = conn!(pool);
-    match list_job_templates_db(&conn) {
+    let templates = list_job_templates_db(&conn).and_then(|mut templates| {
+        if query.include_watchers {
+            templates.extend(scrape_health_templates(&conn)?);
+        }
+        Ok(templates)
+    });
+    match templates {
         Ok(v) => HttpResponse::Ok().json(v),
         Err(e) => server_error(e),
     }
@@ -2368,6 +2416,40 @@ pub(crate) mod tests {
         assert_eq!(by("mac")["prompt"], json!("Check deps."));
         assert_eq!(put(&pool, "/api/computers/nope/job-templates", json!([])).await.0, StatusCode::NOT_FOUND);
         assert_eq!(put(&pool, "/api/computers/mac/job-templates", json!([{"name": "x", "cron": "bad cron"}])).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[actix_web::test]
+    async fn scrape_health_job_template_is_opt_in_and_review_does_not_create_a_job() {
+        use crate::test_support::{get, post, put};
+        use actix_web::http::StatusCode;
+        use serde_json::json;
+        let (_db, pool) = pool("watch");
+        let conn = pool.get().unwrap();
+        seed_watch(&conn, None);
+        let installed = json!([{"name":"scrape-health","settings":[{"key":"SCRAPE_HEALTH_SSH","set":true}]}]);
+        assert_eq!(put(&pool, "/api/computers/mac/watchers", installed).await.0, StatusCode::OK);
+        let (_, legacy) = get(&pool, "/api/job-templates").await;
+        assert_eq!(legacy, json!([]));
+        let (code, templates) = get(&pool, "/api/job-templates?include_watchers=true").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(templates.as_array().unwrap().len(), 1);
+        let template = &templates[0];
+        assert_eq!(template["watcher"], "scrape-health");
+        assert_eq!(template["computer_id"], "mac");
+        assert!(template["runbook"].as_str().unwrap().contains("source-switch history"));
+        let count = || conn.query_row("SELECT COUNT(*) FROM jobs", [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(count(), 1);
+        let (code, job) = post(&pool, "/api/jobs", json!({
+            "name": template["title"],
+            "trigger": {"kind":"cron","cron":template["cron"]},
+            "action": {
+                "kind":"watch", "project_id":"ps", "computer_id":template["computer_id"],
+                "watcher":template["watcher"], "debug_tool":template["tool"], "prompt":""
+            }
+        })).await;
+        assert!(code.is_success(), "{code}: {job}");
+        assert_eq!(job["enabled"], true);
+        assert_eq!(count(), 2);
     }
 
     #[test]
