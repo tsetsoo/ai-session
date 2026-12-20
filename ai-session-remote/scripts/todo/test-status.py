@@ -340,6 +340,44 @@ class StatusTests(unittest.TestCase):
                 self.assertEqual(self.requests[-1]["status"], expected)
                 self.assertNotIn("_hook_event", self.requests[-1])
 
+    def test_claude_permission_alert_distinguishes_denial_from_a_live_prompt(self):
+        hook = str(Path(__file__).with_name("ai-todo-hook"))
+        environment = dict(os.environ, AI_TODO_HOOK_SYNC="1", AI_TODO_TMUX_SESSION="other", TMUX="")
+        payload = {"session_id": "11111111-2222-4333-8444-555555555555"}
+
+        def run(mode, **event):
+            subprocess.run([hook, mode], input=json.dumps(dict(payload, **event)), env=environment,
+                           text=True, capture_output=True, check=True, timeout=10)
+
+        run("busy", hook_event_name="PermissionDenied", tool_name="Bash")
+        self.assertEqual(self.requests, [])
+        run("idle", hook_event_name="Stop")
+        self.assertEqual(self.requests[-1]["status"], "idle")
+        run("waiting", hook_event_name="Notification", notification_type="permission_prompt",
+            message="Claude is waiting for your input")
+        self.assertEqual(self.requests[-1]["status"], "waiting")
+        self.assertEqual(self.requests[-1]["message"], "Claude needs approval")
+        self.assertIsNone(self.requests[-1].get("prompt_id"))
+        run("tool", hook_event_name="PostToolUse", tool_name="Bash")
+        self.assertEqual(self.requests[-1]["status"], "busy")
+
+    def test_claude_permission_reminder_keeps_the_existing_pane_binding(self):
+        sid = "11111111-2222-4333-8444-555555555555"
+        pane = {"pane": "%1"}
+        approval = {"session_id": sid, "tool": "claude", "status": "waiting",
+                    "message": "Claude needs approval: Bash", "prompt_id": "approval-1",
+                    "_hook_event": "PermissionRequest"}
+        reminder = {"session_id": sid, "tool": "claude", "status": "waiting",
+                    "message": "Claude needs approval", "_hook_event": "Notification",
+                    "_claude": {"waiting": True, "permission_notification": True}}
+        with patch.object(status, "pane_identity", return_value=pane):
+            status.publish(approval, 10)
+            status.publish(reminder, 20)
+        record = self.record("claude." + sid)
+        self.assertEqual(record["prompt_pane"], pane)
+        self.assertEqual(self.requests[-1]["prompt_id"], "approval-1")
+        self.assertEqual(self.requests[-1]["message"], "Claude needs approval: Bash")
+
     def test_standalone_reviewer_finds_context_before_large_output_and_uses_latest_turn(self):
         sid = "long-turn"
         path = self.codex_rollout(sid)

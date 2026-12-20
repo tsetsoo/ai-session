@@ -173,10 +173,20 @@ struct TodaySummaryList: View {
                 ForEach(due) { ReminderDueRow(store: store, reminder: $0) }
                 ForEach(conversations, id: \.conversation.listKey) { row in
                     Button { onOpenConversation(row.conversation) } label: {
-                        LabeledContent(
-                            RowText.conversationTitle(todoTitle: row.todo.title, label: row.conversation.label),
-                            value: board.status(of: row.conversation).label
-                        )
+                        let status = board.status(of: row.conversation)
+                        VStack(alignment: .leading, spacing: 4) {
+                            LabeledContent(
+                                RowText.conversationTitle(todoTitle: row.todo.title, label: row.conversation.label),
+                                value: status.label
+                            )
+                            if status == .needsYou,
+                               let reason = row.conversation.statusMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !reason.isEmpty {
+                                Text(reason)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

@@ -838,11 +838,15 @@ def _publish(body, observed_ns=None, source="hook", try_send=True):
         if tool == "codex" and "codex_parent" not in record:
             record["codex_parent"] = codex_parent(sid) or ""
         if body["status"] == "waiting" and is_permission_message(tool, body.get("message")):
-            if (source == "runtime" and (runtime_heartbeat or previous.get("source") == "hook") and not new_turn
+            runtime_sample = source == "runtime" and (runtime_heartbeat or previous.get("source") == "hook")
+            permission_reminder = (tool == "claude" and source == "hook" and hook_event == "Notification"
+                                   and claude_metadata.get("permission_notification") is True
+                                   and not body.get("prompt_id"))
+            if ((runtime_sample or permission_reminder) and not new_turn
                     and previous_body.get("status") == "waiting"
                     and previous_body.get("prompt_id")
                     and is_permission_message(tool, previous_body.get("message"))):
-                # An unchanged runtime sample carries no new prompt evidence.
+                # A runtime sample or delayed reminder can lack the existing prompt identity.
                 body["prompt_id"] = previous_body["prompt_id"]
                 body["message"] = previous_body["message"]
                 prompt_pane = previous.get("prompt_pane")
