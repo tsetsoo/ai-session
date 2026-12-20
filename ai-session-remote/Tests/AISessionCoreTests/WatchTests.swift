@@ -80,7 +80,7 @@ final class WatchTests: XCTestCase {
         XCTAssertEqual(JobDraft.watchCron, "*/10 * * * *")
     }
 
-    func testScrapeHealthTemplateCreatesWatcherDraftOnlyAfterProjectSelection() throws {
+    func testScrapeHealthTemplateRequiresComputerAndProject() throws {
         let json = """
         {"name":"scrape-health-watcher","title":"Scrape health","description":"Checks the report",
          "cron":"*/10 * * * *","tool":"claude","priority":"urgent","limit":"always",
@@ -91,10 +91,31 @@ final class WatchTests: XCTestCase {
         XCTAssertFalse(draft.canSave)
         XCTAssertEqual(draft.watcherTemplateRunbook, "Review evidence")
         draft.chooseProject("ps", name: "Sundial")
+        XCTAssertFalse(draft.canSave)
+        draft.computerId = "mac"
         XCTAssertTrue(draft.canSave)
         XCTAssertEqual(draft.trigger, .cron("*/10 * * * *"))
         guard case let .watch(watch) = draft.createRequest.action else { return XCTFail("Expected a watcher") }
         XCTAssertEqual(watch, WatchJobAction(projectId: "ps", computerId: "mac", watcher: "scrape-health", debugTool: "claude", prompt: ""))
+    }
+
+    func testWatcherTemplatesAppearOnceAcrossEligibleComputers() throws {
+        let json = """
+        {"name":"scrape-health-watcher","title":"Scrape health","description":"Checks the report",
+         "cron":"*/10 * * * *","tool":"claude","priority":"urgent","limit":"always",
+         "project":"choose","prompt":"","watcher":"scrape-health","runbook":"Review evidence","computer_id":"mac"}
+        """
+        let first = try TodoHubClient.makeDecoder().decode(JobTemplate.self, from: Data(json.utf8))
+        var second = first
+        second.computerId = "fabrikam"
+        var plugin = first
+        plugin.name = "weekly-upkeep"
+        plugin.watcher = nil
+        var secondPlugin = plugin
+        secondPlugin.computerId = second.computerId
+        let offered = JobTemplate.offered([first, second, plugin, secondPlugin], projectComputerIds: ["mac", "fabrikam"])
+        XCTAssertEqual(offered.map(\.id), [first.id, plugin.id, secondPlugin.id])
+        XCTAssertEqual(JobTemplate.offered([first, second, plugin], projectComputerIds: []).map(\.id), [first.id])
     }
 
     func testIssueDecodesNewFieldsAndOldHub() throws {

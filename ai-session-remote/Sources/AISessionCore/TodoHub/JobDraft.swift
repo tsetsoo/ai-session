@@ -147,7 +147,7 @@ public extension JobDraft {
             kind = .watch
             self.watcher = watcher
             debugTool = template.tool
-            computerId = template.computerId ?? ""
+            computerId = ""
             watcherTemplateRunbook = template.runbook
             watcherTemplateDescription = template.description
             return
@@ -168,7 +168,7 @@ public extension JobDraft {
     mutating func chooseProject(_ id: String, name projectName: String) {
         projectId = id
         guard let title = templateTitle, name == title || name.hasPrefix(title + " · ") else { return }
-        name = "\(title) · \(projectName)"
+        name = id.isEmpty ? title : "\(title) · \(projectName)"
     }
 
     /// A new job's form with its project already chosen, so taking it as the "original" leaves
