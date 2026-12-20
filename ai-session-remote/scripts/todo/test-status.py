@@ -1353,6 +1353,20 @@ class StatusTests(unittest.TestCase):
         self.poll_at(client, previous, self.claude_now, 5)
         self.assertEqual(self.requests[-1]["status"], "idle")
 
+    def test_later_stop_listing_a_finished_agent_does_not_resurrect_it(self):
+        client, previous = self.claude_completion_fixture([{"id": "agent", "type": "subagent"}])
+        self.claude_hook("SubagentStop", "busy", 3, agent_id="agent", background_tasks=[])
+        # The racing Stop's registry still lists the agent that has just finished.
+        self.claude_hook("Stop", "idle", 4, background_tasks=[{"id": "agent", "type": "subagent"}],
+                         transcript_path=str(self.claude_transcript))
+        self.claude_transcript_row(4.5)
+        self.poll_at(client, previous, self.claude_now, 5)
+        self.assertEqual(self.requests[-1]["status"], "idle")
+        # A resumed agent runs again.
+        self.claude_hook("PreToolUse", "busy", 6, agent_id="agent")
+        self.poll_at(client, previous, self.claude_now, 7)
+        self.assertEqual(self.requests[-1]["status"], "busy")
+
     def test_permission_hook_beats_stale_busy_and_unrelated_tool_completion(self):
         client, previous = self.claude_completion_fixture([{"id": "agent", "type": "subagent"}])
         self.claude_transcript_row()

@@ -252,7 +252,7 @@ def conversation_state(tool, sid, name=None):
         if live:
             seen.append(live[1][0] if isinstance(live[1], (list, tuple)) and live[1] else None)
     state = next((s for s in ("waiting", "busy", "idle") if s in seen), "unknown")
-    tasks = (record.get("claude_turn") or {}).get("tasks") if tool == "claude" else None
+    tasks = status.claude_open_tasks(record.get("claude_turn") or {}) if tool == "claude" else None
     return {"state": state, "tasks": len(tasks) if isinstance(tasks, list) else 0}
 
 

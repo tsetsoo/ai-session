@@ -179,6 +179,17 @@ def claude_tasks(value, excluding=None):
     return result
 
 
+def claude_open_tasks(evidence):
+    """The last task snapshot without agents already known done. A Stop racing an agent's
+    own SubagentStop can still list that agent, and no later hook would remove it; a
+    resumed agent's next hook marks it working again."""
+    tasks = evidence.get("tasks")
+    if tasks is None:
+        return None
+    done = {ident for ident, worker in evidence.get("workers", {}).items() if worker.get("state") == "done"}
+    return [task for task in tasks if not (task.get("type") == "subagent" and task.get("id") in done)]
+
+
 WORKER_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 MAX_WORKERS = 50
 
@@ -268,7 +279,7 @@ def claude_effective_state(sid, state, record, instance=None):
     started = instance.get("startedAt")
     if isinstance(started, (int, float)) and started * 1_000_000 > completion["stopped_ns"]:
         return state
-    tasks = evidence.get("tasks")
+    tasks = claude_open_tasks(evidence)
     # Monitors have no completion hook: Stop's snapshot can outlive one. Trust
     # confirmed runtime idle for monitors; independent agents still need to finish.
     if tasks is not None and any(task.get("type") != "shell"
