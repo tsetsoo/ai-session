@@ -61,7 +61,9 @@ private struct PhoneJobsList: View {
         .skinnedList()
         .navigationTitle("Jobs")
         .navigationDestination(isPresented: $creatingJob) { PhoneJobForm(store: store, job: nil) }
-        .navigationDestination(item: $creatingFrom) { PhoneJobForm(store: store, job: nil, template: $0) }
+        .navigationDestination(item: $creatingFrom) {
+            PhoneJobForm(store: store, job: nil, template: $0, onOpenTodo: onOpenTodo)
+        }
         .task { await store.loadJobTemplates() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -101,19 +103,26 @@ private struct PhoneJobForm: View {
     let store: TodoHubStore
     let job: SchedulerJob?
     var template: JobTemplate? = nil
+    var onOpenTodo: ((String) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft = JobDraft()
     @State private var original = JobDraft()
     @State private var loaded = false
     @State private var confirmingDiscard = false
+    @State private var existingJobID: String?
 
     var body: some View {
-        JobFormPane(store: store, job: job, draft: $draft) { saved in
+        JobFormPane(store: store, job: job, draft: $draft, onOpenExistingJob: { existingJobID = $0 }) { saved in
             if saved == nil && draft.isDirty(comparedTo: original) {
                 confirmingDiscard = true
             } else {
                 dismiss()
+            }
+        }
+        .navigationDestination(item: $existingJobID) { id in
+            if let onOpenTodo {
+                PhoneJobDetail(store: store, jobID: id, onOpenTodo: onOpenTodo)
             }
         }
         .navigationBarBackButtonHidden(draft.isDirty(comparedTo: original))

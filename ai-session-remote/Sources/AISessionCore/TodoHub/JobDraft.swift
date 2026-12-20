@@ -32,6 +32,8 @@ public struct JobDraft: Equatable, Sendable {
     public var model: String?
     /// The template's title, while the name is still the one made from it.
     public var templateTitle: String?
+    public var watcherTemplateRunbook: String?
+    public var watcherTemplateDescription: String?
     /// A watch job's usual schedule.
     public static let watchCron = "*/10 * * * *"
     /// A kind this app can't edit (a newer hub).
@@ -141,6 +143,15 @@ public extension JobDraft {
         prompt = template.prompt
         priority = template.priority == "urgent" ? .urgent : .background
         waits = template.limit != "always"
+        if let watcher = template.watcher {
+            kind = .watch
+            self.watcher = watcher
+            debugTool = template.tool
+            computerId = template.computerId ?? ""
+            watcherTemplateRunbook = template.runbook
+            watcherTemplateDescription = template.description
+            return
+        }
         if template.project == "choose" {
             // The chosen project's own computer, not whichever Mac reported the template.
             computerId = ""

@@ -1785,6 +1785,11 @@ pub struct JobTemplate {
     pub project: String,
     #[serde(default)]
     pub prompt: String,
+    /// Present on hub-provided watcher templates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watcher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runbook: Option<String>,
     /// The computer that reported it (filled in by the hub's list).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer_id: Option<String>,
