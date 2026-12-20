@@ -271,6 +271,9 @@ if not isinstance(sid, str) or not sid or not all(c.isalnum() or c in allowed fo
     sys.exit(1)
 status, tool = sys.argv[1], sys.argv[2]
 event = data.get("hook_event_name")
+notification_type = data.get("notification_type")
+if tool == "claude" and event == "PermissionDenied":
+    sys.exit(1)  # Claude can continue after an automatic denial.
 if tool == "claude" and data.get("agent_id") and event in ("Stop", "UserPromptSubmit", "SessionEnd", "StopFailure"):
     sys.exit(1)  # A subagent ending must not mark the parent conversation complete.
 if tool == "claude" and event == "Notification" and data.get("notification_type") in ("auth_success", "local_command", "quota_auto_resume_stale", "quota_auto_resume_disabled"):
@@ -282,7 +285,8 @@ if tool == "claude" and event == "Notification" and data.get("notification_type"
 msg = data.get("message")
 msg = msg if isinstance(msg, str) else ""
 if status == "waiting" and (
-    data.get("notification_type") == "idle_prompt" or "waiting for your input" in msg.lower()
+    notification_type == "idle_prompt"
+    or (not notification_type and "waiting for your input" in msg.lower())
 ):
     status = "idle"
 if tool == "claude":
@@ -294,6 +298,8 @@ if tool == "claude":
         status, msg = "idle", ""
     elif event == "StopFailure":
         status, msg = "waiting", "Claude encountered an error; open the conversation"
+    elif status == "waiting" and event == "Notification" and notification_type == "permission_prompt":
+        msg = "Claude needs approval"
     elif status == "waiting" and event == "PermissionRequest":
         name = data.get("tool_name")
         msg = "Claude needs approval"
@@ -323,6 +329,8 @@ if tool == "claude":
     # commands/descriptions or final response text into the outbox.
     evidence = {"waiting": status == "waiting", "agent_id": data.get("agent_id"),
                 "prompt_id": data.get("tool_use_id") or data.get("elicitation_id")}
+    if event == "Notification" and notification_type == "permission_prompt":
+        evidence["permission_notification"] = True
     if event in ("Stop", "SubagentStop", "SubagentStart"):
         evidence["transcript_path"] = data.get("transcript_path")
         evidence["agent_id"] = data.get("agent_id")
