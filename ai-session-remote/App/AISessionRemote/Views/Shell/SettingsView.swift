@@ -94,7 +94,7 @@ struct SettingsView: View {
                     }
                     #if os(iOS)
                     NavigationLink(value: Page.readAloud) {
-                        Label("Read Aloud", systemImage: "speaker.wave.2")
+                        Label("Read Aloud & Voice", systemImage: "speaker.wave.2")
                     }
                     #endif
                 }

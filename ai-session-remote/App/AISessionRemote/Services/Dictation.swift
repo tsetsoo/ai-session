@@ -166,6 +166,7 @@ final class LiveSpeechSession: SpeechSession {
             tearDown()
             throw Dictation.Failure.unavailable
         }
+        VoiceAudio.prepare(engine)
         // No input (e.g. during a call): installing a tap would raise an exception.
         let format = engine.inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {

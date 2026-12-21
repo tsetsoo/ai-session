@@ -21,6 +21,8 @@ final class ReadAloud {
     static let shared = ReadAloud()
 
     private(set) var speakingID: String?
+    /// What is being read, as spoken: Voice Mode tells its echo from the user by it.
+    @ObservationIgnored private(set) var spokenText: String?
     var isSpeaking: Bool { speakingID != nil }
     /// Set by the composer while dictation runs: the microphone owns the audio session then,
     /// so Read Aloud is hidden and `read` does nothing.
@@ -38,15 +40,20 @@ final class ReadAloud {
 
     /// Reads one message, replacing whatever is being read.
     func read(id: String, markdown: String) {
+        read(id: id, spoken: SpokenText.make(markdown), language: SpokenText.language(of: markdown))
+    }
+
+    /// Reads text already made speakable (`SpokenText`), e.g. Voice Mode's start of a reply.
+    func read(id: String, spoken text: String, language: String?) {
         guard !isDictating else { return }
-        let text = SpokenText.make(markdown)
         output.stop()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             speakingID = nil
             return
         }
         speakingID = id
-        output.speak(text, language: SpokenText.language(of: markdown))
+        spokenText = text
+        output.speak(text, language: language)
     }
 
     func stop() {
@@ -151,9 +158,12 @@ final class SynthesizerOutput: NSObject, SpeechOutput, AVSpeechSynthesizerDelega
     func speak(_ text: String, language: String?) {
         let parts = SpokenText.parts(text)
         guard !parts.isEmpty else { return }
-        let audio = AVAudioSession.sharedInstance()
-        try? audio.setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
-        try? audio.setActive(true)
+        // Voice Mode holds a session for listening and speaking at once: leave it as it is.
+        if !VoiceAudio.isHeld {
+            let audio = AVAudioSession.sharedInstance()
+            try? audio.setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
+            try? audio.setActive(true)
+        }
         let voice = Self.voice(for: language)
         let rate = ReadAloudSettings.rate
         for part in parts {

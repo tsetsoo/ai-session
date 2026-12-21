@@ -42,15 +42,19 @@ final class AdaptiveSpeechSession: SpeechSession {
     }
 }
 
-/// Shared by both engines: the audio session while the microphone is on.
+/// Shared by both engines: the audio session while the microphone is on. In Voice Mode the
+/// session is already set up for listening and speaking at once, and stays as it is.
+@MainActor
 enum RecordingAudioSession {
     static func activate() throws {
+        guard !VoiceAudio.isHeld else { return }
         let audio = AVAudioSession.sharedInstance()
         try audio.setCategory(.record, mode: .measurement, options: .duckOthers)
         try audio.setActive(true, options: .notifyOthersOnDeactivation)
     }
 
     static func deactivate() {
+        guard !VoiceAudio.isHeld else { return }
         let audio = AVAudioSession.sharedInstance()
         try? audio.setActive(false, options: .notifyOthersOnDeactivation)
         try? audio.setCategory(.soloAmbient, mode: .default, options: [])
@@ -137,6 +141,7 @@ final class AnalyzerSpeechSession: SpeechSession {
             tearDown()
             throw Dictation.Failure.unavailable
         }
+        VoiceAudio.prepare(engine)
         // No input (e.g. during a call): installing a tap would raise an exception.
         let micFormat = engine.inputNode.outputFormat(forBus: 0)
         guard micFormat.sampleRate > 0, micFormat.channelCount > 0,

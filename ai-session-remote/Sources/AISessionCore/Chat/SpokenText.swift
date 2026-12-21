@@ -12,6 +12,17 @@ public struct SpokenPart: Equatable, Sendable {
     }
 }
 
+/// The start of a reply Voice Mode reads, and the rest it reads on "read more".
+public struct SpokenBrief: Equatable, Sendable {
+    public let text: String
+    public let rest: String?
+
+    public init(text: String, rest: String?) {
+        self.text = text
+        self.rest = rest
+    }
+}
+
 /// What Read Aloud says for a chat message: the prose without markdown symbols, inline code
 /// said the way a person would ("status dot py"), a code block as just "Code block." and table
 /// rows as short sentences.
@@ -51,6 +62,57 @@ public enum SpokenText {
         }
         if let last = parts.popLast() { parts.append(SpokenPart(text: last.text, pause: 0)) }
         return parts
+    }
+
+    /// What Voice Mode says first: the reply's opening paragraphs up to about `words` words,
+    /// stopping before a code block, and the rest for "read more" (nil when nothing is left).
+    /// One long opening paragraph is cut after the sentence that passes the limit.
+    public static func brief(_ markdown: String, words limit: Int = 60) -> SpokenBrief {
+        let paragraphs = make(markdown).components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var taken: [String] = []
+        var count = 0
+        var rest: [String] = []
+        for (index, paragraph) in paragraphs.enumerated() {
+            let size = wordCount(paragraph)
+            if taken.isEmpty {
+                if size > limit * 3 / 2 {
+                    let (head, tail) = split(paragraph, afterWords: limit)
+                    taken.append(head)
+                    rest = (tail.map { [$0] } ?? []) + paragraphs[(index + 1)...]
+                    break
+                }
+            } else if count + size > limit || paragraph == "Code block." {
+                rest = Array(paragraphs[index...])
+                break
+            }
+            taken.append(paragraph)
+            count += size
+        }
+        return SpokenBrief(text: taken.joined(separator: "\n\n"),
+                           rest: rest.isEmpty ? nil : rest.joined(separator: "\n\n"))
+    }
+
+    static func wordCount(_ text: String) -> Int {
+        text.split(whereSeparator: \.isWhitespace).count
+    }
+
+    /// The paragraph up to the end of the sentence that reaches `limit` words, and what follows.
+    static func split(_ paragraph: String, afterWords limit: Int) -> (String, String?) {
+        var count = 0
+        var cut: String.Index?
+        paragraph.enumerateSubstrings(in: paragraph.startIndex..., options: .bySentences) { sentence, range, _, stop in
+            count += wordCount(sentence ?? "")
+            if count >= limit {
+                cut = range.upperBound
+                stop = true
+            }
+        }
+        guard let cut, cut < paragraph.endIndex else { return (paragraph, nil) }
+        let head = paragraph[..<cut].trimmingCharacters(in: .whitespacesAndNewlines)
+        let tail = paragraph[cut...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return (head, tail.isEmpty ? nil : tail)
     }
 
     /// Inline code spans replaced by how they're said: dots before a letter, slashes and

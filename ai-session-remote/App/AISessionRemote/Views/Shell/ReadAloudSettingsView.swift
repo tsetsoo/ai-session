@@ -2,10 +2,12 @@
 import AVFoundation
 import SwiftUI
 
-/// Settings → Read Aloud: the speed, the voice used for the phone's language, and how to get a
-/// better one when only the basic voice is installed.
+/// Settings → Read Aloud & Voice: the speed, the voice used for the phone's language, how to get
+/// a better one when only the basic voice is installed, and how Voice Mode sends.
 struct ReadAloudSettingsView: View {
     @AppStorage(ReadAloudSettings.rateKey) private var rate = ReadAloudSettings.normalRate
+    @AppStorage(VoiceModeSettings.autoSendKey) private var autoSend = true
+    @AppStorage(VoiceModeSettings.pauseKey) private var pause = 2.0
     @State private var voice: VoiceCandidate?
 
     private static let sample = "Here's how replies will sound. The fix is in `ReadAloud.swift`, and the tests pass."
@@ -31,10 +33,25 @@ struct ReadAloudSettingsView: View {
                     Text("For a more natural voice, download a Premium or Enhanced one in iOS Settings → Accessibility → Spoken Content → Voices. Read Aloud picks the best one installed.")
                 }
             }
+            Section {
+                Toggle("Send When I Stop Talking", isOn: $autoSend)
+                Picker("Pause Before Sending", selection: $pause) {
+                    ForEach(VoiceModeSettings.pauses, id: \.value) { option in
+                        Text(option.name).tag(option.value)
+                    }
+                }
+                .disabled(!autoSend)
+            } header: {
+                Text("Voice Mode")
+            } footer: {
+                Text(autoSend
+                    ? "Voice Mode is the waveform button in a chat. It sends what you said when you pause, reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It keeps going with the screen locked."
+                    : "Voice Mode is the waveform button in a chat. End a message with “voice send now” to send it. It reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It keeps going with the screen locked.")
+            }
         }
         .skinnedList()
         .formStyle(.grouped)
-        .navigationTitle("Read Aloud")
+        .navigationTitle("Read Aloud & Voice")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { voice = Self.currentVoice() }
         .onDisappear { if isPreviewing { ReadAloud.shared.stop() } }

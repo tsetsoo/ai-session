@@ -1,0 +1,229 @@
+#if os(iOS)
+import AVFoundation
+import Foundation
+import Observation
+
+/// Voice Mode, one at a time across the app: on while a chat's waveform button is on.
+///
+/// It holds one audio session from start to stop (`VoiceAudio`) so the microphone can listen
+/// while a reply is read, and it plays silence on a loop so iOS keeps the app running with the
+/// screen locked (the `audio` background mode): otherwise the app would be suspended while the
+/// agent works and the microphone is off. A call or Siri taking the audio ends it.
+@MainActor
+@Observable
+final class VoiceConversation {
+    static let shared = VoiceConversation()
+
+    private(set) var isOn = false
+    /// The chat composer that has it; starting it in another chat moves it there.
+    private(set) var owner: UUID?
+
+    @ObservationIgnored private var keepAlive: AVAudioPlayer?
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+            guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
+            MainActor.assumeIsolated { VoiceConversation.shared.stop() }
+        }
+        NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { VoiceConversation.shared.stop() }
+        }
+    }
+
+    func start(owner: UUID) throws {
+        if isOn {
+            self.owner = owner
+            return
+        }
+        try VoiceAudio.hold()
+        keepAlive = Self.silence()
+        keepAlive?.play()
+        self.owner = owner
+        isOn = true
+    }
+
+    func stop() {
+        guard isOn else { return }
+        isOn = false
+        owner = nil
+        keepAlive?.stop()
+        keepAlive = nil
+        ReadAloud.shared.stop()
+        VoiceAudio.release()
+    }
+
+    /// One second of silence, looped, at volume zero.
+    private static func silence() -> AVAudioPlayer? {
+        let rate = 8000
+        let samples = rate
+        var data = Data()
+        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36 + samples * 2))
+        data.append(contentsOf: Array("WAVEfmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
+        append(UInt32(rate)); append(UInt32(rate * 2)); append(UInt16(2)); append(UInt16(16))
+        data.append(contentsOf: Array("data".utf8)); append(UInt32(samples * 2))
+        data.append(Data(count: samples * 2))
+        let player = try? AVAudioPlayer(data: data)
+        player?.numberOfLoops = -1
+        player?.volume = 0
+        return player
+    }
+}
+
+/// The audio session while Voice Mode is on: speaking and listening at once, with the phone's
+/// echo cancellation (voice processing) on the microphone and the loudspeaker rather than the
+/// earpiece. AirPods work as headset. While it is held, dictation and Read Aloud leave the
+/// session alone.
+@MainActor
+enum VoiceAudio {
+    private(set) static var isHeld = false
+
+    static func hold() throws {
+        let audio = AVAudioSession.sharedInstance()
+        try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .duckOthers])
+        try audio.setActive(true)
+        isHeld = true
+    }
+
+    /// Gives the session back. Reading or voice processing that was just stopped may still be
+    /// running, and deactivating fails then, so it tries again for a moment.
+    static func release() {
+        guard isHeld else { return }
+        isHeld = false
+        Task { @MainActor in
+            let audio = AVAudioSession.sharedInstance()
+            for _ in 0..<5 {
+                // Voice Mode started again meanwhile: the session is its own again.
+                guard !isHeld else { return }
+                do {
+                    try audio.setActive(false, options: .notifyOthersOnDeactivation)
+                    break
+                } catch {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+            }
+            guard !isHeld else { return }
+            try? audio.setCategory(.soloAmbient, mode: .default, options: [])
+        }
+    }
+
+    /// Echo cancellation on a speech engine's microphone, so a reply being read is not heard as
+    /// the user. Called before the engine reads its input format (voice processing changes it).
+    /// Read Aloud's own voice must stay loud, so other audio isn't ducked.
+    static func prepare(_ engine: AVAudioEngine) {
+        guard isHeld else { return }
+        do {
+            try engine.inputNode.setVoiceProcessingEnabled(true)
+            engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+            // Voice processing runs input and output as one unit: the output needs its mixer.
+            _ = engine.mainMixerNode
+        } catch {}
+    }
+}
+
+/// Talking over a reply that is being read. What the microphone hears then is the reply itself
+/// (whatever echo cancellation misses) plus maybe the user, so the user is the words that are
+/// not in the reply. The recognizer's slips on the echo are scattered through it, so it takes
+/// three new words close together, or a stop word, to interrupt.
+struct BargeIn {
+    static let stopWords: Set<String> = ["stop", "wait", "skip", "enough", "pause", "quiet", "shush"]
+    static let threshold = 3
+    /// The new words must fall within this many words of each other.
+    static let window = 4
+    /// Numbers may come back as digits or as words, whichever way the reply wrote them.
+    private static let numberWords: Set<String> = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "twenty", "thirty", "forty", "fifty", "hundred", "thousand", "first", "second", "third",
+    ]
+
+    private let vocabulary: Set<String>
+
+    init(reading spoken: String) {
+        vocabulary = Set(Self.words(in: spoken).map(\.word))
+    }
+
+    private func isNew(_ word: String) -> Bool {
+        !vocabulary.contains(word) && !word.contains(where: \.isNumber) && !Self.numberWords.contains(word)
+    }
+
+    /// The index of the word in `heard` where the user starts talking over the reading, or nil
+    /// while it all sounds like the reply.
+    func userStart(in heard: String) -> Int? {
+        let words = Self.words(in: heard).map(\.word)
+        let new = words.indices.filter { isNew(words[$0]) }
+        if let stop = new.first(where: { Self.stopWords.contains(words[$0]) }) {
+            return new.first { $0 >= stop - 2 } ?? stop
+        }
+        guard new.count >= Self.threshold else { return nil }
+        for index in 0...(new.count - Self.threshold) where new[index + Self.threshold - 1] - new[index] < Self.window {
+            return new[index]
+        }
+        return nil
+    }
+
+    /// After the reading ends by itself: a short answer said over its last words ("Yes"), as
+    /// the new words that end what was heard. Nil when it ends with the reply's own words.
+    func answerStart(in heard: String) -> Int? {
+        let words = Self.words(in: heard).map(\.word)
+        var start = words.count
+        while start > 0, isNew(words[start - 1]) { start -= 1 }
+        return start < words.count ? start : nil
+    }
+
+    /// `heard` from its `index`th word on, punctuation kept.
+    static func suffix(of heard: String, fromWord index: Int) -> String {
+        guard index > 0 else { return heard }
+        let words = words(in: heard)
+        guard index < words.count else { return "" }
+        return String(heard[words[index].range.lowerBound...])
+    }
+
+    /// Just "stop", "wait a second", "okay stop reading" and the like: the user wanted quiet,
+    /// not to say something to the agent.
+    static func isOnlyStop(_ phrase: String) -> Bool {
+        let filler: Set<String> = ["ok", "okay", "please", "reading", "it", "a", "second", "sec", "now", "that", "talking", "hold", "on", "thanks"]
+        let words = words(in: phrase).map(\.word)
+        return !words.isEmpty && words.contains(where: stopWords.contains)
+            && words.allSatisfy { stopWords.contains($0) || filler.contains($0) }
+    }
+
+    static func words(in text: String) -> [(word: String, range: Range<String.Index>)] {
+        var result: [(String, Range<String.Index>)] = []
+        var start: String.Index?
+        var index = text.startIndex
+        func close(at end: String.Index) {
+            if let begin = start {
+                result.append((text[begin..<end].lowercased().replacingOccurrences(of: "’", with: "'"), begin..<end))
+            }
+            start = nil
+        }
+        while index < text.endIndex {
+            let character = text[index]
+            if character.isLetter || character.isNumber || character == "'" || character == "’" {
+                if start == nil { start = index }
+            } else {
+                close(at: index)
+            }
+            index = text.index(after: index)
+        }
+        close(at: text.endIndex)
+        return result
+    }
+}
+
+/// Settings → Read Aloud → Voice Mode.
+enum VoiceModeSettings {
+    static let autoSendKey = "voice.autoSend"
+    static let pauseKey = "voice.pause"
+    static let pauses: [(name: String, value: Double)] = [("Short", 1.5), ("Normal", 2), ("Long", 3)]
+
+    static var autoSend: Bool { UserDefaults.standard.object(forKey: autoSendKey) as? Bool ?? true }
+    static var pause: Duration {
+        let seconds = UserDefaults.standard.object(forKey: pauseKey) as? Double ?? 2
+        return .milliseconds(Int(seconds * 1000))
+    }
+    /// The end of a phrase when the user sends by saying "voice send now".
+    static let phrasePause = Duration.milliseconds(1400)
+}
+#endif

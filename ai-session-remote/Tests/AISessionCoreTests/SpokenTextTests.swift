@@ -40,4 +40,23 @@ final class SpokenTextTests: XCTestCase {
         XCTAssertNil(SpokenText.language(of: "ok"))
         XCTAssertNil(SpokenText.language(of: "```\nx\n```"))
     }
+    func testBriefReadsTheOpeningAndKeepsTheRestForReadMore() {
+        let reply = "Fixed the flaky test.\n\nThe cause was a race in `status.py`.\n```\nx\n```\nThen I ran the suite."
+        let brief = SpokenText.brief(reply)
+        XCTAssertEqual(brief.text, "Fixed the flaky test.\n\nThe cause was a race in status dot py.")
+        XCTAssertEqual(brief.rest, "Code block.\n\nThen I ran the suite.")
+        XCTAssertEqual(SpokenText.brief("Done.").rest, nil)
+    }
+
+    func testBriefStopsAtTheWordLimitBetweenParagraphs() {
+        let brief = SpokenText.brief("one two three.\n\nfour five six.\n\nseven eight.", words: 6)
+        XCTAssertEqual(brief.text, "one two three.\n\nfour five six.")
+        XCTAssertEqual(brief.rest, "seven eight.")
+    }
+
+    func testBriefCutsOneLongParagraphAfterASentence() {
+        let brief = SpokenText.brief("One two three. Four five six. Seven eight nine. Ten eleven.", words: 4)
+        XCTAssertEqual(brief.text, "One two three. Four five six.")
+        XCTAssertEqual(brief.rest, "Seven eight nine. Ten eleven.")
+    }
 }

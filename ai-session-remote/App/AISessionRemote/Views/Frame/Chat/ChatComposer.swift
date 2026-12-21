@@ -30,28 +30,47 @@ struct ChatComposer: View {
     let voiceReady: Bool
     let latestReply: ConversationMessage?
 
-    @State private var voiceEnabled = false
+    /// This composer's claim on Voice Mode, which is one at a time across the app.
+    @State private var voiceOwner = UUID()
     @State private var voiceCapture = Dictation()
     @State private var voiceLease: UUID?
     @State private var lastSpokenReply: String?
     @State private var voicePreview = ""
+    /// The part of the last reply not read yet, for "read more".
+    @State private var voiceRest: VoiceRest?
+    @AppStorage(VoiceModeSettings.autoSendKey) private var autoSend = true
+
+    struct VoiceRest: Equatable {
+        let id: String
+        let text: String
+        let language: String?
+    }
+
+    private var voiceEnabled: Bool {
+        VoiceConversation.shared.isOn && VoiceConversation.shared.owner == voiceOwner
+    }
 
     @State private var dictation = Dictation()
     @State private var typedBeforeDictation = ""
     @State private var dictationError: String?
 
     enum VoiceCommand: Equatable {
-        case send(String?), discard, stop, dictate(String)
+        /// `quiet`: only "stop", "wait" and the like, said over a reading to silence it.
+        case send(String?), discard, stop, readMore, quiet, dictate(String)
 
-        init(_ phrase: String) {
+        /// `interrupting`: the phrase was said over a reading. Otherwise "Skip." is an answer.
+        init(_ phrase: String, interrupting: Bool = false) {
             let text = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
             let command = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")).lowercased()
             switch command {
             case "send message", "send to agent", "voice send now": self = .send(nil)
             case "discard message": self = .discard
             case "stop voice mode": self = .stop
+            case "read more", "read the rest", "keep reading", "continue reading": self = .readMore
             default:
-                if let cue = text.range(of: #"(?i)(?<=\s)voice send now[.!?]*$"#, options: .regularExpression) {
+                if interrupting, BargeIn.isOnlyStop(text) {
+                    self = .quiet
+                } else if let cue = text.range(of: #"(?i)(?<=\s)voice send now[.!?]*$"#, options: .regularExpression) {
                     var message = text[..<cue.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
                     if message.last == "," {
                         message.removeLast()
@@ -161,13 +180,16 @@ struct ChatComposer: View {
         }
         .onChange(of: voiceAvailable) { _, available in if !available { stopVoice() } }
         .onChange(of: connected) { _, connected in if !connected { stopVoice() } }
+        .onChange(of: VoiceConversation.shared.isOn) { _, on in if !on { stopVoice() } }
+        // The listening loop notices the reading start and listens on, for the user talking over it.
         .onChange(of: readyReply) { _, reply in
             guard voiceEnabled, let reply, reply.id != lastSpokenReply else { return }
             lastSpokenReply = reply.id
-            voiceLease = nil
-            voiceCapture.cancel()
-            voicePreview = ""
-            ReadAloud.shared.read(id: reply.id, markdown: reply.text)
+            let brief = SpokenText.brief(reply.text)
+            let language = SpokenText.language(of: reply.text)
+            voiceRest = brief.rest.map { VoiceRest(id: reply.id, text: $0, language: language) }
+            let more = brief.rest == nil ? "" : "\n\nThere’s more. Say “read more” to hear it."
+            speak(brief.text + more, id: reply.id, language: language)
         }
         .task(id: canListen) {
             if canListen { await listenForVoice() }
@@ -199,15 +221,15 @@ struct ChatComposer: View {
 
     private var canListen: Bool {
         voiceEnabled && voiceAvailable && voiceReady && connected && !promptShowing
-            && !isSending && !attachmentsUploading && !ReadAloud.shared.isSpeaking
+            && !isSending && !attachmentsUploading
     }
 
     private var voiceStatus: String {
         if promptShowing { return "Answer the prompt to resume Voice Mode." }
-        if ReadAloud.shared.isSpeaking { return "Reading reply…" }
+        if ReadAloud.shared.isSpeaking { return "Reading the reply. Talk to interrupt." }
         if attachmentsUploading { return "Uploading attachments…" }
         if !voiceReady || isSending { return "Waiting for the agent…" }
-        return "End your message with “Voice send now.”"
+        return autoSend ? "Listening. Pause to send." : "End your message with “Voice send now.”"
     }
 
     private func toggleVoice() {
@@ -219,19 +241,31 @@ struct ChatComposer: View {
             ReadAloud.shared.isDictating = false
             lastSpokenReply = latestReply?.id
             dictationError = nil
-            voiceEnabled = true
+            do {
+                try VoiceConversation.shared.start(owner: voiceOwner)
+            } catch {
+                dictationError = "Voice Mode couldn’t start: another app is using the microphone or speaker."
+            }
         }
     }
 
+    /// Ends Voice Mode if this composer has it, and anything it was hearing. Also tidies up
+    /// after Voice Mode ended elsewhere (a call, another chat taking it).
     private func stopVoice() {
-        let wasEnabled = voiceEnabled
-        voiceEnabled = false
         voiceLease = nil
         voiceCapture.cancel()
         voicePreview = ""
-        if wasEnabled { ReadAloud.shared.stop() }
+        voiceRest = nil
+        if voiceEnabled { VoiceConversation.shared.stop() }
     }
 
+    private func speak(_ spoken: String, id: String, language: String?) {
+        ReadAloud.shared.read(id: id, spoken: spoken, language: language)
+    }
+
+    /// Listens phrase after phrase until Voice Mode stops or can't listen (the agent is working,
+    /// a prompt is showing). A phrase ends after a pause. While a reply is read the microphone
+    /// stays on: the user talking over it stops the reading and is heard from their first word.
     @MainActor
     private func listenForVoice() async {
         let lease = UUID()
@@ -245,21 +279,51 @@ struct ChatComposer: View {
                 voiceLease = nil
             }
         }
+        let clock = ContinuousClock()
         while !Task.isCancelled && voiceLease == lease {
             do {
+                let bargeIn = ReadAloud.shared.isSpeaking ? BargeIn(reading: ReadAloud.shared.spokenText ?? "") : nil
+                let pause = autoSend ? VoiceModeSettings.pause : VoiceModeSettings.phrasePause
                 try await capture.start()
-                let clock = ContinuousClock()
+                // The word where the user starts; nil while only the reply's echo is heard.
+                var userFrom: Int? = bargeIn == nil ? 0 : nil
+                var heard = ""
                 var changedAt = clock.now
-                var previous = ""
-                repeat {
+                var restart = false
+                while capture.isRunning {
                     try await Task.sleep(for: .milliseconds(150))
                     guard voiceLease == lease else { return }
-                    if capture.transcript != previous {
-                        previous = capture.transcript
-                        voicePreview = previous
+                    if let bargeIn, userFrom == nil {
+                        if ReadAloud.shared.isSpeaking {
+                            guard let start = bargeIn.userStart(in: capture.transcript) else { continue }
+                            ReadAloud.shared.stop()
+                            userFrom = start
+                        } else if let start = bargeIn.answerStart(in: capture.transcript) {
+                            // A short answer over the reading's last words.
+                            userFrom = start
+                        } else {
+                            // The reading ended by itself: listen afresh, without its echo.
+                            restart = true
+                            break
+                        }
+                    } else if bargeIn == nil, ReadAloud.shared.isSpeaking {
+                        // A reply started being read: listen again, telling it apart from the user.
+                        restart = true
+                        break
+                    }
+                    let mine = BargeIn.suffix(of: capture.transcript, fromWord: userFrom ?? 0)
+                    if mine != heard {
+                        heard = mine
+                        voicePreview = mine
                         changedAt = clock.now
                     }
-                } while capture.isRunning && (previous.isEmpty || clock.now - changedAt < .milliseconds(1400))
+                    if !heard.isEmpty, clock.now - changedAt >= pause { break }
+                }
+                if restart {
+                    capture.cancel()
+                    voicePreview = ""
+                    continue
+                }
                 if capture.isRunning {
                     capture.stop()
                     let deadline = clock.now + .seconds(3)
@@ -268,20 +332,32 @@ struct ChatComposer: View {
                     }
                 }
                 guard !Task.isCancelled, voiceLease == lease else { return }
-                let final = capture.finalTranscript
+                // Act only on the final transcript. Said over a reading, the user's words are
+                // found in it afresh (its words need not line up with the live ones). Without
+                // a final one, or when it no longer tells the user from the echo, the words
+                // only go into the draft for the user to check.
+                var phrase = heard
+                var confirmed = false
+                if userFrom != nil, let final = capture.finalTranscript, !final.isEmpty {
+                    if let bargeIn {
+                        if let start = bargeIn.userStart(in: final) ?? bargeIn.answerStart(in: final) {
+                            phrase = BargeIn.suffix(of: final, fromWord: start)
+                            confirmed = true
+                        }
+                    } else {
+                        phrase = final
+                        confirmed = true
+                    }
+                }
+                if userFrom == nil { phrase = "" }
                 capture.cancel()
                 voicePreview = ""
-                if let final, !final.isEmpty {
-                    handleVoice(final)
+                if phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    try await Task.sleep(for: .seconds(1))
+                } else {
+                    handleVoice(phrase, interrupting: bargeIn != nil, confirmed: confirmed)
                     // Let the send and reply state update before opening the microphone again.
                     try await Task.sleep(for: .milliseconds(350))
-                } else {
-                    switch VoiceCommand(previous) {
-                    case let .dictate(text), let .send(.some(text)):
-                        draft = QuickAdd.text(typed: draft, dictated: text)
-                    default: break
-                    }
-                    try await Task.sleep(for: .seconds(1))
                 }
             } catch is CancellationError {
                 return
@@ -293,19 +369,38 @@ struct ChatComposer: View {
         }
     }
 
-    private func handleVoice(_ phrase: String) {
-        switch VoiceCommand(phrase) {
+    private func handleVoice(_ phrase: String, interrupting: Bool, confirmed: Bool) {
+        let command = VoiceCommand(phrase, interrupting: interrupting)
+        guard confirmed else {
+            switch command {
+            case let .dictate(text), let .send(text?): draft = QuickAdd.text(typed: draft, dictated: text)
+            default: break
+            }
+            return
+        }
+        switch command {
         case .stop:
             stopVoice()
         case .discard:
             draft = ""
+        case .quiet:
+            break
+        case .readMore:
+            guard let rest = voiceRest else { return }
+            voiceRest = nil
+            speak(rest.text, id: rest.id, language: rest.language)
         case let .send(message):
             if let message { draft = QuickAdd.text(typed: draft, dictated: message) }
-            if Self.canSend(mode: mode, draft: draft, connected: connected, promptShowing: promptShowing) {
-                onSend()
-            }
+            sendVoiceDraft()
         case let .dictate(text):
             draft = QuickAdd.text(typed: draft, dictated: text)
+            if autoSend { sendVoiceDraft() }
+        }
+    }
+
+    private func sendVoiceDraft() {
+        if Self.canSend(mode: mode, draft: draft, connected: connected, promptShowing: promptShowing) {
+            onSend()
         }
     }
 

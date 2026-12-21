@@ -56,7 +56,8 @@ struct PhoneConversationView<TerminalContent: View>: View {
     /// Waiting on something the app can't read: show the bottom of the terminal instead.
     private var showsFallback: Bool { showsChat && prompt == nil && needsApproval }
     private var isBusy: Bool { status == .busy }
-    private var shouldPoll: Bool { showsChat && isFrontmost && scenePhase == .active }
+    /// Voice Mode keeps the app running with the screen locked, so replies keep coming in then.
+    private var shouldPoll: Bool { showsChat && isFrontmost && (scenePhase == .active || VoiceConversation.shared.isOn) }
     private var pollID: String? {
         guard shouldPoll else { return nil }
         return "\(conversation.id):\(conversation.sessionId):\(conversation.statusRevision):\(status?.rawValue ?? ""):\(terminal.isConnected):\(refreshAttempt)"
@@ -115,8 +116,11 @@ struct PhoneConversationView<TerminalContent: View>: View {
             }
         }
         .onDisappear { sendTask?.cancel(); photoUploads.cancelAll(); fileAttachments.cancel(); ReadAloud.shared.stop() }
-        // No background audio: speech stops when the app leaves the foreground, so does the button.
-        .onChange(of: scenePhase) { _, phase in if phase != .active { ReadAloud.shared.stop() } }
+        // Read Aloud stops when the app leaves the foreground, and so does its button. Voice Mode
+        // goes on reading in the background.
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active, !VoiceConversation.shared.isOn { ReadAloud.shared.stop() }
+        }
         #if DEBUG
         .task {
             // Screenshots: `-uiDemoCompose` focuses the message field, so the keyboard layout shows.

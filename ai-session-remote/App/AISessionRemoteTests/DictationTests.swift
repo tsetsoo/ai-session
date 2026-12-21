@@ -20,6 +20,39 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(ChatComposer.VoiceCommand(prose), .dictate(prose))
     }
 
+    func testVoiceRecognizesReadMoreAndQuiet() {
+        XCTAssertEqual(ChatComposer.VoiceCommand("Read more."), .readMore)
+        XCTAssertEqual(ChatComposer.VoiceCommand("keep reading"), .readMore)
+        XCTAssertEqual(ChatComposer.VoiceCommand("Stop.", interrupting: true), .quiet)
+        XCTAssertEqual(ChatComposer.VoiceCommand("Okay, wait a second.", interrupting: true), .quiet)
+        // Not over a reading, "Skip." answers the agent.
+        XCTAssertEqual(ChatComposer.VoiceCommand("Skip."), .dictate("Skip."))
+        XCTAssertEqual(ChatComposer.VoiceCommand("Stop the server.", interrupting: true), .dictate("Stop the server."))
+    }
+
+    func testBargeInIgnoresTheReplysOwnEcho() {
+        let bargeIn = BargeIn(reading: "It’s fixed: the flaky test had 3 retries. The cause was a race in status dot py, so I open a P R.")
+        XCTAssertNil(bargeIn.userStart(in: "It's fixed: the flaky test had three retries. The cause"))
+        // Recognition slips scattered through the echo are not the user.
+        XCTAssertNil(bargeIn.userStart(in: "It's fixed the flaky tent had three retries the clause was a race in status dot pie"))
+        XCTAssertEqual(bargeIn.userStart(in: "It's fixed the flaky test. Wait"), 5)
+        XCTAssertEqual(bargeIn.userStart(in: "It's fixed the flaky test now merge it instead"), 5)
+    }
+
+    func testAShortAnswerOverTheReadingsEndIsKept() {
+        let bargeIn = BargeIn(reading: "Should I open the PR?")
+        XCTAssertEqual(bargeIn.answerStart(in: "Should I open the PR? Yes"), 5)
+        XCTAssertNil(bargeIn.answerStart(in: "Should I open the PR?"))
+    }
+
+    func testBargeInKeepsOnlyTheUsersWords() {
+        let heard = "Fixed the flaky test. Now open a PR, please."
+        XCTAssertEqual(BargeIn.suffix(of: heard, fromWord: 4), "Now open a PR, please.")
+        XCTAssertEqual(BargeIn.suffix(of: heard, fromWord: 0), heard)
+        XCTAssertEqual(BargeIn.suffix(of: heard, fromWord: 40), "")
+        XCTAssertEqual(BargeIn.suffix(of: "It’s done. Don’t merge", fromWord: 2), "Don’t merge")
+    }
+
     func testFinalTranscriptIsSeparateFromTheLivePreview() async throws {
         let fake = FakeSession()
         let dictation = Dictation(makeSession: { fake })
