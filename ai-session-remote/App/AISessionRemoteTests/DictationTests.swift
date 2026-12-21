@@ -43,6 +43,9 @@ final class DictationTests: XCTestCase {
         let bargeIn = BargeIn(reading: "Should I open the PR?")
         XCTAssertEqual(bargeIn.answerStart(in: "Should I open the PR? Yes"), 5)
         XCTAssertNil(bargeIn.answerStart(in: "Should I open the PR?"))
+        let question = BargeIn(reading: "Do you want to proceed?\n1: Yes.\n2: No.\nSay yes, no, or a number.")
+        XCTAssertEqual(question.answerStart(in: "Do you want to proceed 1 yes 2 no say yes no or a number. Yes."), 15)
+        XCTAssertNil(question.answerStart(in: "Do you want to proceed 1 yes 2 no say yes no or a number."))
     }
 
     func testBargeInKeepsOnlyTheUsersWords() {

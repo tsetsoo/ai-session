@@ -262,7 +262,9 @@ struct PhoneConversationView<TerminalContent: View>: View {
                 photoStatus: photoUploads.status,
                 voiceAvailable: shouldPoll,
                 voiceReady: !isBusy && pending.isEmpty,
-                latestReply: messages.last { $0.role == .assistant }
+                latestReply: messages.last { $0.role == .assistant },
+                prompt: prompt,
+                onAnswerPrompt: answerByVoice
             )
         }
         .background(DS.windowBackground ?? Color(uiColor: .systemGroupedBackground))
@@ -302,6 +304,23 @@ struct PhoneConversationView<TerminalContent: View>: View {
         } else {
             promptChanged = true
         }
+    }
+
+    /// Voice Mode's answer. Words it already has go with the option; an option that still needs
+    /// them waits in the composer, without raising the keyboard.
+    private func answerByVoice(_ prompt: TerminalPrompt, option: Int, text: String?) async -> PromptAnswerResult {
+        if let text {
+            if await answer(text, to: prompt, option: option) { return .answered }
+        } else if prompt.options[option].needsText {
+            composerMode = .answering(prompt: prompt, option: option)
+            return .answered
+        } else if terminal.answer(prompt, option: option, tool: conversation.tool) {
+            answered(prompt, option: option)
+            return .answered
+        } else {
+            promptChanged = true
+        }
+        return terminal.prompt?.signature == prompt.signature ? .failed : .questionChanged
     }
 
     private func answered(_ prompt: TerminalPrompt, option: Int) {
@@ -437,21 +456,26 @@ struct PhoneConversationView<TerminalContent: View>: View {
     }
 
     private func sendAnswer(_ text: String, to prompt: TerminalPrompt, option: Int) {
+        sendTask = Task { @MainActor in _ = await answer(text, to: prompt, option: option) }
+    }
+
+    /// Chooses the option with its words. When that fails the words are kept in the draft.
+    private func answer(_ text: String, to prompt: TerminalPrompt, option: Int) async -> Bool {
         isSending = true
         sendError = nil
-        sendTask = Task { @MainActor in
-            defer { isSending = false }
-            if await terminal.answer(prompt, option: option, text: text, tool: conversation.tool) {
-                sent(text)
-                if draft == text { draft = "" }
-                composerMode = .normal
-                answered(prompt, option: option)
-            } else {
-                promptChanged = true
-                composerMode = .normal
-                sendError = "That question changed before your answer was sent. Your answer is saved here."
-            }
+        defer { isSending = false }
+        if await terminal.answer(prompt, option: option, text: text, tool: conversation.tool) {
+            sent(text)
+            if draft == text { draft = "" }
+            composerMode = .normal
+            answered(prompt, option: option)
+            return true
         }
+        if !draft.contains(text) { draft = QuickAdd.text(typed: draft, dictated: text) }
+        promptChanged = true
+        composerMode = .normal
+        sendError = "That question changed before your answer was sent. Your answer is saved here."
+        return false
     }
 
     private func send(_ text: String, clearsDraft: Bool) {

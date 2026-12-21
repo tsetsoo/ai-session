@@ -138,9 +138,13 @@ struct BargeIn {
     ]
 
     private let vocabulary: Set<String>
+    /// The reading's last words: whatever is heard after their echo is the user.
+    private let ending: [String]
 
     init(reading spoken: String) {
-        vocabulary = Set(Self.words(in: spoken).map(\.word))
+        let words = Self.words(in: spoken).map(\.word)
+        vocabulary = Set(words)
+        ending = Array(words.suffix(2))
     }
 
     private func isNew(_ word: String) -> Bool {
@@ -162,10 +166,18 @@ struct BargeIn {
         return nil
     }
 
-    /// After the reading ends by itself: a short answer said over its last words ("Yes"), as
-    /// the new words that end what was heard. Nil when it ends with the reply's own words.
+    /// After the reading ends by itself: a short answer said over its last words ("Yes"). It is
+    /// what follows the echo of the reading's last words, even words the reading used too
+    /// (a question ends "say yes, no, or a number"); failing that, the new words at the end.
+    /// Nil when what was heard ends with the reading itself.
     func answerStart(in heard: String) -> Int? {
         let words = Self.words(in: heard).map(\.word)
+        if ending.count == 2, words.count > 2 {
+            for index in stride(from: words.count - 2, through: 0, by: -1)
+            where words[index] == ending[0] && words[index + 1] == ending[1] {
+                return index + 2 < words.count ? index + 2 : nil
+            }
+        }
         var start = words.count
         while start > 0, isNew(words[start - 1]) { start -= 1 }
         return start < words.count ? start : nil

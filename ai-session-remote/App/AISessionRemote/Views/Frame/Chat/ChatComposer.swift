@@ -2,6 +2,14 @@
 import AISessionCore
 import SwiftUI
 
+/// How a voice answer to the agent's question went.
+enum PromptAnswerResult: Equatable {
+    case answered
+    /// Another question took its place before the answer landed.
+    case questionChanged
+    case failed
+}
+
 enum ChatComposerMode: Equatable {
     case normal
     /// Typing the words for a prompt option that asks for them ("Type something").
@@ -29,6 +37,10 @@ struct ChatComposer: View {
     let voiceAvailable: Bool
     let voiceReady: Bool
     let latestReply: ConversationMessage?
+    /// The agent's question on screen. Voice Mode reads it and takes the answer by voice.
+    var prompt: TerminalPrompt?
+    /// Answers `prompt` with an option, and the words for it when it takes them.
+    var onAnswerPrompt: (TerminalPrompt, Int, String?) async -> PromptAnswerResult = { _, _, _ in .failed }
 
     /// This composer's claim on Voice Mode, which is one at a time across the app.
     @State private var voiceOwner = UUID()
@@ -38,6 +50,11 @@ struct ChatComposer: View {
     @State private var voicePreview = ""
     /// The part of the last reply not read yet, for "read more".
     @State private var voiceRest: VoiceRest?
+    /// The question read out, so it is read once while it stays on screen.
+    @State private var lastSpokenPrompt: String?
+    /// The question answered by voice: further phrases don't answer it again (a second "yes"
+    /// would type a stray "1" into the agent once the menu closes).
+    @State private var answeredPrompt: String?
     @AppStorage(VoiceModeSettings.autoSendKey) private var autoSend = true
 
     struct VoiceRest: Equatable {
@@ -182,9 +199,17 @@ struct ChatComposer: View {
         .onChange(of: connected) { _, connected in if !connected { stopVoice() } }
         .onChange(of: VoiceConversation.shared.isOn) { _, on in if !on { stopVoice() } }
         // The listening loop notices the reading start and listens on, for the user talking over it.
+        .onChange(of: prompt?.signature) { _, signature in
+            // Gone: the same question asked again later (the same command) is read again.
+            if signature == nil { lastSpokenPrompt = nil }
+            if signature != answeredPrompt { answeredPrompt = nil }
+            speakPrompt()
+        }
         .onChange(of: readyReply) { _, reply in
             guard voiceEnabled, let reply, reply.id != lastSpokenReply else { return }
             lastSpokenReply = reply.id
+            // A question on screen comes first; the reply before it is old news by then.
+            guard prompt == nil else { return }
             let brief = SpokenText.brief(reply.text)
             let language = SpokenText.language(of: reply.text)
             voiceRest = brief.rest.map { VoiceRest(id: reply.id, text: $0, language: language) }
@@ -219,13 +244,20 @@ struct ChatComposer: View {
 
     private var readyReply: ConversationMessage? { voiceReady ? latestReply : nil }
 
+    /// A question the app can read is answered by voice; one it can't (only the terminal shows
+    /// it) waits for the screen.
     private var canListen: Bool {
-        voiceEnabled && voiceAvailable && voiceReady && connected && !promptShowing
-            && !isSending && !attachmentsUploading
+        voiceEnabled && voiceAvailable && connected && !isSending && !attachmentsUploading && !focused
+            && (prompt != nil || (voiceReady && !promptShowing))
     }
 
     private var voiceStatus: String {
-        if promptShowing { return "Answer the prompt to resume Voice Mode." }
+        if focused { return "Voice Mode is paused while you type." }
+        if prompt != nil {
+            if case .answering = mode { return "Say what to tell it, then pause." }
+            return ReadAloud.shared.isSpeaking ? "Reading the question…" : "Answer by voice: yes, no, or a number."
+        }
+        if promptShowing { return "Answer the prompt on screen to resume Voice Mode." }
         if ReadAloud.shared.isSpeaking { return "Reading the reply. Talk to interrupt." }
         if attachmentsUploading { return "Uploading attachments…" }
         if !voiceReady || isSending { return "Waiting for the agent…" }
@@ -243,6 +275,8 @@ struct ChatComposer: View {
             dictationError = nil
             do {
                 try VoiceConversation.shared.start(owner: voiceOwner)
+                lastSpokenPrompt = nil
+                speakPrompt()
             } catch {
                 dictationError = "Voice Mode couldn’t start: another app is using the microphone or speaker."
             }
@@ -257,6 +291,48 @@ struct ChatComposer: View {
         voicePreview = ""
         voiceRest = nil
         if voiceEnabled { VoiceConversation.shared.stop() }
+    }
+
+    private static let promptReadingID = "voice.prompt"
+
+    private func speakPrompt() {
+        guard voiceEnabled, let prompt, prompt.signature != lastSpokenPrompt else { return }
+        lastSpokenPrompt = prompt.signature
+        voiceRest = nil
+        speak(PromptVoice.spoken(prompt), id: Self.promptReadingID, language: nil)
+    }
+
+    /// The answer to the question on screen. Only words the recognizer confirmed choose an
+    /// option; the choice is said back, so a wrong one is heard at once.
+    private func answerPrompt(_ phrase: String, _ prompt: TerminalPrompt, confirmed: Bool) {
+        let answer = confirmed ? PromptVoice.answer(phrase, to: prompt) : .unknown
+        switch answer {
+        case .repeatQuestion:
+            speak(PromptVoice.spoken(prompt), id: Self.promptReadingID, language: nil)
+        case let .option(index, text):
+            let option = prompt.options[index]
+            let label = PromptVoice.label(option)
+            let asksForWords = option.needsText && text == nil
+            answeredPrompt = prompt.signature
+            Task { @MainActor in
+                // Said back once it went through, so what is heard is what happened.
+                let result = await onAnswerPrompt(prompt, index, text)
+                if result != .answered, answeredPrompt == prompt.signature { answeredPrompt = nil }
+                switch result {
+                case .answered:
+                    speak(asksForWords ? "\(label). Say what to tell it." : "\(label).", id: Self.promptReadingID, language: nil)
+                case .questionChanged:
+                    // The new question is read out by itself.
+                    break
+                case .failed:
+                    speak(text == nil ? "That didn’t go through. Try again."
+                                      : "That didn’t go through. Your words are in the message box.",
+                          id: Self.promptReadingID, language: nil)
+                }
+            }
+        case .unknown:
+            speak("Sorry, I didn’t catch that. Say yes, no, an option number, or repeat.", id: Self.promptReadingID, language: nil)
+        }
     }
 
     private func speak(_ spoken: String, id: String, language: String?) {
@@ -371,6 +447,17 @@ struct ChatComposer: View {
 
     private func handleVoice(_ phrase: String, interrupting: Bool, confirmed: Bool) {
         let command = VoiceCommand(phrase, interrupting: interrupting)
+        // A question on screen takes the phrase as its answer, unless it is words for an option.
+        if let prompt, case .normal = mode {
+            // Answered already: wait for the agent, not a second answer.
+            if prompt.signature == answeredPrompt { return }
+            switch command {
+            case .stop: stopVoice()
+            case .quiet: break
+            default: answerPrompt(phrase, prompt, confirmed: confirmed)
+            }
+            return
+        }
         guard confirmed else {
             switch command {
             case let .dictate(text), let .send(text?): draft = QuickAdd.text(typed: draft, dictated: text)

@@ -45,8 +45,8 @@ struct ReadAloudSettingsView: View {
                 Text("Voice Mode")
             } footer: {
                 Text(autoSend
-                    ? "Voice Mode is the waveform button in a chat. It sends what you said when you pause, reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It keeps going with the screen locked."
-                    : "Voice Mode is the waveform button in a chat. End a message with “voice send now” to send it. It reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It keeps going with the screen locked.")
+                    ? "Voice Mode is the waveform button in a chat. It sends what you said when you pause, reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked."
+                    : "Voice Mode is the waveform button in a chat. End a message with “voice send now” to send it. It reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked.")
             }
         }
         .skinnedList()
