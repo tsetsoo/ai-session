@@ -137,6 +137,7 @@ private struct InvestigationSearchSheet: View {
                     ProgressView()
                 }
             }
+            .skinnedList()
             .searchable(text: $query, prompt: "Provider, error, symptom, or commit")
             .navigationTitle("Search investigations")
             .toolbar { Button("Done") { dismiss() } }

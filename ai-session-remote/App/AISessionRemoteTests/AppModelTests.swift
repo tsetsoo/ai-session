@@ -1020,9 +1020,9 @@ final class TodoHubRefreshTests: XCTestCase {
 
         clock.advance()
         _ = await (first, second)
-        // One refresh: todos, conversations, computers, projects,
-        // suggestions, pending memories, jobs, pending ideas, watch issues and review summaries.
-        XCTAssertEqual(HubRefreshStub.hits, 10, "one refresh's hub calls (with pending ideas, open watch issues and review summaries), once for the burst")
+        // One refresh: todos, conversations, computers, projects, suggestions, pending
+        // memories, jobs, pending ideas, watch issues, review summaries and today's focus plan.
+        XCTAssertEqual(HubRefreshStub.hits, 11, "one refresh's hub calls (with pending ideas, open watch issues, review summaries and the focus plan), once for the burst")
         XCTAssertNil(store.errorMessage)
         XCTAssertNil(store.backgroundIssue)
         XCTAssertEqual(store.todos.count, DemoFixtures.todos.count)
@@ -1056,7 +1056,7 @@ final class TodoHubRefreshTests: XCTestCase {
         let clock = ManualRefreshClock()
         let store = try makeStore(sleep: { try await clock.sleep($0) })
         await store.refresh(trigger: .user)
-        XCTAssertEqual(HubRefreshStub.hits, 10, "one refresh's hub calls (with pending ideas, open watch issues and review summaries)")
+        XCTAssertEqual(HubRefreshStub.hits, 11, "one refresh's hub calls (with pending ideas, open watch issues, review summaries and the focus plan)")
         XCTAssertTrue(clock.recordedDurations.isEmpty)
         XCTAssertNil(store.errorMessage)
     }

@@ -315,8 +315,9 @@ struct FocusEntryEditor: View {
                  ? "Defer or resize a commitment to make room."
                  : "\(proposedPoints) of \(FocusPlan.maximum) points")
                 .foregroundStyle(.secondary)
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(DS.error) }
         }
+        .skinnedList()
         .formStyle(.grouped)
         .navigationTitle("Plan Outcome")
         .toolbar {
@@ -391,8 +392,9 @@ private struct FocusWrapUp: View {
                         }
                     }
                 }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { Text(error).foregroundStyle(DS.error) }
             }
+            .skinnedList()
             .formStyle(.grouped)
             .navigationTitle("Wrap Up Today")
             .toolbar {

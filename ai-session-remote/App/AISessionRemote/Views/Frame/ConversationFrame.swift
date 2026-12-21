@@ -1474,7 +1474,7 @@ struct ConversationFrame: View {
                 Text(result).font(.caption).foregroundStyle(.secondary)
             }
             if let handoffRetryError {
-                Text(handoffRetryError).font(.caption).foregroundStyle(.red)
+                Text(handoffRetryError).font(.caption).foregroundStyle(DS.error)
             }
         }
         .padding(8)
@@ -1546,7 +1546,7 @@ struct ConversationFrame: View {
                 .accessibilityLabel("Handover message")
                 .frame(minHeight: 160)
             if let guardedHandoffError {
-                Text(guardedHandoffError).font(.callout).foregroundStyle(.red)
+                Text(guardedHandoffError).font(.callout).foregroundStyle(DS.error)
             }
             HStack {
                 Spacer()

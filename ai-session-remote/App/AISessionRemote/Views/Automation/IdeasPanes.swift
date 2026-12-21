@@ -514,7 +514,7 @@ struct ActivityDetail: View {
                             Text("Handoff queued.").foregroundStyle(.secondary)
                         }
                         if let handoffRetryError {
-                            Text(handoffRetryError).foregroundStyle(.red)
+                            Text(handoffRetryError).foregroundStyle(DS.error)
                         }
                     }
                     if let onOpenJob {
