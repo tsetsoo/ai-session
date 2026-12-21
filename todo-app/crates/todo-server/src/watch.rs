@@ -1208,7 +1208,8 @@ pub async fn submit_handoff_result(
             return Err(WatchError::BadRequest("Provide a valid commit, test status, and bounded review notes"));
         }
         let json = serde_json::json!(report).to_string();
-        let changed = conn.execute(
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
             "UPDATE job_runs SET handoff_result = ?2 WHERE id = ?1
                AND substr(note, 1, length(?3)) = ?3 AND state IN ('running', 'done')
                AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = job_runs.conversation_id AND c.status != 'closed')",
@@ -1217,6 +1218,8 @@ pub async fn submit_handoff_result(
         if changed == 0 {
             return Err(WatchError::NotFound("Active guarded handoff run not found"));
         }
+        crate::push::handoff::enqueue(&tx, &path, Utc::now())?;
+        tx.commit()?;
         Ok(serde_json::json!({"ok": true}))
     })();
     done(result, &broadcaster)

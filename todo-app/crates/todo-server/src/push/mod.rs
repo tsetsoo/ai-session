@@ -2,6 +2,7 @@
 
 pub mod apns;
 pub mod handlers;
+pub(crate) mod handoff;
 pub mod live;
 pub mod policy;
 pub mod store;
@@ -74,8 +75,12 @@ impl PushNotifier {
         if let Some(sender) = sender.clone() {
             tokio::spawn(live::run(pool.clone(), sender));
         }
-        tokio::spawn(run(rx, tx.clone(), pool, sender.clone(), presence));
-        Self { tx: Some(tx), sender }
+        tokio::spawn(run(rx, tx.clone(), pool.clone(), sender.clone(), presence));
+        let notifier = Self { tx: Some(tx), sender };
+        if notifier.configured() {
+            tokio::spawn(handoff::run(pool, notifier.clone()));
+        }
+        notifier
     }
 
     /// No task, nothing sent: for tests that don't exercise push.

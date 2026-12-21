@@ -138,7 +138,7 @@ pub struct FinishRequest {
     pub result: String,
 }
 
-fn guarded_handoff(note: Option<&str>) -> Option<(&str, &str, &str, &str)> {
+pub(crate) fn guarded_handoff(note: Option<&str>) -> Option<(&str, &str, &str, &str)> {
     let (source, rest) = note?.strip_prefix(crate::watch::GUARDED_HANDOFF_PREFIX)?.split_once('\n')?;
     let (project, rest) = rest.split_once('\n')?;
     let (folder, message) = rest.split_once('\n')?;
@@ -528,7 +528,7 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
     // `auto`: what the runner chose by weekly headroom; an older runner says nothing → claude.
     let handoff = guarded_handoff(run.note.as_deref());
     if run.note.as_deref().is_some_and(|note| note.starts_with(crate::watch::GUARDED_HANDOFF_PREFIX))
-        && !handoff.is_some_and(|(_, project, _, _)| project == project_id)
+        && handoff.is_none_or(|(_, project, _, _)| project != project_id)
     {
         return Err(RunError::Conflict("The approved handoff project is unavailable or has changed"));
     }
@@ -2036,6 +2036,11 @@ mod watch_runner_tests {
         }
         let (_, status) = get(&pool, &followup_status).await;
         assert_eq!(status["fix_result"], result);
+        let pending: i64 = conn.query_row(
+            "SELECT count(*) FROM handoff_result_pushes WHERE run_id = ?1",
+            [followup], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(pending, 1, "saving the result queues its notification");
 
         let (code, matches) = get(&pool, "/api/watch/investigations/search?q=parser+fixture").await;
         assert_eq!(code, StatusCode::OK);

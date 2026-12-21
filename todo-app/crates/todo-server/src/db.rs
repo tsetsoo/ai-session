@@ -246,6 +246,27 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
     if target_version >= 50 {
         create_watch_investigation_history(&conn).expect("Failed to create scrape investigation history");
     }
+    if target_version >= 51 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS handoff_result_pushes (
+                run_id TEXT PRIMARY KEY REFERENCES job_runs(id) ON DELETE CASCADE,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                targets_selected INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS handoff_result_push_deliveries (
+                run_id TEXT NOT NULL REFERENCES handoff_result_pushes(run_id) ON DELETE CASCADE,
+                device_token TEXT NOT NULL REFERENCES push_devices(token) ON DELETE CASCADE,
+                next_attempt_at INTEGER NOT NULL,
+                finished_at INTEGER,
+                PRIMARY KEY (run_id, device_token)
+            );
+            CREATE INDEX IF NOT EXISTS handoff_result_push_deliveries_due
+                ON handoff_result_push_deliveries(next_attempt_at) WHERE finished_at IS NULL;
+            CREATE INDEX IF NOT EXISTS handoff_result_push_deliveries_device
+                ON handoff_result_push_deliveries(device_token);"
+        ).expect("Failed to create guarded result notification queue");
+    }
     if version <= target_version {
         conn.pragma_update(None, "user_version", target_version)
             .expect("Failed to record the schema version");
@@ -1294,7 +1315,8 @@ fn table_sql(conn: &Connection, table: &str) -> rusqlite::Result<Option<String>>
 /// - v48: Sentry merge request submissions and results.
 /// - v49: guarded handoff review results.
 /// - v50: scrape-health investigation snapshots.
-pub const SCHEMA_VERSION: i64 = 50;
+/// - v51: guarded fix-result notification queue.
+pub const SCHEMA_VERSION: i64 = 51;
 
 /// The database's schema version. Databases written before versioning (user_version 0)
 /// are classified once by their table definitions; after startup the number is stored.
