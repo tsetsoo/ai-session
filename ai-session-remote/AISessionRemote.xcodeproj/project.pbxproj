@@ -1351,9 +1351,15 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					776636EEAE58EB76B296D03F = {
+						DevelopmentTeam = 233QTK6KCL;
+					};
 					D85B5087D228519FF776D258 = {
 						DevelopmentTeam = 233QTK6KCL;
 						ProvisioningStyle = Manual;
+					};
+					F1582562DD2AAF8F3DACC926 = {
+						DevelopmentTeam = 233QTK6KCL;
 					};
 				};
 			};
@@ -1967,6 +1973,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = App/AISessionRemote/AISessionRemote.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = 233QTK6KCL;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/AISessionRemote/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -2000,6 +2007,7 @@
 		A5F667CC6FC38401CCC96CF4 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEVELOPMENT_TEAM = 233QTK6KCL;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/AISessionWidget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -2105,6 +2113,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = App/AISessionRemote/AISessionRemote.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = 233QTK6KCL;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/AISessionRemote/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -2121,6 +2130,7 @@
 		C18380C0A2C80BAF12D7C329 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEVELOPMENT_TEAM = 233QTK6KCL;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/AISessionWidget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

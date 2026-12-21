@@ -75,6 +75,8 @@ targets:
         NSSupportsLiveActivitiesFrequentUpdates: true
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.aisessionremote.app
+      # Same team as the Mac app, so command-line device builds sign without Xcode.
+      DEVELOPMENT_TEAM: 233QTK6KCL
       # aps-environment for push notifications (iOS only; the Mac app has no remote push).
       CODE_SIGN_ENTITLEMENTS: App/AISessionRemote/AISessionRemote.entitlements
       GENERATE_INFOPLIST_FILE: NO
@@ -121,6 +123,8 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.aisessionremote.app.widget
+      # Same team as the Mac app, so command-line device builds sign without Xcode.
+      DEVELOPMENT_TEAM: 233QTK6KCL
       SWIFT_VERSION: "5.9"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LIVE_ACTIVITY_WIDGET"
       TARGETED_DEVICE_FAMILY: "1,2"
