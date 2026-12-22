@@ -264,7 +264,9 @@ struct PhoneConversationView<TerminalContent: View>: View {
                 voiceReady: !isBusy && pending.isEmpty,
                 latestReply: messages.last { $0.role == .assistant },
                 prompt: prompt,
-                onAnswerPrompt: answerByVoice
+                onAnswerPrompt: answerByVoice,
+                sendFailed: sendError != nil,
+                progressEntries: progressEntries
             )
         }
         .background(DS.windowBackground ?? Color(uiColor: .systemGroupedBackground))
@@ -321,6 +323,13 @@ struct PhoneConversationView<TerminalContent: View>: View {
             promptChanged = true
         }
         return terminal.prompt?.signature == prompt.signature ? .failed : .questionChanged
+    }
+
+    /// The transcript for Voice Mode's progress reports; nil when it can't be loaded. Until it
+    /// shows the message just sent, its steps are the last turn's.
+    private func progressEntries() -> [ConversationMessage]? {
+        if loadError != nil { return nil }
+        return pending.isEmpty ? messages : []
     }
 
     private func answered(_ prompt: TerminalPrompt, option: Int) {

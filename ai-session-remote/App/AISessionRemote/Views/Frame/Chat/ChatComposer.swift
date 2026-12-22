@@ -41,6 +41,11 @@ struct ChatComposer: View {
     var prompt: TerminalPrompt?
     /// Answers `prompt` with an option, and the words for it when it takes them.
     var onAnswerPrompt: (TerminalPrompt, Int, String?) async -> PromptAnswerResult = { _, _, _ in .failed }
+    /// The last send didn't go through; its words are still in the draft.
+    var sendFailed = false
+    /// The transcript right now, nil when it can't be loaded. A closure, because the progress
+    /// loop outlives the view value it started from.
+    var progressEntries: () -> [ConversationMessage]? = { nil }
 
     /// This composer's claim on Voice Mode, which is one at a time across the app.
     @State private var voiceOwner = UUID()
@@ -55,6 +60,8 @@ struct ChatComposer: View {
     /// The question answered by voice: further phrases don't answer it again (a second "yes"
     /// would type a stray "1" into the agent once the menu closes).
     @State private var answeredPrompt: String?
+    /// Voice Mode sent the draft and its result hasn't been heard yet.
+    @State private var voiceSending = false
     @AppStorage(VoiceModeSettings.autoSendKey) private var autoSend = true
 
     struct VoiceRest: Equatable {
@@ -219,6 +226,24 @@ struct ChatComposer: View {
         .task(id: canListen) {
             if canListen { await listenForVoice() }
         }
+        .task(id: isWorking) {
+            if isWorking { await reportProgress() }
+        }
+        .task(id: needsScreen) {
+            // The hub's status lags behind an answer and ahead of the question on screen.
+            guard needsScreen, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+            speak("The agent is asking something I can’t read out. Answer it on screen.", id: Self.promptReadingID, language: nil)
+        }
+        .onChange(of: isSending) { _, sending in
+            guard !sending, voiceSending else { return }
+            voiceSending = false
+            guard voiceEnabled else { return }
+            if !sendFailed {
+                VoiceSounds.play(.sent)
+            } else if !ReadAloud.shared.isSpeaking {
+                speak("That didn’t go through. Your words are in the message box.", id: Self.promptReadingID, language: nil)
+            }
+        }
     }
 
     private var placeholder: String {
@@ -251,6 +276,14 @@ struct ChatComposer: View {
             && (prompt != nil || (voiceReady && !promptShowing))
     }
 
+    /// The agent has the turn, so Voice Mode is silent but for sounds and progress.
+    private var isWorking: Bool {
+        voiceEnabled && voiceAvailable && connected && !voiceReady && !promptShowing && !focused
+    }
+
+    /// A question only the terminal shows.
+    private var needsScreen: Bool { voiceEnabled && connected && promptShowing && prompt == nil }
+
     private var voiceStatus: String {
         if focused { return "Voice Mode is paused while you type." }
         if prompt != nil {
@@ -258,6 +291,7 @@ struct ChatComposer: View {
             return ReadAloud.shared.isSpeaking ? "Reading the question…" : "Answer by voice: yes, no, or a number."
         }
         if promptShowing { return "Answer the prompt on screen to resume Voice Mode." }
+        if isWorking { return "Waiting for the agent…" }
         if ReadAloud.shared.isSpeaking { return "Reading the reply. Talk to interrupt." }
         if attachmentsUploading { return "Uploading attachments…" }
         if !voiceReady || isSending { return "Waiting for the agent…" }
@@ -290,10 +324,12 @@ struct ChatComposer: View {
         voiceCapture.cancel()
         voicePreview = ""
         voiceRest = nil
+        voiceSending = false
         if voiceEnabled { VoiceConversation.shared.stop() }
     }
 
     private static let promptReadingID = "voice.prompt"
+    private static let progressReadingID = "voice.progress"
 
     private func speakPrompt() {
         guard voiceEnabled, let prompt, prompt.signature != lastSpokenPrompt else { return }
@@ -339,6 +375,25 @@ struct ChatComposer: View {
         ReadAloud.shared.read(id: id, spoken: spoken, language: language)
     }
 
+    /// While the agent works: a tick when it takes a step, and now and then what it is doing.
+    @MainActor
+    private func reportProgress() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        var progress = VoiceProgress()
+        while !Task.isCancelled {
+            // Not over something being read; what is due then is said afterwards.
+            if !ReadAloud.shared.isSpeaking {
+                switch progress.update(entries: progressEntries(), elapsed: (clock.now - start) / .seconds(1)) {
+                case .step: VoiceSounds.play(.step)
+                case let .say(text) where VoiceModeSettings.progress: speak(text, id: Self.progressReadingID, language: nil)
+                default: break
+                }
+            }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
+
     /// Listens phrase after phrase until Voice Mode stops or can't listen (the agent is working,
     /// a prompt is showing). A phrase ends after a pause. While a reply is read the microphone
     /// stays on: the user talking over it stops the reading and is heard from their first word.
@@ -356,11 +411,20 @@ struct ChatComposer: View {
             }
         }
         let clock = ContinuousClock()
+        // The sound for the user's turn: once when listening begins, and after each reading.
+        var turnSounded = false
         while !Task.isCancelled && voiceLease == lease {
             do {
-                let bargeIn = ReadAloud.shared.isSpeaking ? BargeIn(reading: ReadAloud.shared.spokenText ?? "") : nil
+                let reading = ReadAloud.shared.isSpeaking ? ReadAloud.shared.spokenText ?? "" : nil
+                let bargeIn = reading.map(BargeIn.init(reading:))
                 let pause = autoSend ? VoiceModeSettings.pause : VoiceModeSettings.phrasePause
                 try await capture.start()
+                if bargeIn != nil {
+                    turnSounded = false
+                } else if !turnSounded {
+                    turnSounded = true
+                    VoiceSounds.play(.listening)
+                }
                 // The word where the user starts; nil while only the reply's echo is heard.
                 var userFrom: Int? = bargeIn == nil ? 0 : nil
                 var heard = ""
@@ -371,6 +435,11 @@ struct ChatComposer: View {
                     guard voiceLease == lease else { return }
                     if let bargeIn, userFrom == nil {
                         if ReadAloud.shared.isSpeaking {
+                            // The reply took over from a progress report: its echo has other words.
+                            guard ReadAloud.shared.spokenText == reading else {
+                                restart = true
+                                break
+                            }
                             guard let start = bargeIn.userStart(in: capture.transcript) else { continue }
                             ReadAloud.shared.stop()
                             userFrom = start
@@ -382,7 +451,7 @@ struct ChatComposer: View {
                             restart = true
                             break
                         }
-                    } else if bargeIn == nil, ReadAloud.shared.isSpeaking {
+                    } else if ReadAloud.shared.isSpeaking {
                         // A reply started being read: listen again, telling it apart from the user.
                         restart = true
                         break
@@ -487,6 +556,7 @@ struct ChatComposer: View {
 
     private func sendVoiceDraft() {
         if Self.canSend(mode: mode, draft: draft, connected: connected, promptShowing: promptShowing) {
+            voiceSending = true
             onSend()
         }
     }

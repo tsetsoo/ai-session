@@ -8,6 +8,8 @@ struct ReadAloudSettingsView: View {
     @AppStorage(ReadAloudSettings.rateKey) private var rate = ReadAloudSettings.normalRate
     @AppStorage(VoiceModeSettings.autoSendKey) private var autoSend = true
     @AppStorage(VoiceModeSettings.pauseKey) private var pause = 2.0
+    @AppStorage(VoiceModeSettings.soundsKey) private var sounds = true
+    @AppStorage(VoiceModeSettings.progressKey) private var progress = true
     @State private var voice: VoiceCandidate?
 
     private static let sample = "Here's how replies will sound. The fix is in `ReadAloud.swift`, and the tests pass."
@@ -41,12 +43,14 @@ struct ReadAloudSettingsView: View {
                     }
                 }
                 .disabled(!autoSend)
+                Toggle("Sounds", isOn: $sounds)
+                Toggle("Say What the Agent Is Doing", isOn: $progress)
             } header: {
                 Text("Voice Mode")
             } footer: {
                 Text(autoSend
-                    ? "Voice Mode is the waveform button in a chat. It sends what you said when you pause, reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked."
-                    : "Voice Mode is the waveform button in a chat. End a message with “voice send now” to send it. It reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked.")
+                    ? "Voice Mode is the waveform button in a chat. It sends what you said when you pause, reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked: sounds mark your turn, a sent message and each step the agent takes, and now and then it says what the agent is doing."
+                    : "Voice Mode is the waveform button in a chat. End a message with “voice send now” to send it. It reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked: sounds mark your turn, a sent message and each step the agent takes, and now and then it says what the agent is doing.")
             }
         }
         .skinnedList()

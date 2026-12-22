@@ -26,7 +26,10 @@ final class VoiceConversation {
             MainActor.assumeIsolated { VoiceConversation.shared.stop() }
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { VoiceConversation.shared.stop() }
+            MainActor.assumeIsolated {
+                VoiceSounds.reset()
+                VoiceConversation.shared.stop()
+            }
         }
     }
 
@@ -49,21 +52,14 @@ final class VoiceConversation {
         keepAlive?.stop()
         keepAlive = nil
         ReadAloud.shared.stop()
-        VoiceAudio.release()
+        // Heard with the screen locked too, e.g. when the connection drops.
+        VoiceSounds.play(.ended)
+        VoiceAudio.release(after: .milliseconds(Int(VoiceSounds.Sound.ended.length * 1000) + 100))
     }
 
-    /// One second of silence, looped, at volume zero.
+    /// Silence, looped, at volume zero.
     private static func silence() -> AVAudioPlayer? {
-        let rate = 8000
-        let samples = rate
-        var data = Data()
-        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36 + samples * 2))
-        data.append(contentsOf: Array("WAVEfmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
-        append(UInt32(rate)); append(UInt32(rate * 2)); append(UInt16(2)); append(UInt16(16))
-        data.append(contentsOf: Array("data".utf8)); append(UInt32(samples * 2))
-        data.append(Data(count: samples * 2))
-        let player = try? AVAudioPlayer(data: data)
+        let player = try? AVAudioPlayer(data: VoiceSounds.silence())
         player?.numberOfLoops = -1
         player?.volume = 0
         return player
@@ -86,15 +82,18 @@ enum VoiceAudio {
     }
 
     /// Gives the session back. Reading or voice processing that was just stopped may still be
-    /// running, and deactivating fails then, so it tries again for a moment.
-    static func release() {
+    /// running, and deactivating fails then, so it tries again for a moment. `delay` lets the
+    /// closing sound finish.
+    static func release(after delay: Duration) {
         guard isHeld else { return }
         isHeld = false
         Task { @MainActor in
+            try? await Task.sleep(for: delay)
             let audio = AVAudioSession.sharedInstance()
             for _ in 0..<5 {
                 // Voice Mode started again meanwhile: the session is its own again.
-                guard !isHeld else { return }
+                // Or dictation or Read Aloud has set it up for itself.
+                guard !isHeld, audio.mode == .voiceChat else { return }
                 do {
                     try audio.setActive(false, options: .notifyOthersOnDeactivation)
                     break
@@ -102,7 +101,7 @@ enum VoiceAudio {
                     try? await Task.sleep(for: .milliseconds(200))
                 }
             }
-            guard !isHeld else { return }
+            guard !isHeld, audio.mode == .voiceChat else { return }
             try? audio.setCategory(.soloAmbient, mode: .default, options: [])
         }
     }
@@ -228,9 +227,13 @@ struct BargeIn {
 enum VoiceModeSettings {
     static let autoSendKey = "voice.autoSend"
     static let pauseKey = "voice.pause"
+    static let soundsKey = "voice.sounds"
+    static let progressKey = "voice.progress"
     static let pauses: [(name: String, value: Double)] = [("Short", 1.5), ("Normal", 2), ("Long", 3)]
 
     static var autoSend: Bool { UserDefaults.standard.object(forKey: autoSendKey) as? Bool ?? true }
+    static var sounds: Bool { UserDefaults.standard.object(forKey: soundsKey) as? Bool ?? true }
+    static var progress: Bool { UserDefaults.standard.object(forKey: progressKey) as? Bool ?? true }
     static var pause: Duration {
         let seconds = UserDefaults.standard.object(forKey: pauseKey) as? Double ?? 2
         return .milliseconds(Int(seconds * 1000))

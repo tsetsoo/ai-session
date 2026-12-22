@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import AISessionRemote
 
@@ -295,5 +296,15 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(transcript.text, "Call the Bansko hotel. Ask")
         transcript.receive(" Ask about parking.", isFinal: true)
         XCTAssertEqual(transcript.text, "Call the Bansko hotel. Ask about parking.")
+    }
+
+    func testVoiceSoundsArePlayable() throws {
+        for sound in VoiceSounds.Sound.allCases {
+            let samples = VoiceSounds.samples(sound)
+            XCTAssertEqual(samples.first, 0, "starts silent, so it doesn't click")
+            XCTAssertEqual(samples.last, 0)
+            let player = try AVAudioPlayer(data: VoiceSounds.wav(samples))
+            XCTAssertEqual(player.duration, sound.length, accuracy: 0.01)
+        }
     }
 }

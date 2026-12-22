@@ -54,8 +54,9 @@ enum RecordingAudioSession {
     }
 
     static func deactivate() {
-        guard !VoiceAudio.isHeld else { return }
         let audio = AVAudioSession.sharedInstance()
+        // Only what `activate` set up: Voice Mode gives its own session back, after its closing sound.
+        guard !VoiceAudio.isHeld, audio.mode == .measurement else { return }
         try? audio.setActive(false, options: .notifyOthersOnDeactivation)
         try? audio.setCategory(.soloAmbient, mode: .default, options: [])
     }
