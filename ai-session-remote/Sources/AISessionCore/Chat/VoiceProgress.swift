@@ -12,6 +12,7 @@ public struct VoiceProgress: Sendable {
     /// Short work needs no commentary.
     public static let firstReport: TimeInterval = 20
     public static let gap: TimeInterval = 45
+    private static let settling: TimeInterval = 10
     /// With nothing new the reports get rarer, up to this far apart.
     public static let longestGap: TimeInterval = 300
 
@@ -23,7 +24,6 @@ public struct VoiceProgress: Sendable {
     private var reportedStep: String?
     /// The user message the work started from: one sent mid-task doesn't start the count again.
     private var turnStart: String?
-    private var sawNewStep = false
 
     public init() {}
 
@@ -35,11 +35,10 @@ public struct VoiceProgress: Sendable {
             scheduleNext(after: elapsed, news: false)
             return .say("It’s still working, but I can’t load what it’s doing.")
         }
-        let steps = steps(in: entries)
+        let steps = steps(in: entries, elapsed: elapsed)
         var isNew = false
         if let last = steps.last, last.id != lastStep {
             isNew = started
-            if started { sawNewStep = true }
             lastStep = last.id
             lastStepAt = elapsed
         }
@@ -62,7 +61,7 @@ public struct VoiceProgress: Sendable {
     /// Asked for ("What is it doing?"): the answer now, whatever was said before.
     public mutating func answer(entries: [ConversationMessage]?, elapsed: TimeInterval) -> String {
         guard let entries else { return "It’s still working, but I can’t load what it’s doing." }
-        let steps = steps(in: entries)
+        let steps = steps(in: entries, elapsed: elapsed)
         lastStep = steps.last?.id ?? lastStep
         reportedStep = lastStep
         started = true
@@ -82,10 +81,10 @@ public struct VoiceProgress: Sendable {
 
     /// The steps since the user message the work started from. Harness records stored as user
     /// turns don't count.
-    private mutating func steps(in entries: [ConversationMessage]) -> [ConversationMessage] {
+    private mutating func steps(in entries: [ConversationMessage], elapsed: TimeInterval) -> [ConversationMessage] {
         var start = entries.lastIndex { $0.id == turnStart }
-        // Until it takes a step, the message that started it may still be on its way here.
-        if start == nil || !sawNewStep {
+        // At first, the message that started the work may still be on its way here.
+        if start == nil || elapsed < Self.settling {
             start = entries.lastIndex { $0.role == .user && $0.visibleInChat != nil }
             turnStart = start.map { entries[$0].id }
         }

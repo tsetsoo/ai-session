@@ -40,13 +40,15 @@ final class VoiceProgressTests: XCTestCase {
 
     func testAMessageSentMidTaskDoesNotStartTheCountAgain() {
         var progress = VoiceProgress()
-        XCTAssertNil(progress.update(entries: [user], elapsed: 0))
-        XCTAssertEqual(progress.update(entries: [user, step("2.0")], elapsed: 1), .step)
-        let more = [user, step("2.0"), ConversationMessage(id: "3.0", role: .user, text: "Skip the slow tests"), step("4.0")]
-        XCTAssertEqual(progress.update(entries: more, elapsed: 5), .step)
-        XCTAssertEqual(progress.answer(entries: more, elapsed: 6), "Editing Composer.swift. 2 steps so far.")
+        let before = [user, step("2.0")]
+        XCTAssertNil(progress.update(entries: before, elapsed: 0))
+        XCTAssertNil(progress.update(entries: before, elapsed: 12))
+        let told = before + [ConversationMessage(id: "3.0", role: .user, text: "Skip the slow tests")]
+        XCTAssertEqual(progress.answer(entries: told, elapsed: 13), "Editing Composer.swift.", "still on the step from before")
+        let more = told + [step("4.0")]
+        XCTAssertEqual(progress.update(entries: more, elapsed: 14), .step)
+        XCTAssertEqual(progress.answer(entries: more, elapsed: 15), "Editing Composer.swift. 2 steps so far.")
         XCTAssertNil(progress.update(entries: more, elapsed: 20), "just told")
-        XCTAssertEqual(progress.answer(entries: more, elapsed: 21), "Editing Composer.swift. 2 steps so far.", "asked again, told again")
     }
 
     func testTheLastTurnsStepsDoNotCountWhenItsMessageArrivesLate() {
