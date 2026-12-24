@@ -10,6 +10,14 @@ enum PromptAnswerResult: Equatable {
     case failed
 }
 
+/// How "stop the agent" went.
+enum AgentInterruptResult: Equatable {
+    case stopped(commandMayRun: Bool)
+    /// Its screen doesn't show it working, so nothing was sent.
+    case notWorking
+    case unconfirmed
+}
+
 enum ChatComposerMode: Equatable {
     case normal
     /// Typing the words for a prompt option that asks for them ("Type something").
@@ -46,6 +54,11 @@ struct ChatComposer: View {
     /// The transcript right now, nil when it can't be loaded. A closure, because the progress
     /// loop outlives the view value it started from.
     var progressEntries: () -> [ConversationMessage]? = { nil }
+    /// The agent is working and takes messages meanwhile, so Voice Mode listens for `BusyVoice`.
+    var agentListens = false
+    /// Sends words to the working agent; false when they weren't delivered.
+    var onTell: (String) async -> Bool = { _ in false }
+    var onInterrupt: () async -> AgentInterruptResult = { .notWorking }
 
     /// This composer's claim on Voice Mode, which is one at a time across the app.
     @State private var voiceOwner = UUID()
@@ -62,6 +75,26 @@ struct ChatComposer: View {
     @State private var answeredPrompt: String?
     /// Voice Mode sent the draft and its result hasn't been heard yet.
     @State private var voiceSending = false
+    /// "Stop the agent" is under way: saying it again doesn't send more Escapes.
+    @State private var stopping = false
+    /// The agent finished or asked something while someone was talking. The rest of that
+    /// sentence is neither a new message nor an answer.
+    @State private var talkCutOffAt: ContinuousClock.Instant?
+    /// The draft holds words Voice Mode couldn't send. What is said next isn't sent together
+    /// with them unasked.
+    @State private var unsentInDraft = false
+    /// "What is it doing?" was asked; the progress loop answers.
+    @State private var progressAsked = false
+    /// "Stop the agent" worked: what it had written until then isn't read out as its reply.
+    @State private var stoppedByVoice = false
+
+    /// What the microphone is for. The listening loop starts afresh when this changes, so it
+    /// never answers one question with the options of another.
+    private enum Listening: Equatable {
+        case off, turn, question(String)
+        /// The agent works: only `BusyVoice` commands count.
+        case busy
+    }
     @AppStorage(VoiceModeSettings.autoSendKey) private var autoSend = true
 
     struct VoiceRest: Equatable {
@@ -213,8 +246,11 @@ struct ChatComposer: View {
             speakPrompt()
         }
         .onChange(of: readyReply) { _, reply in
+            // Working again: its next reply is read.
+            if reply == nil { stoppedByVoice = false }
             guard voiceEnabled, let reply, reply.id != lastSpokenReply else { return }
             lastSpokenReply = reply.id
+            guard !stoppedByVoice else { return }
             // A question on screen comes first; the reply before it is old news by then.
             guard prompt == nil else { return }
             let brief = SpokenText.brief(reply.text)
@@ -223,8 +259,11 @@ struct ChatComposer: View {
             let more = brief.rest == nil ? "" : "\n\nThere’s more. Say “read more” to hear it."
             speak(brief.text + more, id: reply.id, language: language)
         }
-        .task(id: canListen) {
-            if canListen { await listenForVoice() }
+        .onChange(of: listening) { old, _ in
+            if old == .busy { keepCutOffWords() }
+        }
+        .task(id: listening) {
+            if listening != .off { await listenForVoice(busy: listening == .busy) }
         }
         .task(id: isWorking) {
             if isWorking { await reportProgress() }
@@ -235,6 +274,9 @@ struct ChatComposer: View {
             speak("The agent is asking something I can’t read out. Answer it on screen.", id: Self.promptReadingID, language: nil)
         }
         .onChange(of: isSending) { _, sending in
+            // The reply to what is sent now is read.
+            if sending { stoppedByVoice = false }
+            if !sending, draft.isEmpty { unsentInDraft = false }
             guard !sending, voiceSending else { return }
             voiceSending = false
             guard voiceEnabled else { return }
@@ -271,9 +313,12 @@ struct ChatComposer: View {
 
     /// A question the app can read is answered by voice; one it can't (only the terminal shows
     /// it) waits for the screen.
-    private var canListen: Bool {
-        voiceEnabled && voiceAvailable && connected && !isSending && !attachmentsUploading && !focused
-            && (prompt != nil || (voiceReady && !promptShowing))
+    private var listening: Listening {
+        guard voiceEnabled, voiceAvailable, connected, !isSending, !attachmentsUploading, !focused else { return .off }
+        if let prompt { return .question(prompt.signature) }
+        if promptShowing { return .off }
+        if voiceReady { return .turn }
+        return agentListens ? .busy : .off
     }
 
     /// The agent has the turn, so Voice Mode is silent but for sounds and progress.
@@ -291,6 +336,7 @@ struct ChatComposer: View {
             return ReadAloud.shared.isSpeaking ? "Reading the question…" : "Answer by voice: yes, no, or a number."
         }
         if promptShowing { return "Answer the prompt on screen to resume Voice Mode." }
+        if listening == .busy { return "Working. Say “tell it…” or “stop the agent”." }
         if isWorking { return "Waiting for the agent…" }
         if ReadAloud.shared.isSpeaking { return "Reading the reply. Talk to interrupt." }
         if attachmentsUploading { return "Uploading attachments…" }
@@ -320,11 +366,15 @@ struct ChatComposer: View {
     /// Ends Voice Mode if this composer has it, and anything it was hearing. Also tidies up
     /// after Voice Mode ended elsewhere (a call, another chat taking it).
     private func stopVoice() {
+        if agentListens { keepTell() }
         voiceLease = nil
         voiceCapture.cancel()
         voicePreview = ""
         voiceRest = nil
         voiceSending = false
+        talkCutOffAt = nil
+        progressAsked = false
+        stoppedByVoice = false
         if voiceEnabled { VoiceConversation.shared.stop() }
     }
 
@@ -381,10 +431,15 @@ struct ChatComposer: View {
         let clock = ContinuousClock()
         let start = clock.now
         var progress = VoiceProgress()
+        progressAsked = false
         while !Task.isCancelled {
-            // Not over something being read; what is due then is said afterwards.
-            if !ReadAloud.shared.isSpeaking {
-                switch progress.update(entries: progressEntries(), elapsed: (clock.now - start) / .seconds(1)) {
+            let elapsed = (clock.now - start) / .seconds(1)
+            if progressAsked {
+                progressAsked = false
+                speak(progress.answer(entries: progressEntries(), elapsed: elapsed), id: Self.progressReadingID, language: nil)
+            } else if !ReadAloud.shared.isSpeaking, voicePreview.isEmpty {
+                // Not over something being read, nor over the user; what is due is said afterwards.
+                switch progress.update(entries: progressEntries(), elapsed: elapsed) {
                 case .step: VoiceSounds.play(.step)
                 case let .say(text) where VoiceModeSettings.progress: speak(text, id: Self.progressReadingID, language: nil)
                 default: break
@@ -394,11 +449,12 @@ struct ChatComposer: View {
         }
     }
 
-    /// Listens phrase after phrase until Voice Mode stops or can't listen (the agent is working,
-    /// a prompt is showing). A phrase ends after a pause. While a reply is read the microphone
-    /// stays on: the user talking over it stops the reading and is heard from their first word.
+    /// Listens phrase after phrase until Voice Mode stops or listens for something else. `busy`:
+    /// the agent is working, and only `BusyVoice` commands count. A phrase ends after a pause.
+    /// While a reply is read the microphone stays on: the user talking over it stops the reading
+    /// and is heard from their first word.
     @MainActor
-    private func listenForVoice() async {
+    private func listenForVoice(busy: Bool) async {
         let lease = UUID()
         voiceLease = lease
         let capture = voiceCapture
@@ -421,7 +477,7 @@ struct ChatComposer: View {
                 try await capture.start()
                 if bargeIn != nil {
                     turnSounded = false
-                } else if !turnSounded {
+                } else if !busy, !turnSounded {
                     turnSounded = true
                     VoiceSounds.play(.listening)
                 }
@@ -429,6 +485,7 @@ struct ChatComposer: View {
                 var userFrom: Int? = bargeIn == nil ? 0 : nil
                 var heard = ""
                 var changedAt = clock.now
+                var phraseBegan = clock.now
                 var restart = false
                 while capture.isRunning {
                     try await Task.sleep(for: .milliseconds(150))
@@ -458,6 +515,7 @@ struct ChatComposer: View {
                     }
                     let mine = BargeIn.suffix(of: capture.transcript, fromWord: userFrom ?? 0)
                     if mine != heard {
+                        if heard.isEmpty { phraseBegan = clock.now }
                         heard = mine
                         voicePreview = mine
                         changedAt = clock.now
@@ -495,6 +553,22 @@ struct ChatComposer: View {
                     }
                 }
                 if userFrom == nil { phrase = "" }
+                if let cut = talkCutOffAt, !phrase.isEmpty {
+                    talkCutOffAt = nil
+                    if phraseBegan - cut < Self.cutOffTail {
+                        phrase = ""
+                        if !busy { speakWhenQuiet("Please say that again.") }
+                    }
+                }
+                if busy {
+                    let final = userFrom == nil ? nil : capture.finalTranscript
+                    capture.cancel()
+                    voicePreview = ""
+                    // Talk in the room, or words the recognizer didn't confirm: nothing happens.
+                    if let final { handleBusyVoice(final, over: reading) }
+                    try await Task.sleep(for: .milliseconds(350))
+                    continue
+                }
                 capture.cancel()
                 voicePreview = ""
                 if phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -514,6 +588,105 @@ struct ChatComposer: View {
         }
     }
 
+    /// How long after such a cut a phrase may begin and still be the rest of it.
+    private static let cutOffTail = Duration.seconds(4)
+
+    /// The agent finished or asked something in the middle of a sentence. A "tell it …" is kept
+    /// in the draft, as far as it was heard, and the user is told.
+    private func keepCutOffWords() {
+        guard voiceEnabled, !voicePreview.isEmpty else { return }
+        talkCutOffAt = .now
+        if keepTell() { speakWhenQuiet(Self.notSent) }
+    }
+
+    /// True in every state: over a question, "send message" says to answer that first.
+    private static let notSent = "Your message wasn’t sent. It’s in the message box until you say “send message”."
+
+    /// Puts a "tell it …" still being said in the draft.
+    @discardableResult
+    private func keepTell() -> Bool {
+        guard case let .tell(message) = BusyVoice.command(voicePreview) else { return false }
+        voicePreview = ""
+        keepUnsent(message)
+        return true
+    }
+
+    private func keepUnsent(_ message: String) {
+        draft = QuickAdd.text(typed: draft, dictated: message)
+        unsentInDraft = true
+    }
+
+    private func tellAgent(_ message: String) {
+        stoppedByVoice = false
+        Task { @MainActor in
+            if await onTell(message) {
+                guard voiceEnabled else { return }
+                VoiceSounds.play(.sent)
+                // Not over a question or reply that started meanwhile: it isn't read again.
+                if !ReadAloud.shared.isSpeaking {
+                    speak("Added. It will see it at its next step.", id: Self.progressReadingID, language: nil)
+                }
+            } else {
+                // Kept even when Voice Mode ended meanwhile, e.g. with the connection.
+                keepUnsent(message)
+                speakWhenQuiet(Self.notSent)
+            }
+        }
+    }
+
+    /// After whatever is being read, or about to be: the reply or the question comes first.
+    private func speakWhenQuiet(_ text: String) {
+        Task { @MainActor in
+            repeat { try? await Task.sleep(for: .milliseconds(500)) } while voiceEnabled && ReadAloud.shared.isSpeaking
+            if voiceEnabled { speak(text, id: Self.progressReadingID, language: nil) }
+        }
+    }
+
+    private func handleBusyVoice(_ heard: String, over reading: String?) {
+        let command = reading.map { BusyVoice.command(in: heard, over: $0) } ?? BusyVoice.command(heard)
+        switch command {
+        case let .tell(message):
+            tellAgent(message)
+        case .stopVoiceMode:
+            stopVoice()
+        case .stopAgent:
+            guard !stopping else { return }
+            stopping = true
+            // From now on: the status may say idle before the screen has settled.
+            stoppedByVoice = true
+            Task { @MainActor in
+                let result = await onInterrupt()
+                stopping = false
+                if case .stopped = result {} else { stoppedByVoice = false }
+                guard voiceEnabled else { return }
+                switch result {
+                case let .stopped(commandMayRun):
+                    speak(commandMayRun ? "Stopped. A command may still be running." : "Stopped.", id: Self.progressReadingID, language: nil)
+                case .notWorking:
+                    speak("I can’t see it working, so I didn’t stop anything.", id: Self.progressReadingID, language: nil)
+                case .unconfirmed:
+                    // A question that came up meanwhile is being read out instead.
+                    if !ReadAloud.shared.isSpeaking { speak("I couldn’t confirm that it stopped.", id: Self.progressReadingID, language: nil) }
+                }
+            }
+        case .progress:
+            progressAsked = true
+        case nil:
+            guard unsentInDraft, !draft.isEmpty else { return }
+            switch VoiceCommand(heard) {
+            case .send(nil):
+                let message = draft
+                draft = ""
+                unsentInDraft = false
+                tellAgent(message)
+            case .discard:
+                draft = ""
+                unsentInDraft = false
+            default: break
+            }
+        }
+    }
+
     private func handleVoice(_ phrase: String, interrupting: Bool, confirmed: Bool) {
         let command = VoiceCommand(phrase, interrupting: interrupting)
         // A question on screen takes the phrase as its answer, unless it is words for an option.
@@ -523,6 +696,12 @@ struct ChatComposer: View {
             switch command {
             case .stop: stopVoice()
             case .quiet: break
+            // About the draft, never an answer.
+            case .send(nil):
+                speak("Answer the question first. Your message stays in the message box.", id: Self.promptReadingID, language: nil)
+            case .discard:
+                draft = ""
+                unsentInDraft = false
             default: answerPrompt(phrase, prompt, confirmed: confirmed)
             }
             return
@@ -539,6 +718,7 @@ struct ChatComposer: View {
             stopVoice()
         case .discard:
             draft = ""
+            unsentInDraft = false
         case .quiet:
             break
         case .readMore:
@@ -549,8 +729,13 @@ struct ChatComposer: View {
             if let message { draft = QuickAdd.text(typed: draft, dictated: message) }
             sendVoiceDraft()
         case let .dictate(text):
+            let holdsUnsent = unsentInDraft && !draft.isEmpty
             draft = QuickAdd.text(typed: draft, dictated: text)
-            if autoSend { sendVoiceDraft() }
+            if holdsUnsent {
+                speak("Added to your unsent message. Say “send message” or “discard message”.", id: Self.promptReadingID, language: nil)
+            } else if autoSend {
+                sendVoiceDraft()
+            }
         }
     }
 

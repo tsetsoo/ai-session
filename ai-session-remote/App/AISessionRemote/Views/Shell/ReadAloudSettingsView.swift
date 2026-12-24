@@ -49,8 +49,8 @@ struct ReadAloudSettingsView: View {
                 Text("Voice Mode")
             } footer: {
                 Text(autoSend
-                    ? "Voice Mode is the waveform button in a chat. It sends what you said when you pause, reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked: sounds mark your turn, a sent message and each step the agent takes, and now and then it says what the agent is doing."
-                    : "Voice Mode is the waveform button in a chat. End a message with “voice send now” to send it. It reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked: sounds mark your turn, a sent message and each step the agent takes, and now and then it says what the agent is doing.")
+                    ? "Voice Mode is the waveform button in a chat. It sends what you said when you pause, reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked: sounds mark your turn, a sent message and each step the agent takes, and now and then it says what the agent is doing. While Claude or Codex works it listens only for “tell it…”, “stop the agent” and “what is it doing?”."
+                    : "Voice Mode is the waveform button in a chat. End a message with “voice send now” to send it. It reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked: sounds mark your turn, a sent message and each step the agent takes, and now and then it says what the agent is doing. While Claude or Codex works it listens only for “tell it…”, “stop the agent” and “what is it doing?”.")
             }
         }
         .skinnedList()

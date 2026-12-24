@@ -266,7 +266,11 @@ struct PhoneConversationView<TerminalContent: View>: View {
                 prompt: prompt,
                 onAnswerPrompt: answerByVoice,
                 sendFailed: sendError != nil,
-                progressEntries: progressEntries
+                progressEntries: progressEntries,
+                // Tested with these two: a message sent mid-task joins the work, and Escape stops it.
+                agentListens: isBusy && ["claude", "codex"].contains(conversation.tool),
+                onTell: tellByVoice,
+                onInterrupt: interruptByVoice
             )
         }
         .background(DS.windowBackground ?? Color(uiColor: .systemGroupedBackground))
@@ -329,7 +333,37 @@ struct PhoneConversationView<TerminalContent: View>: View {
     /// shows the message just sent, its steps are the last turn's.
     private func progressEntries() -> [ConversationMessage]? {
         if loadError != nil { return nil }
-        return pending.isEmpty ? messages : []
+        return pending.allSatisfy(\.midTask) ? messages : []
+    }
+
+    /// Voice Mode's "tell it …", for a working agent. False when it wasn't delivered.
+    private func tellByVoice(_ text: String) async -> Bool {
+        guard !isSending, !attachmentsUploading, !AgentInterruption.mayShowMenu(terminal.screenTail) else { return false }
+        return await deliver(text, clearsDraft: false)
+    }
+
+    /// Voice Mode's "stop the agent": Escape, only while its screen says it works and no question
+    /// is on it (Escape would cancel that), then watching until it has stopped.
+    private func interruptByVoice() async -> AgentInterruptResult {
+        guard terminal.isConnected, terminal.prompt == nil, AgentInterruption.isWorking(terminal.screenTail) else { return .notWorking }
+        let isClaude = conversation.tool == "claude"
+        var interruption = AgentInterruption(queuedMessage: isClaude && pending.contains(where: \.midTask))
+        let clock = ContinuousClock()
+        let start = clock.now
+        terminal.send(TerminalKey.esc.bytes(tool: conversation.tool))
+        while true {
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return .unconfirmed }
+            // Without the connection the screen is empty, which isn't the agent stopping.
+            guard terminal.isConnected, terminal.prompt == nil else { return .unconfirmed }
+            let working = AgentInterruption.isWorking(terminal.screenTail)
+            switch interruption.update(working: working, elapsed: (clock.now - start) / .seconds(1)) {
+            case .wait: break
+            case .escapeAgain: terminal.send(TerminalKey.esc.bytes(tool: conversation.tool))
+            // Codex leaves a command it started running in the background.
+            case .stopped: return .stopped(commandMayRun: !isClaude)
+            case .stillWorking: return .unconfirmed
+            }
+        }
     }
 
     private func answered(_ prompt: TerminalPrompt, option: Int) {
@@ -379,7 +413,7 @@ struct PhoneConversationView<TerminalContent: View>: View {
             changed = messages != result
             if changed { messages = result }
             await refreshWorkers(entries: result, full: full)
-            let stillPending = ChatTimeline.unconfirmed(pending, in: result)
+            let stillPending = ChatTimeline.unconfirmed(pending, in: result, busy: isBusy || needsApproval)
             if stillPending != pending { pending = stillPending }
             loadError = nil
             if !reviewedOnOpen, !result.isEmpty {
@@ -489,24 +523,28 @@ struct PhoneConversationView<TerminalContent: View>: View {
 
     private func send(_ text: String, clearsDraft: Bool) {
         guard !attachmentsUploading, !isSending else { return }
-        let local = PendingSend(text: text, afterCount: messages.count)
+        isSending = true
+        sendTask = Task { @MainActor in _ = await deliver(text, clearsDraft: clearsDraft) }
+    }
+
+    private func deliver(_ text: String, clearsDraft: Bool) async -> Bool {
+        let local = PendingSend(text: text, afterCount: messages.count, midTask: isBusy)
         isSending = true
         sendError = nil
         pending.append(local)
         follow.jumpToLatest()
-        sendTask = Task { @MainActor in
-            defer { isSending = false }
-            if await terminal.sendMessage(text) {
-                sent(text)
-                if clearsDraft, draft == text { draft = "" }
-                await refresh()
-            } else {
-                pending.removeAll { $0.id == local.id }
-                sendError = terminal.prompt != nil
-                    ? "\(RowText.toolName(conversation.tool)) is asking something first. Answer it above; your draft is saved here."
-                    : "The session isn’t ready for a message. Open Terminal to check it. Your draft is saved here."
-            }
+        defer { isSending = false }
+        if await terminal.sendMessage(text) {
+            sent(text)
+            if clearsDraft, draft == text { draft = "" }
+            await refresh()
+            return true
         }
+        pending.removeAll { $0.id == local.id }
+        sendError = terminal.prompt != nil
+            ? "\(RowText.toolName(conversation.tool)) is asking something first. Answer it above; your draft is saved here."
+            : "The session isn’t ready for a message. Open Terminal to check it. Your draft is saved here."
+        return false
     }
 }
 

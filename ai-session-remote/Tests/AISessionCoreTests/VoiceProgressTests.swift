@@ -34,8 +34,30 @@ final class VoiceProgressTests: XCTestCase {
                        "the last turn's steps don't count")
         var unreadable = VoiceProgress()
         XCTAssertNil(unreadable.update(entries: nil, elapsed: 5))
-        XCTAssertEqual(unreadable.update(entries: nil, elapsed: 20), .say("The agent is still working, but I can’t load what it’s doing."))
+        XCTAssertEqual(unreadable.update(entries: nil, elapsed: 20), .say("It’s still working, but I can’t load what it’s doing."))
         XCTAssertNil(unreadable.update(entries: nil, elapsed: 21))
+    }
+
+    func testAMessageSentMidTaskDoesNotStartTheCountAgain() {
+        var progress = VoiceProgress()
+        let before = [user, step("2.0")]
+        XCTAssertNil(progress.update(entries: before, elapsed: 0))
+        XCTAssertNil(progress.update(entries: before, elapsed: 12))
+        let told = before + [ConversationMessage(id: "3.0", role: .user, text: "Skip the slow tests")]
+        XCTAssertEqual(progress.answer(entries: told, elapsed: 13), "Editing Composer.swift.", "still on the step from before")
+        let more = told + [step("4.0")]
+        XCTAssertEqual(progress.update(entries: more, elapsed: 14), .step)
+        XCTAssertEqual(progress.answer(entries: more, elapsed: 15), "Editing Composer.swift. 2 steps so far.")
+        XCTAssertNil(progress.update(entries: more, elapsed: 20), "just told")
+    }
+
+    func testTheLastTurnsStepsDoNotCountWhenItsMessageArrivesLate() {
+        var progress = VoiceProgress()
+        let old = [user, step("2.0"), step("3.0")]
+        XCTAssertNil(progress.update(entries: old, elapsed: 0))
+        let new = old + [ConversationMessage(id: "4.0", role: .user, text: "Next"), step("5.0")]
+        XCTAssertEqual(progress.update(entries: new, elapsed: 2), .step)
+        XCTAssertEqual(progress.answer(entries: new, elapsed: 3), "Editing Composer.swift.")
     }
 
     func testStepsAsSpoken() {

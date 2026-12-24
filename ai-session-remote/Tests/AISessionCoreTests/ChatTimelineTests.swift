@@ -187,6 +187,21 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertEqual(ChatTimeline.unconfirmed([pending], in: [], now: start.addingTimeInterval(ChatTimeline.pendingTimeout + 1)), [])
     }
 
+    func testASendToABusyAgentWaitsUntilItIsPickedUp() {
+        let pending = PendingSend(id: UUID(), text: "skip it", afterCount: 1, sentAt: start, midTask: true)
+        let late = start.addingTimeInterval(600)
+        XCTAssertEqual(ChatTimeline.unconfirmed([pending], in: [user("0", "a")], busy: true, now: late), [pending])
+        XCTAssertEqual(ChatTimeline.unconfirmed([pending], in: [user("0", "a")], busy: false, now: late), [])
+        XCTAssertEqual(ChatTimeline.unconfirmed([pending], in: [user("0", "a"), user("1", "skip it")], busy: true, now: late), [])
+    }
+
+    func testAnInterruptionIsNotAUserMessage() {
+        let note = user("1", "[Request interrupted by user for tool use]")
+        let pending = PendingSend(id: UUID(), text: "next", afterCount: 1, sentAt: start)
+        XCTAssertEqual(ChatTimeline.unconfirmed([pending], in: [user("0", "a"), note], now: start), [pending])
+        XCTAssertEqual(kinds(ChatTimeline.items(entries: [user("0", "a"), note], pending: [], notes: [])), ["message"])
+    }
+
     func testWindowKeepsTheNewestItems() {
         let entries = (0..<200).map { user(String($0), "m\($0)") }
         let items = ChatTimeline.items(entries: entries, pending: [], notes: [])
