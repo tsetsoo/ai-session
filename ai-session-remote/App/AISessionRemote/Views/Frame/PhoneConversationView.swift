@@ -269,6 +269,7 @@ struct PhoneConversationView<TerminalContent: View>: View {
                 progressEntries: progressEntries,
                 // Tested with these two: a message sent mid-task joins the work, and Escape stops it.
                 agentListens: isBusy && ["claude", "codex"].contains(conversation.tool),
+                onTell: tellByVoice,
                 onInterrupt: interruptByVoice
             )
         }
@@ -333,6 +334,12 @@ struct PhoneConversationView<TerminalContent: View>: View {
     private func progressEntries() -> [ConversationMessage]? {
         if loadError != nil { return nil }
         return pending.allSatisfy(\.midTask) ? messages : []
+    }
+
+    /// Voice Mode's "tell it …", for a working agent. False when it wasn't delivered.
+    private func tellByVoice(_ text: String) async -> Bool {
+        guard !isSending, !attachmentsUploading, !AgentInterruption.mayShowMenu(terminal.screenTail) else { return false }
+        return await deliver(text, clearsDraft: false)
     }
 
     /// Voice Mode's "stop the agent": Escape, only while its screen says it works and no question
@@ -406,7 +413,7 @@ struct PhoneConversationView<TerminalContent: View>: View {
             changed = messages != result
             if changed { messages = result }
             await refreshWorkers(entries: result, full: full)
-            let stillPending = ChatTimeline.unconfirmed(pending, in: result, busy: isBusy)
+            let stillPending = ChatTimeline.unconfirmed(pending, in: result, busy: isBusy || needsApproval)
             if stillPending != pending { pending = stillPending }
             loadError = nil
             if !reviewedOnOpen, !result.isEmpty {
@@ -516,24 +523,28 @@ struct PhoneConversationView<TerminalContent: View>: View {
 
     private func send(_ text: String, clearsDraft: Bool) {
         guard !attachmentsUploading, !isSending else { return }
+        isSending = true
+        sendTask = Task { @MainActor in _ = await deliver(text, clearsDraft: clearsDraft) }
+    }
+
+    private func deliver(_ text: String, clearsDraft: Bool) async -> Bool {
         let local = PendingSend(text: text, afterCount: messages.count, midTask: isBusy)
         isSending = true
         sendError = nil
         pending.append(local)
         follow.jumpToLatest()
-        sendTask = Task { @MainActor in
-            defer { isSending = false }
-            if await terminal.sendMessage(text) {
-                sent(text)
-                if clearsDraft, draft == text { draft = "" }
-                await refresh()
-            } else {
-                pending.removeAll { $0.id == local.id }
-                sendError = terminal.prompt != nil
-                    ? "\(RowText.toolName(conversation.tool)) is asking something first. Answer it above; your draft is saved here."
-                    : "The session isn’t ready for a message. Open Terminal to check it. Your draft is saved here."
-            }
+        defer { isSending = false }
+        if await terminal.sendMessage(text) {
+            sent(text)
+            if clearsDraft, draft == text { draft = "" }
+            await refresh()
+            return true
         }
+        pending.removeAll { $0.id == local.id }
+        sendError = terminal.prompt != nil
+            ? "\(RowText.toolName(conversation.tool)) is asking something first. Answer it above; your draft is saved here."
+            : "The session isn’t ready for a message. Open Terminal to check it. Your draft is saved here."
+        return false
     }
 }
 

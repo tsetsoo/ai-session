@@ -23,6 +23,7 @@ public struct VoiceProgress: Sendable {
     private var reportedStep: String?
     /// The user message the work started from: one sent mid-task doesn't start the count again.
     private var turnStart: String?
+    private var sawNewStep = false
 
     public init() {}
 
@@ -38,6 +39,7 @@ public struct VoiceProgress: Sendable {
         var isNew = false
         if let last = steps.last, last.id != lastStep {
             isNew = started
+            if started { sawNewStep = true }
             lastStep = last.id
             lastStepAt = elapsed
         }
@@ -82,7 +84,8 @@ public struct VoiceProgress: Sendable {
     /// turns don't count.
     private mutating func steps(in entries: [ConversationMessage]) -> [ConversationMessage] {
         var start = entries.lastIndex { $0.id == turnStart }
-        if start == nil {
+        // Until it takes a step, the message that started it may still be on its way here.
+        if start == nil || !sawNewStep {
             start = entries.lastIndex { $0.role == .user && $0.visibleInChat != nil }
             turnStart = start.map { entries[$0].id }
         }

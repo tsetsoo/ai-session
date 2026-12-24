@@ -26,19 +26,28 @@ final class BusyVoiceTests: XCTestCase {
     }
 
     func testTalkInTheRoomIsIgnored() {
-        let talk = [
+        for phrase in Self.talk {
+            XCTAssertNil(BusyVoice.command(phrase), phrase)
+            XCTAssertNil(BusyVoice.command(in: phrase, over: Self.reading), "over a reading: \(phrase)")
+            XCTAssertNil(BusyVoice.command(in: "running tests " + phrase, over: Self.reading), "after its echo: \(phrase)")
+        }
+    }
+
+    private static let reading = "Running tests. 12 steps so far."
+    private static let talk = [
             "Did you see the game last night?", "I'll tell him to call you", "Yes", "No, not that one", "Send message",
             "Can you stop at the shop", "And then I told it to her", "What are you doing", "Let's cancel the booking",
             "Tell me about it", "Tell them it is ready", "The agent said the flat is gone", "It stopped working again",
             "Continue", "Read more", "Two coffees please", "So you tell it to people and they laugh",
-        ]
-        for phrase in talk { XCTAssertNil(BusyVoice.command(phrase), phrase) }
-    }
+        "Don't stop the agent", "We should stop the agent", "I told him you should tell it to your mother",
+    ]
 
     func testACommandOverAReadingIsFoundAfterItsEcho() {
         let reading = "Running tests. 12 steps so far."
         XCTAssertEqual(BusyVoice.command(in: "Running tests 12 steps tell it to skip the slow ones", over: reading), .tell("Skip the slow ones"))
         XCTAssertEqual(BusyVoice.command(in: "running tests stop the agent", over: reading), .stopAgent)
+        XCTAssertEqual(BusyVoice.command(in: "running tests twelve steps stop voice mode", over: reading), .stopVoiceMode)
+        XCTAssertEqual(BusyVoice.command(in: "editing chat composer swift stop the agent", over: "Editing ChatComposer.swift."), .stopAgent)
         XCTAssertNil(BusyVoice.command(in: "running tests twelve steps so far", over: reading))
     }
 
@@ -52,6 +61,14 @@ final class BusyVoiceTests: XCTestCase {
         XCTAssertTrue(AgentInterruption.isWorking(["• Working (3s • esc to interrupt) · 1 background", "› Ask Codex to do anything"]))
         XCTAssertFalse(AgentInterruption.isWorking(["  ⎿  Interrupted · What should Claude do instead?", "❯ ", "  ⏵⏵ auto mode on"]))
         XCTAssertFalse(AgentInterruption.isWorking(["esc to interrupt"] + Array(repeating: "later output", count: 12)))
+    }
+
+    func testAMenuIsNotTypedInto() {
+        XCTAssertTrue(AgentInterruption.mayShowMenu(["Do it?", "❯ 1. Yes", "  2. No"]))
+        XCTAssertTrue(AgentInterruption.mayShowMenu(["❯ No, exit", "  Yes", "enter to confirm · esc to cancel"]))
+        XCTAssertFalse(AgentInterruption.mayShowMenu(["❯ ", "  ⏵⏵ auto mode on"]))
+        XCTAssertFalse(AgentInterruption.mayShowMenu(["› Ask Codex to do anything", "  ? for shortcuts"]))
+        XCTAssertFalse(AgentInterruption.mayShowMenu(["❯ ", "  ⏵⏵ auto mode on · esc to interrupt"]))
     }
 
     func testStoppedOnceTheScreenStaysQuiet() {

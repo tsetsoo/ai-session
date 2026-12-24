@@ -10,6 +10,7 @@ public enum BusyVoice {
         case stopAgent
         /// "What is it doing?"
         case progress
+        case stopVoiceMode
     }
 
     /// Recognizers write "Claude" as "Cloud" now and then.
@@ -32,25 +33,43 @@ public enum BusyVoice {
         parse(words(in: phrase)[...], of: phrase)
     }
 
-    /// A phrase heard over a reading: the reading's echo may come before the command, so it is
-    /// looked for anywhere, but never made from words the reading said itself.
+    /// A phrase heard over a reading: the reading's echo may come before the command. Anything
+    /// else before it means the command is part of a longer sentence ("don't stop the agent"),
+    /// and one made with words the reading said itself doesn't count.
     public static func command(in heard: String, over reading: String) -> Command? {
         let all = words(in: heard)
-        let said = " " + words(in: reading).map(\.word).joined(separator: " ") + " "
+        let read = words(in: reading).map(\.word)
+        // "ChatComposer.swift" is heard as "chat composer swift".
+        let echo = Set(read + words(in: spacedNames(reading)).map(\.word))
+        let said = " " + read.joined(separator: " ") + " "
         for start in all.indices {
-            guard let command = parse(all[start...], of: heard) else { continue }
-            switch command {
-            case .tell:
-                if leads.contains(where: { said.contains(" " + $0.joined(separator: " ") + " ") }) { return nil }
-            case .stopAgent:
-                // "Stop", then the reading's own "… the agent …", is not "stop the agent".
-                if (agents + ["the task"]).contains(where: { said.contains(" \($0) ") }) { return nil }
-            case .progress:
-                break
+            if let command = parse(all[start...], of: heard) {
+                switch command {
+                case .tell:
+                    if leads.contains(where: { said.contains(" " + $0.joined(separator: " ") + " ") }) { return nil }
+                case .stopAgent:
+                    // "Stop", then the reading's own "… the agent …", is not "stop the agent".
+                    if (agents + ["the task"]).contains(where: { said.contains(" \($0) ") }) { return nil }
+                case .progress, .stopVoiceMode:
+                    break
+                }
+                return command
             }
-            return command
+            let word = all[start].word
+            guard echo.contains(word) || numbers.contains(word) || word.allSatisfy(\.isNumber) else { return nil }
         }
         return nil
+    }
+
+    /// Numbers may be heard as words where the reading has digits.
+    private static let numbers: Set<String> = [
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+        "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty",
+        "sixty", "seventy", "eighty", "ninety", "hundred",
+    ]
+
+    private static func spacedNames(_ text: String) -> String {
+        text.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
     }
 
     private typealias Word = (word: String, range: Range<String.Index>)
@@ -67,6 +86,7 @@ public enum BusyVoice {
         }
         let said = joined(rest)
         if stopPhrases.contains(said) { return .stopAgent }
+        if said == "stop voice mode" { return .stopVoiceMode }
         return progressPhrases.contains(said) ? .progress : nil
     }
 
@@ -120,6 +140,16 @@ public struct AgentInterruption: Sendable {
     public static func isWorking(_ screen: [String]) -> Bool {
         screen.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(12)
             .contains { $0.localizedCaseInsensitiveContains("esc to interrupt") }
+    }
+
+    /// A menu may be up: Return would choose its highlighted line. For a question the app can't
+    /// read, before the hub knows about it.
+    public static func mayShowMenu(_ screen: [String]) -> Bool {
+        guard !isWorking(screen) else { return false }
+        return screen.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(12).contains { line in
+            line.range(of: #"^\W*[❯›]\s*\d+[.)]\s"#, options: .regularExpression) != nil
+                || line.range(of: #"(?i)\b(enter|esc|escape) to (confirm|select|cancel|submit)"#, options: .regularExpression) != nil
+        }
     }
 
     /// Called every so often with the time since the first Escape.
