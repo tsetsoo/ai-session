@@ -7,12 +7,15 @@ public struct PendingSend: Equatable, Sendable, Identifiable {
     public let text: String
     public let afterCount: Int
     public let sentAt: Date
+    /// Sent while the agent was working: the transcript may show it only at its next step.
+    public let midTask: Bool
 
-    public init(id: UUID = UUID(), text: String, afterCount: Int, sentAt: Date = Date()) {
+    public init(id: UUID = UUID(), text: String, afterCount: Int, sentAt: Date = Date(), midTask: Bool = false) {
         self.id = id
         self.text = text
         self.afterCount = afterCount
         self.sentAt = sentAt
+        self.midTask = midTask
     }
 }
 
@@ -144,9 +147,12 @@ public enum ChatTimeline {
 
     /// Sends the transcript doesn't show yet. Each user entry at or after a send's `afterCount`
     /// confirms one send: the one with the same text first, otherwise the oldest, since a tool
-    /// may log a message differently (Claude stores `/compact` inside command tags).
-    public static func unconfirmed(_ pending: [PendingSend], in entries: [ConversationMessage], now: Date = Date()) -> [PendingSend] {
-        let users = entries.indices.filter { entries[$0].role == .user }
+    /// may log a message differently (Claude stores `/compact` inside command tags). While the
+    /// agent is still `busy`, one sent mid-task waits as long as it takes to be picked up.
+    public static func unconfirmed(
+        _ pending: [PendingSend], in entries: [ConversationMessage], busy: Bool = false, now: Date = Date()
+    ) -> [PendingSend] {
+        let users = entries.indices.filter { entries[$0].role == .user && !entries[$0].isInterruptionNote }
         var used = Set<Int>()
         var confirmed = Set<UUID>()
         func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -162,7 +168,9 @@ public enum ChatTimeline {
                 confirmed.insert(send.id)
             }
         }
-        return pending.filter { !confirmed.contains($0.id) && now.timeIntervalSince($0.sentAt) <= pendingTimeout }
+        return pending.filter {
+            !confirmed.contains($0.id) && (busy && $0.midTask || now.timeIntervalSince($0.sentAt) <= pendingTimeout)
+        }
     }
 
     /// "Read 2 files · edited 1 file · ran 3 commands". Reads and edits count distinct targets.

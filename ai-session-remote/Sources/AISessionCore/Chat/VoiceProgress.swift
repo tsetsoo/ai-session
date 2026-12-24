@@ -21,6 +21,8 @@ public struct VoiceProgress: Sendable {
     private var lastStep: String?
     private var lastStepAt: TimeInterval = 0
     private var reportedStep: String?
+    /// The user message the work started from: one sent mid-task doesn't start the count again.
+    private var turnStart: String?
 
     public init() {}
 
@@ -30,9 +32,9 @@ public struct VoiceProgress: Sendable {
         guard let entries else {
             guard elapsed >= nextReport else { return nil }
             scheduleNext(after: elapsed, news: false)
-            return .say("The agent is still working, but I can’t load what it’s doing.")
+            return .say("It’s still working, but I can’t load what it’s doing.")
         }
-        let steps = Self.steps(in: entries)
+        let steps = steps(in: entries)
         var isNew = false
         if let last = steps.last, last.id != lastStep {
             isNew = started
@@ -50,9 +52,25 @@ public struct VoiceProgress: Sendable {
         }
         let doing = Self.doing(last)
         if news {
-            return .say(steps.count == 1 ? "\(doing)." : "\(doing). \(steps.count) steps so far.")
+            return .say(Self.report(doing, steps: steps.count))
         }
         return .say("Nothing new for \(Self.spoken(elapsed - lastStepAt)). The last step was \(doing.prefix(1).lowercased() + doing.dropFirst()).")
+    }
+
+    /// Asked for ("What is it doing?"): the answer now, whatever was said before.
+    public mutating func answer(entries: [ConversationMessage]?, elapsed: TimeInterval) -> String {
+        guard let entries else { return "It’s still working, but I can’t load what it’s doing." }
+        let steps = steps(in: entries)
+        lastStep = steps.last?.id ?? lastStep
+        reportedStep = lastStep
+        started = true
+        scheduleNext(after: elapsed, news: true)
+        guard let last = steps.last else { return "No steps yet, \(Self.spoken(elapsed)) in." }
+        return Self.report(Self.doing(last), steps: steps.count)
+    }
+
+    private static func report(_ doing: String, steps: Int) -> String {
+        steps == 1 ? "\(doing)." : "\(doing). \(steps) steps so far."
     }
 
     private mutating func scheduleNext(after elapsed: TimeInterval, news: Bool) {
@@ -60,11 +78,15 @@ public struct VoiceProgress: Sendable {
         nextReport = elapsed + currentGap
     }
 
-    /// The steps since the user's last message. Harness records stored as user turns don't count.
-    static func steps(in entries: [ConversationMessage]) -> ArraySlice<ConversationMessage> {
-        let start = entries.lastIndex { $0.role == .user && $0.visibleInChat != nil }.map { $0 + 1 } ?? 0
-        let turn = entries[start...]
-        return ArraySlice(turn.filter { $0.role == .activity })
+    /// The steps since the user message the work started from. Harness records stored as user
+    /// turns don't count.
+    private mutating func steps(in entries: [ConversationMessage]) -> [ConversationMessage] {
+        var start = entries.lastIndex { $0.id == turnStart }
+        if start == nil {
+            start = entries.lastIndex { $0.role == .user && $0.visibleInChat != nil }
+            turnStart = start.map { entries[$0].id }
+        }
+        return entries[(start.map { $0 + 1 } ?? 0)...].filter { $0.role == .activity }
     }
 
     /// "Editing ChatComposer.swift", "Running tests". Commands and patterns aren't read out:

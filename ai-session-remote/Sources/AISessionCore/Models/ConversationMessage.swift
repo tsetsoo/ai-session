@@ -59,7 +59,13 @@ public struct ConversationMessage: Decodable, Identifiable, Equatable, Sendable 
         return text.replacingOccurrences(of: Self.harnessRecordPattern, with: "", options: .regularExpression)
     }
 
+    /// Claude notes an Escape as a user turn ("[Request interrupted by user for tool use]").
+    var isInterruptionNote: Bool {
+        role == .user && text.hasPrefix("[Request interrupted by user") && text.count < 60
+    }
+
     var visibleInChat: ConversationMessage? {
+        if isInterruptionNote { return nil }
         let visible = textWithoutHarnessRecords
         guard visible != text else { return self }
         guard visible.contains(where: { !$0.isWhitespace }) else { return nil }

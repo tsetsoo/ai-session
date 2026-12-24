@@ -148,9 +148,29 @@ def with_meta(item, ident, entry):
     return item
 
 
+def queued_prompt(entry):
+    """The user's message sent while Claude was working, stored when Claude picks it up. Task
+    notifications and other agents' messages are stored the same way and are not the user's."""
+    attachment = entry.get("attachment")
+    if entry.get("type") != "attachment" or not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+        return ""
+    origin = attachment.get("origin")
+    if attachment.get("commandMode") != "prompt" or attachment.get("isMeta") \
+            or (isinstance(origin, dict) and origin.get("kind") != "human"):
+        return ""
+    return text_of(attachment.get("prompt"))
+
+
 def claude_lines(path, activity=False):
     for number, entry in read_jsonl(path):
-        if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
+        if not isinstance(entry, dict):
+            continue
+        queued = queued_prompt(entry)
+        if queued:
+            item = {"role": "user", "text": queued}
+            yield with_meta(item, "%d.0" % number, entry) if activity else item
+            continue
+        if entry.get("type") not in ("user", "assistant"):
             continue
         message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
         content = message.get("content")

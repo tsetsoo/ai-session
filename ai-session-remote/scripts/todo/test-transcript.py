@@ -104,6 +104,25 @@ class TranscriptTests(unittest.TestCase):
         self.assertTrue(all(m["time"] == time for m in result))
         self.assertTrue(all(m["text"] == "" for m in result[1:]))
 
+    def test_claude_message_sent_mid_task_is_the_users(self):
+        def queued(prompt, **extra):
+            return {"type": "attachment", "timestamp": "2026-12-24T16:25:27Z", "attachment": dict(
+                {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "prompt": prompt}, **extra)}
+        rows = [
+            {"type": "user", "message": {"content": "Run the tests"}},
+            {"type": "queue-operation", "operation": "enqueue", "content": "Skip the slow ones"},
+            queued("Skip the slow ones"),
+            queued([{"type": "text", "text": "And this"}]),
+            queued("<task-notification>done</task-notification>", commandMode="task-notification", origin={"kind": "task-notification"}),
+            queued("from another agent", isMeta=True, origin={"kind": "peer"}),
+            {"type": "attachment", "attachment": {"type": "prompt_snapshot"}},
+            {"type": "attachment", "attachment": None},
+        ]
+        self.assertEqual(self.read(transcript.claude_lines, rows), [
+            {"role": "user", "text": "Run the tests"}, {"role": "user", "text": "Skip the slow ones"}, {"role": "user", "text": "And this"}])
+        entry = self.read_activity(transcript.claude_lines, rows)[1]
+        self.assertEqual((entry["id"], entry["role"], entry["time"]), ("2.0", "user", "2026-12-24T16:25:27Z"))
+
     def test_long_command_target_is_truncated(self):
         result = self.read_activity(transcript.claude_lines, [
             {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "x" * 5000}}]}},
