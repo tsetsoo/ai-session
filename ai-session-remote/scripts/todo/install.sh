@@ -668,8 +668,6 @@ install_launch_agent() {
   <string>$(xml_escape "${STATE_DIR}/launchd.log")</string>
   <key>StandardErrorPath</key>
   <string>$(xml_escape "${STATE_DIR}/launchd.log")</string>
-  <key>ProcessType</key>
-  <string>Background</string>
 </dict>
 </plist>
 EOF
@@ -714,7 +712,7 @@ with open(path, "wb") as handle:
     plistlib.dump({"Label": label, "ProgramArguments": [bin_dir + "/ai-todo-status", "watch"],
                    "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 5,
                    "EnvironmentVariables": {"CODEX_HOME": codex_dir, "CLAUDE_CONFIG_DIR": claude_dir},
-                   "ProcessType": "Background", "StandardOutPath": ai_dir + "/status-state/service.log",
+                   "StandardOutPath": ai_dir + "/status-state/service.log",
                    "StandardErrorPath": ai_dir + "/status-state/service.log"}, handle)
 PY
   launchctl bootout "gui/$(id -u)/${STATUS_LABEL}" >/dev/null 2>&1 || true
@@ -726,9 +724,9 @@ PY
 }
 
 # The scheduler runner: `ai-todo-runner tick` every 60 s (macOS LaunchAgent).
-# Not ProcessType Background: macOS then holds back its disk access, and that of the git it
-# runs, so a scheduled conversation's worktree takes 15 to 50 s instead of 1 to 3 on a busy
-# computer. A process can't get out of that from inside (setpriority, taskpolicy).
+# None of the LaunchAgents here sets ProcessType Background: macOS then holds back the disk
+# access of the job and all it runs, so a scheduled conversation's worktree took 15 to 50 s
+# instead of 1 to 3 on a busy computer. A process can't get out of that from inside.
 install_runner_agent() {
   if [[ $dry_run -eq 1 ]]; then
     say "would install ${RUNNER_PLIST} (scheduled conversations, every 60 s)"
@@ -746,7 +744,7 @@ import plistlib, sys
 path, label, bin_dir, ai_dir = sys.argv[1:]
 with open(path, "wb") as handle:
     plistlib.dump({"Label": label, "ProgramArguments": [bin_dir + "/ai-todo-runner", "tick"],
-                   "StartInterval": 60, "RunAtLoad": True, "ProcessType": "Standard",
+                   "StartInterval": 60, "RunAtLoad": True,
                    "StandardOutPath": ai_dir + "/runner-state/launchd.log",
                    "StandardErrorPath": ai_dir + "/runner-state/launchd.log"}, handle)
 PY
