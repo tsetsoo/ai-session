@@ -25,7 +25,8 @@ commits past its base or its work is already in origin/HEAD (merging it would ch
 a fast-forward, rebase or squash merge all count). Clean means: no uncommitted changes, still
 on its own branch, no copied local file edited, and no tmux pane working inside it. Anything
 else is kept. The merged check fetches each repo at most once per sweep and reruns at most
-hourly per worktree. The registry is read and written under a lock.
+hourly per worktree. The registry is written under a lock that is never held while git runs:
+every open needs it. A removal holds the worktree's own lock instead, as ensure() does.
 
 Pull requests. link_prs() asks GitHub (gh) or GitLab (glab, chosen by origin's URL) for the
 pull or merge request of each worktree's branch once that branch is on origin, and records
@@ -55,6 +56,7 @@ FETCH_TIMEOUT = 15
 PR_RECHECK = 600          # an open PR, or a pushed branch without one
 PR_RECHECK_CLOSED = 3600  # a closed PR can be reopened; a merged one is final
 PR_TIMEOUT = 20
+CHECKOUT = ("-c", "checkout.workers=4")  # writes a new worktree's files in parallel
 
 
 class NotARepo(Exception):
@@ -174,9 +176,9 @@ def create(folder, path, branch, base=None, *, include_local_files=True):
         # A conversation's worktree made again (swept, or deleted by hand): its branch is
         # kept with whatever it has.
         git(folder, "worktree", "prune")
-        code, _, err = git(folder, "worktree", "add", path, branch)
+        code, _, err = git(folder, *CHECKOUT, "worktree", "add", path, branch)
     else:
-        code, _, err = git(folder, "worktree", "add", "-b", branch, path, base)
+        code, _, err = git(folder, *CHECKOUT, "worktree", "add", "-b", branch, path, base)
     if code != 0:
         raise RuntimeError("git worktree add failed: %s" % err[:200])
     entry = {"path": path, "folder": folder, "top": top, "branch": branch, "base": base_sha,
@@ -320,6 +322,21 @@ def sync(entry):
     return updated, differs
 
 
+def sync_registered(registry_path, target):
+    """sync() the registered worktree that is, or holds, `target`. None when there is none."""
+    target = os.path.realpath(target)
+    for key, entry in load_registry(registry_path).items():
+        path = entry.get("path") or ""
+        root = os.path.realpath(path)
+        if not os.path.isdir(path) or not (target == root or target.startswith(root + "/")):
+            continue
+        with _locked_path(path):  # the sweep may be removing it
+            with locked_registry(registry_path) as registry:
+                if os.path.isdir(path) and _same(registry.get(key), entry):
+                    return sync(registry[key])
+    return None
+
+
 def undo_create(entry, reused_branch):
     """Remove a worktree create() just made. A branch it did not make (reused) is kept: it may
     hold the conversation's commits."""
@@ -330,6 +347,26 @@ def _lock_path(path):
     return os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".lock")
 
 
+@contextlib.contextmanager
+def _locked_path(path, wait=True):
+    """The worktree's own lock. Yields False, without it, when wait is False and it is taken."""
+    while True:
+        with open(_lock_path(path), "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            except BlockingIOError:
+                yield False
+                return
+            # remove() unlinks the file: a lock won on an unlinked one excludes nobody.
+            try:
+                current = os.path.samestat(os.fstat(lock.fileno()), os.stat(_lock_path(path)))
+            except FileNotFoundError:
+                current = False
+            if current:
+                yield True
+                return
+
+
 def ensure(registry_path, path, folder, branch, log=lambda msg: None, base=None):
     """A conversation's own worktree at `path` (of `folder`'s repo, on `branch`): made and
     registered when missing, its local files synced when present. Safe to call on every open
@@ -337,8 +374,7 @@ def ensure(registry_path, path, folder, branch, log=lambda msg: None, base=None)
     (an existing one is used as it is). Returns (made, updated, differs).
     Raises NotARepo or RuntimeError as create() does."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    with open(_lock_path(path), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with _locked_path(path):
         if os.path.isdir(path):
             with locked_registry(registry_path) as registry:
                 entry = next((e for e in registry.values() if e.get("path") == path), None)
@@ -368,10 +404,11 @@ def remove(entry):
     folder = entry.get("folder") or ""
     if git(folder, "worktree", "remove", "--force", entry.get("path") or "")[0] != 0:
         return False
-    with contextlib.suppress(OSError):
-        os.unlink(_lock_path(entry.get("path") or ""))
     if entry.get("branch"):
         git(folder, "branch", "-D", entry["branch"])
+    # Last: once the lock file is gone, an open can make this worktree and branch again.
+    with contextlib.suppress(OSError):
+        os.unlink(_lock_path(entry.get("path") or ""))
     return True
 
 
@@ -441,20 +478,6 @@ def state(entry, panes=None):
     return ("ahead" if ahead else "clean"), ahead
 
 
-def _opening(path):
-    """True while ensure() holds this worktree's lock (an open is about to start a tool in it)."""
-    try:
-        with open(_lock_path(path)) as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                return True
-            fcntl.flock(lock, fcntl.LOCK_UN)
-    except OSError:
-        pass
-    return False
-
-
 def _kept(path, keep):
     """True when `path` is, or holds, one of the `keep` paths."""
     real = os.path.realpath(path)
@@ -465,50 +488,94 @@ def _kept(path, keep):
     return False
 
 
+def _old(entry, older_than):
+    """True when the entry was last opened (or made) at least `older_than` seconds ago.
+    Raises for an unreadable entry."""
+    now = time.time()
+    return now - max(float(entry.get("created") or now), float(entry.get("opened") or 0)) >= older_than
+
+
+def _same(current, entry):
+    """True when the registry's entry is still for this worktree: a key is only its folder's
+    name, so a conversation opened in another project replaces it."""
+    return isinstance(current, dict) and current.get("path") == entry.get("path")
+
+
+def _forget(registry_path, key, entry):
+    """Drop the entry of a worktree that is gone, unless it was made again since."""
+    with locked_registry(registry_path) as registry:
+        if _same(registry.get(key), entry) and not os.path.isdir(entry.get("path") or ""):
+            registry.pop(key)
+
+
+def _remove_unused(registry_path, key, entry, older_than):
+    """Remove a worktree the sweep found unused, unless that changed since: it was opened,
+    is being opened, or has new work. True when removed, False when git couldn't, None when
+    it is left alone."""
+    path = entry["path"]
+    with _locked_path(path, wait=False) as locked:
+        if not locked:
+            return None
+        # ensure() records an open under this lock, so what is read here stays true.
+        entry = load_registry(registry_path).get(key)
+        if not entry or entry.get("path") != path or not _old(entry, older_than):
+            return None
+        kind, _ = state(entry, tmux_paths())
+        if kind != "clean" and not (kind == "ahead" and (merged(path) or pr_merged(entry))):
+            return None
+        if not remove(entry):
+            return False
+    _forget(registry_path, key, entry)
+    return True
+
+
 def sweep(registry_path, older_than, log=lambda *a, **k: None, keep=()):
     """Remove old worktrees that hold nothing or whose work is merged; keep the rest, and
     always keep one that is, or holds, a path in `keep` (an open todo's conversation)."""
     keep = list(keep)
-    with locked_registry(registry_path) as registry:
-        now = time.time()
-        due = []
-        for key, entry in list(registry.items()):
+    due, unreadable = [], []
+    for key, entry in load_registry(registry_path).items():
+        try:
+            if _old(entry, older_than) and not _kept(entry.get("path") or "", keep):
+                due.append((key, entry))
+        except (AttributeError, TypeError, ValueError):
+            unreadable.append((key, entry))
+    if unreadable:
+        with locked_registry(registry_path) as registry:
+            for key, entry in unreadable:
+                if registry.get(key) == entry:
+                    registry.pop(key, None)
+    if not due:
+        return
+    panes, fetched = tmux_paths(), set()
+    for key, entry in due:
+        kind, _ = state(entry, panes)
+        if kind == "missing":
+            _forget(registry_path, key, entry)
+            continue
+        if kind == "ahead":
+            if time.time() - float(entry.get("merged_checked") or 0) < MERGED_RECHECK:
+                continue
+            folder = entry.get("folder") or ""
+            if folder not in fetched:
+                fetched.add(folder)
+                if git(folder, "remote", "get-url", "origin")[0] == 0:
+                    git(folder, "fetch", "--quiet", "origin", timeout=FETCH_TIMEOUT)
+            with locked_registry(registry_path) as registry:
+                if _same(registry.get(key), entry):
+                    registry[key]["merged_checked"] = time.time()
+            if not merged(entry["path"]) and not pr_merged(entry):
+                continue
+            kind = "merged"
+        if kind in ("clean", "merged"):
             try:
-                old = now - max(float(entry.get("created") or now), float(entry.get("opened") or 0)) >= older_than
-            except (AttributeError, TypeError, ValueError):
-                registry.pop(key)
-                continue
-            if old and not _kept(entry.get("path") or "", keep):
-                due.append(key)
-        if not due:
-            return
-        panes, fetched = tmux_paths(), set()
-        for key in due:
-            entry = registry[key]
-            if _opening(entry.get("path") or ""):
-                continue
-            kind, _ = state(entry, panes)
-            if kind == "missing":
-                registry.pop(key)
-                continue
-            if kind == "ahead":
-                if now - float(entry.get("merged_checked") or 0) < MERGED_RECHECK:
-                    continue
-                folder = entry.get("folder") or ""
-                if folder not in fetched:
-                    fetched.add(folder)
-                    if git(folder, "remote", "get-url", "origin")[0] == 0:
-                        git(folder, "fetch", "--quiet", "origin", timeout=FETCH_TIMEOUT)
-                entry["merged_checked"] = now
-                if not merged(entry["path"]) and not pr_merged(entry):
-                    continue
-                kind = "merged"
-            if kind in ("clean", "merged"):
-                if remove(entry):
-                    registry.pop(key)
-                    log("cleaned", run=key, reason=kind)
-                else:
-                    log("clean_failed", run=key)
+                removed = _remove_unused(registry_path, key, entry, older_than)
+            except OSError:  # e.g. its lock can't be opened: go on with the others
+                removed = False
+            if removed:
+                log("cleaned", run=key, reason=kind)
+            elif removed is False:
+                log("clean_failed", run=key)
 
 
 # --- Pull / merge requests -------------------------------------------------------------
