@@ -103,7 +103,13 @@ struct ChatDraftEditor: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PhotoPasteTextView, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: min(180, max(38, size.height)))
+        return CGSize(width: width, height: Self.height(content: size.height, available: proposal.height))
+    }
+
+    /// Grows with the text up to a limit, but never past the space there is: with the keyboard
+    /// up, a taller field would push the send button behind it. Longer text scrolls inside.
+    static func height(content: CGFloat, available: CGFloat?) -> CGFloat {
+        max(38, min(content, 180, available ?? .infinity))
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {

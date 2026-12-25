@@ -123,9 +123,11 @@ struct PhoneConversationView<TerminalContent: View>: View {
         }
         #if DEBUG
         .task {
-            // Screenshots: `-uiDemoCompose` focuses the message field, so the keyboard layout shows.
+            // Screenshots: `-uiDemoCompose` focuses the message field, so the keyboard layout shows
+            // (`-uiDemoDraft <text>` fills it).
             guard DemoFixtures.isEnabled, ProcessInfo.processInfo.arguments.contains("-uiDemoCompose") else { return }
             try? await Task.sleep(for: .seconds(3))
+            if let text = DemoFixtures.value(after: "-uiDemoDraft") { draft = text }
             composing = true
         }
         .task {
