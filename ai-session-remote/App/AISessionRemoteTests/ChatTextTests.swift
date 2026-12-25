@@ -16,6 +16,15 @@ final class ChatTextTests: XCTestCase {
         XCTAssertEqual(view.text, "before   pasted\n\n    code  \n after")
     }
 
+    func testDraftFieldNeverOutgrowsTheSpaceItIsOffered() {
+        XCTAssertEqual(ChatDraftEditor.height(content: 20, available: 300), 38)
+        XCTAssertEqual(ChatDraftEditor.height(content: 90, available: 300), 90)
+        XCTAssertEqual(ChatDraftEditor.height(content: 900, available: 300), 180)
+        XCTAssertEqual(ChatDraftEditor.height(content: 900, available: 110), 110)
+        XCTAssertEqual(ChatDraftEditor.height(content: 900, available: 0), 38)
+        XCTAssertEqual(ChatDraftEditor.height(content: 900, available: nil), 180)
+    }
+
     func testStyledTextHasNoMarkdownMarkers() {
         let styled = ChatStyledText.make("# Title\n**bold** `x`\n- item")
         XCTAssertEqual(String(styled.characters), "Title\nbold x\n• item")
