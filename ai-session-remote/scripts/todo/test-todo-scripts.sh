@@ -5560,6 +5560,7 @@ ai = sys.argv[2]
 assert p["Label"] == "com.ai-remote.todo-runner", p
 assert p["ProgramArguments"] == [ai + "/bin/ai-todo-runner", "tick"], p
 assert p["StartInterval"] == 60 and p["RunAtLoad"] is True, p
+assert p["ProcessType"] == "Standard", p  # Background makes its git 10 times slower
 assert p["StandardOutPath"] == p["StandardErrorPath"] == ai + "/runner-state/launchd.log", p
 PY
 fi
