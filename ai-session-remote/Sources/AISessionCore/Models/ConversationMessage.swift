@@ -89,8 +89,15 @@ public struct ConversationMessage: Decodable, Identifiable, Equatable, Sendable 
 
     /// Claude writes fractional seconds; Codex may not.
     static func parseTime(_ string: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: string) ?? ISO8601DateFormatter().date(from: string)
+        fractionalTime.date(from: string) ?? plainTime.date(from: string)
     }
+
+    // Shared: making one costs several times more than parsing with it, and a transcript has
+    // thousands of entries. ISO8601DateFormatter is thread-safe.
+    private static let plainTime = ISO8601DateFormatter()
+    private static let fractionalTime: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 }

@@ -63,6 +63,8 @@ struct ConversationFrame: View {
     @State private var shellOpened = false
     #endif
     @State private var clipboardSessionID: String?
+    /// The transcript the clipboard code came from, so a status change reads only what is new.
+    @State private var clipboardMessages: [ConversationMessage] = []
     /// This todo's usage (own + sub-agents), shown at the right of the limits strip.
     @State private var todoUsage: UsageSummary?
     @State private var copied = TransientValue<Bool>(for: .toast)
@@ -549,10 +551,14 @@ struct ConversationFrame: View {
                     if clipboardSessionID != identity {
                         terminal.setClipboardCode([])
                         clipboardSessionID = identity
+                        clipboardMessages = []
                     }
                     do {
-                        let messages = try await store.conversationMessages(of: conversation, config: open.config)
+                        let messages = try await store.conversationMessages(
+                            of: conversation, config: open.config, previous: clipboardMessages
+                        )
                         guard !Task.isCancelled else { return }
+                        clipboardMessages = messages
                         terminal.setClipboardCode(CommandClipboard.candidates(in: messages.map(\.text)))
                     } catch {
                         // Selection remains usable when the transcript helper is unavailable.
