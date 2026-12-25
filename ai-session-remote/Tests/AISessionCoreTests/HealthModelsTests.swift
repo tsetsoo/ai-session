@@ -78,6 +78,20 @@ final class HealthModelsTests: XCTestCase {
         XCTAssertEqual(empty.outdatedRunning, [])
     }
 
+    func testAHiddenTmuxIsAProblemThatSaysHowToCloseIt() throws {
+        let one = try decode("""
+        {"doctor_version": 4, "hidden_tmux": [{"pid": 4242, "terminals": 47, "conversations": 41}]}
+        """)
+        XCTAssertEqual(one.problems.map(\.kind), [.hiddenTmux])
+        XCTAssertEqual(one.problems.first?.text, "A tmux server this app can't reach is still running, with 47 terminals (41 conversations). They use memory but aren't listed here. If you don't need them, run “kill 4242” on the computer to close them all.")
+        let small = try decode("""
+        {"doctor_version": 4, "hidden_tmux": [{"pid": 7, "terminals": 1, "conversations": 0}]}
+        """)
+        XCTAssertTrue(small.problems.first?.text.contains("with 1 terminal. They") == true)
+        XCTAssertEqual(try decode("{\"doctor_version\": 4, \"hidden_tmux\": []}").problems, [])
+        XCTAssertEqual(try decode("{\"doctor_version\": 4, \"hidden_tmux\": null}").problems, [])
+    }
+
     func testDurations() {
         XCTAssertEqual(HostHealth.duration(45), "45 s")
         XCTAssertEqual(HostHealth.duration(600), "10 min")

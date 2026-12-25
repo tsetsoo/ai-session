@@ -3,6 +3,9 @@
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
+import subprocess
 import tempfile
 import threading
 import time
@@ -153,6 +156,85 @@ class RunningTests(unittest.TestCase):
         with patch.dict(os.environ, {"AI_TODO_LSOF": str(fake)}), patch("os.path.isdir", lambda p: False if p == "/proc/self" else os.path.isdir(p)):
             self.assertEqual(doctor.executables([10, 11]), {10: "/a/claude", 11: "/b/codex"})
         self.assertEqual(doctor.executables([]), {})
+
+
+class HiddenTmuxTests(unittest.TestCase):
+    """A tmux server that lost its socket to a newer one keeps running, out of reach."""
+    def setUp(self):
+        # test-todo-scripts.sh names its own socket; these tables use the default one.
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("AI_TODO_TMUX_SOCKET", None)
+
+    CLAUDE = [HOME + "/.local/bin/claude", "--resume", "sess-1"]
+
+    def hidden(self, table, reachable, owned=lambda pid: True):
+        with patch.object(doctor, "owned", owned):
+            return doctor.hidden_tmux_report(table, reachable)
+
+    def test_a_server_that_does_not_answer_is_reported_with_its_conversations(self):
+        table = {
+            10: (1, ["tmux", "new-session", "-d", "-s", "ai/claude/todo-1"]),
+            11: (10, self.CLAUDE), 12: (10, ["-zsh"]), 13: (12, self.CLAUDE), 14: (10, ["-zsh"]),
+            20: (1, ["/opt/homebrew/bin/tmux", "-u", "new-session", "-A", "-s", "x"]),
+            21: (20, self.CLAUDE),
+        }
+        self.assertEqual(self.hidden(table, 20), [{"pid": 10, "terminals": 3, "conversations": 2}])
+        self.assertEqual(self.hidden(table, 0), [{"pid": 10, "terminals": 3, "conversations": 2},
+                                                 {"pid": 20, "terminals": 1, "conversations": 1}],
+                         "nothing answers on the socket, but both still run")
+
+    def test_clients_other_sockets_and_other_users_are_not_hidden_servers(self):
+        table = {
+            20: (1, ["tmux", "new-session"]), 21: (20, ["-zsh"]),
+            30: (1, ["tmux", "-u", "attach-session", "-t", "=x"]),
+            40: (1, ["tmux", "-L", "work", "new-session"]), 41: (40, ["-zsh"]),
+            50: (1, ["tmux", "-f", "/dev/null", "-Lwork", "new-session"]), 51: (50, ["-zsh"]),
+            60: (1, ["tmux", "-S", "/tmp/s", "new-session"]), 61: (60, ["-zsh"]),
+            70: (1, ["tmux", "new-session"]), 71: (70, ["-zsh"]),
+        }
+        self.assertEqual(self.hidden(table, 20, owned=lambda pid: pid != 70), [])
+
+    def test_unknown_when_tmux_or_ps_cannot_be_asked(self):
+        self.assertIsNone(self.hidden({10: (1, ["tmux"]), 11: (10, ["-zsh"])}, None))
+        self.assertIsNone(self.hidden({}, 20))
+
+    def test_a_busy_server_that_answers_the_second_time_is_not_hidden(self):
+        table = {10: (1, ["tmux", "new-session"]), 11: (10, ["-zsh"])}
+        with patch.object(doctor, "owned", lambda pid: True), patch.object(doctor.time, "sleep"), \
+                patch.object(doctor, "reachable_tmux", side_effect=[0, 10]):
+            self.assertEqual(doctor.hidden_tmux_report(table), [])
+
+    @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
+    def test_a_real_server_whose_socket_was_taken_over(self):
+        name = "aitodo-hidden-%d" % os.getpid()
+        tmux = ["tmux", "-L", name, "-f", "/dev/null"]
+
+        def start():
+            subprocess.run(tmux + ["new-session", "-d", "--", "sleep", "60"], check=True)
+            shown = subprocess.run(tmux + ["display-message", "-p", "#{pid} #{socket_path}"],
+                                   check=True, capture_output=True, text=True).stdout.split()
+            self.addCleanup(self.stop, int(shown[0]), Path(shown[1]))
+            return int(shown[0]), Path(shown[1])
+
+        with patch.dict(os.environ, {"AI_TODO_TMUX_SOCKET": name}):
+            old, socket = start()
+            self.assertEqual(doctor.hidden_tmux_report(doctor.processes()), [])
+            socket.unlink()
+            hidden = [{"pid": old, "terminals": 1, "conversations": 0}]
+            self.assertEqual(doctor.hidden_tmux_report(doctor.processes()), hidden)
+            new, _ = start()
+            self.assertNotEqual(new, old)
+            self.assertEqual(doctor.hidden_tmux_report(doctor.processes()), hidden)
+
+    @staticmethod
+    def stop(pid, socket):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        socket.unlink(missing_ok=True)
 
 
 class DeliveryAndHelperTests(unittest.TestCase):
