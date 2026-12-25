@@ -60,16 +60,11 @@ def cmd_sync(args):
     if len(args) != 1:
         return usage()
     target = os.path.realpath(os.path.expanduser(args[0]))
-    updated = differs = None
-    with workspace.locked_registry(REGISTRY) as registry:
-        for entry in registry.values():
-            root = os.path.realpath(entry.get("path") or "")
-            if target == root or target.startswith(root + "/"):
-                updated, differs = workspace.sync(entry)
-                break
-    if updated is None:
+    synced = workspace.sync_registered(REGISTRY, target)
+    if synced is None:
         print("ai-todo-workspace: %s is not a registered worktree" % tilde(target), file=sys.stderr)
         return 65
+    updated, differs = synced
     for rel in updated:
         print("updated %s" % rel)
     for rel in differs:
