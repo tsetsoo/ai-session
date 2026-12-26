@@ -284,15 +284,13 @@ enum MacAppUpdater {
 
     @MainActor
     private static func updateIfIdle(model: AppModel) async throws {
-        guard automaticUpdatesService.status == .enabled, reasonToWait(model: model) == nil else { return }
+        guard automaticUpdatesService.status == .enabled,
+              RestartSafety.secondsSinceInput >= idleLimit, canRestart(model: model) else { return }
         guard let update = try await Task.detached(operation: { try await prepare(skipRejected: true) }).value else { return }
         var handedOff = false
         defer { if !handedOff { update.remove() } }
         // The download takes a while, and after sleep the first check can come before the first key press.
-        if let reason = reasonToWait(model: model) {
-            log.info("Update \(update.revision, privacy: .public) waits: \(reason, privacy: .public)")
-            return
-        }
+        guard canRestart(model: model) else { return }
         let pid = ProcessInfo.processInfo.processIdentifier
         try startInstaller(update: update, waitingFor: pid, inBackground: !NSApp.isActive)
         handedOff = true
@@ -301,10 +299,11 @@ enum MacAppUpdater {
     }
 
     @MainActor
-    private static func reasonToWait(model: AppModel) -> String? {
+    private static func canRestart(model: AppModel) -> Bool {
         // The job form keeps its draft while another list is on screen.
-        if model.jobDraftIsDirty { return "a job form has changes" }
-        return RestartSafety.reasonToWait(idleFor: idleLimit)
+        let reason = model.jobDraftIsDirty ? "a job form has changes" : RestartSafety.reasonToWait(idleFor: idleLimit)
+        if let reason { log.notice("Updating while open waits: \(reason, privacy: .public)") }
+        return reason == nil
     }
 
     @MainActor

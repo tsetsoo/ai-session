@@ -8,10 +8,10 @@ import AppKit
 enum RestartSafety {
     /// Why not to restart now, for the log; nil when it is safe.
     static func reasonToWait(idleFor needed: TimeInterval, idle: TimeInterval = secondsSinceInput,
-                             windows: [NSWindow] = NSApp.windows) -> String? {
+                             windows: [NSWindow]? = nil) -> String? {
         if idle < needed { return "the Mac is in use" }
         if NSApp.modalWindow != nil { return "a dialog is open" }
-        let open = windows.filter { $0.isVisible || $0.isMiniaturized }
+        let open = (windows ?? NSApp.windows).filter { $0.isVisible || $0.isMiniaturized }
         if open.contains(where: { $0.attachedSheet != nil }) { return "a sheet is open" }
         // Only the main window comes back where it was.
         if open.filter({ $0.canBecomeMain }).count > 1 { return "another window is open" }
