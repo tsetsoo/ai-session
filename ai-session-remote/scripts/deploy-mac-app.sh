@@ -53,6 +53,9 @@ can_deploy() {
   [[ "$installed" =~ ^[0-9a-f]{40}$ ]] && git -C "$root" merge-base --is-ancestor "$installed" "$revision"
 }
 
+# None is fine: an app that was closed stays closed.
+one_copy() { [[ "$1" == *" copies=0" || "$1" == *" copies=1" ]]; }
+
 deploy_remote() {
   local host="$1" installed transfer result=0
   if installed="$(ssh "${ssh_options[@]}" "$host" '/bin/bash -s -- --revision' < "$updater" 2>"$scratch/ssh-error")"; then
@@ -98,6 +101,7 @@ if report="$("$updater" --status)"; then
   if [[ "$report" != "installed=$revision "* && ${#failed[@]} == 0 ]]; then
     failed+=("this Mac (installed revision mismatch)")
   fi
+  one_copy "$report" || failed+=("this Mac (more than one copy running)")
 else
   failed+=("this Mac (status unavailable)")
 fi
@@ -109,6 +113,7 @@ for host in "$@"; do
       if [[ "$report" != "installed=$revision "* ]]; then
         failed+=("$host (installed revision mismatch)")
       fi
+      one_copy "$report" || failed+=("$host (more than one copy running)")
     else
       failed+=("$host (status unavailable)")
     fi
