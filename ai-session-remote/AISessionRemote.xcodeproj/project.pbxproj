@@ -331,6 +331,7 @@
 		CD254D133535CD2EF96FB91D /* ConversationSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 624E206917FBF40B8104F71E /* ConversationSwitcher.swift */; };
 		CDA36CBB835172B66D65AC76 /* attention-review-neon-noir.caf in Resources */ = {isa = PBXBuildFile; fileRef = 74C9F9D8A0BDCD9066145BA2 /* attention-review-neon-noir.caf */; };
 		CE4FB9B633322B8B1FC642DB /* TerminalOutputCoalescerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A96BCB7E12B43FC54FCD91FC /* TerminalOutputCoalescerTests.swift */; };
+		CE8153C9E36F4B73C3AE0841 /* SingleInstance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD8B63DDEC7FBAB0C4422B2E /* SingleInstance.swift */; };
 		CFD18D03B7D1E72E33BA3FA9 /* AutomationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36B95D7FBA2EEED30682234D /* AutomationModels.swift */; };
 		D1EE96CBA8B1A4D048029D58 /* ChatComposerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248E715C9A2534AD65E87489 /* ChatComposerTests.swift */; };
 		D2B4AEFDB32E17CEA54E69EB /* AttentionPulse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1440BCE60F1ED30FE6CD90C8 /* AttentionPulse.swift */; };
@@ -390,6 +391,7 @@
 		F20B4E30CA2C51E9A3F6C76A /* MacCompatibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = 244B79FA4458DBBC91C4A9BA /* MacCompatibility.swift */; };
 		F2E7CD434C69783BD0D1B0EF /* TransientValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F7E9EA050869E8EB945D576 /* TransientValue.swift */; };
 		F30EFD6029FB33BB5973773B /* InlineTodoAdd.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D77F4B71B24E6F3E37B3E21 /* InlineTodoAdd.swift */; };
+		F310D5A82B3FD057888A272A /* SingleInstance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD8B63DDEC7FBAB0C4422B2E /* SingleInstance.swift */; };
 		F3946147933D7BCEEED6F7EA /* ConversationLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D327A6203F795192D55393F /* ConversationLoaderTests.swift */; };
 		F3A22A2B4D3FE60B89136B56 /* TodoHubStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ABB2CBA22446496FCC5434A /* TodoHubStore.swift */; };
 		F3B7F99B8879AB08A49CA9D1 /* PullRequestChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5C9EFB333C1A480C8E4E77A /* PullRequestChip.swift */; };
@@ -596,6 +598,7 @@
 		AB63BB7D6D55C6F90946359A /* ReviewSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewSessionTests.swift; sourceTree = "<group>"; };
 		AC1B02295F04DE55821A1C7F /* HostsListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostsListView.swift; sourceTree = "<group>"; };
 		AD2D3EDC2A7192C29482DF0C /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
+		AD8B63DDEC7FBAB0C4422B2E /* SingleInstance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleInstance.swift; sourceTree = "<group>"; };
 		AE1413C37D001C7F1155CEB0 /* MacShellTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacShellTests.swift; sourceTree = "<group>"; };
 		AF89B193750522EEAD51834C /* DuplicateInMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuplicateInMenu.swift; sourceTree = "<group>"; };
 		B0318083FCE727F91B9342F3 /* TodoHoldDropTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoHoldDropTests.swift; sourceTree = "<group>"; };
@@ -973,6 +976,7 @@
 				A438AC37F1B7B36405D468FC /* ReviewStore.swift */,
 				20CA60F5B23C77847B5A9639 /* SessionServiceFactory.swift */,
 				723A156714397550BA2826C4 /* ShellWorkspace.swift */,
+				AD8B63DDEC7FBAB0C4422B2E /* SingleInstance.swift */,
 				EFD416B363C6DF870E5B627B /* SpeechAnalyzerSession.swift */,
 				18F3BE4EBA6E99E52AEE6296 /* TodoHubDemo.swift */,
 				12419581E8EABDDBD2C33D6A /* TodoHubSettings.swift */,
@@ -1570,6 +1574,7 @@
 				65C0A2A9CE36C21502A5B5EF /* ShellWorkspace.swift in Sources */,
 				46D9BAF045E1DB923CD0174A /* SidebarModel.swift in Sources */,
 				5A2187D1A8AB711812A7976B /* SidebarView.swift in Sources */,
+				F310D5A82B3FD057888A272A /* SingleInstance.swift in Sources */,
 				86CF63952FDCD7C4522F6EA2 /* Skin.swift in Sources */,
 				C2F34F98774513DDBFAAA379 /* SkinIcon.swift in Sources */,
 				7F1018A9C80C48370E340530 /* SkinModifiers.swift in Sources */,
@@ -1735,6 +1740,7 @@
 				7826C355E11CB6E56D7DDA77 /* ShellWorkspace.swift in Sources */,
 				EF99E3E1BD354E591326BD49 /* SidebarModel.swift in Sources */,
 				211FB7AE45A3D3197F1AA0BF /* SidebarView.swift in Sources */,
+				CE8153C9E36F4B73C3AE0841 /* SingleInstance.swift in Sources */,
 				1CFA35213BF03931DD880EED /* Skin.swift in Sources */,
 				1ABD019614D364AE01C0DBCA /* SkinIcon.swift in Sources */,
 				27558F0AEA4047702B47BEB8 /* SkinModifiers.swift in Sources */,
