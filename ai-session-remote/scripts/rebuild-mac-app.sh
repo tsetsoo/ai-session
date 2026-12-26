@@ -57,9 +57,19 @@ if [[ ! "$signature" =~ flags=[^[:space:]]*runtime ]]; then
   exit 1
 fi
 
-osascript -e 'quit app "AI Session Remote"' >/dev/null 2>&1 || true
+# The lock the app's own updater takes (MacAppUpdate.swift), so the two never swap at once.
+SUPPORT="${HOME}/Library/Application Support/AI Session Remote Updater"
+mkdir -p "$SUPPORT"
+if ! /usr/bin/shlock -f "$SUPPORT/update.lock" -p $$; then
+  echo "Another update of AI Session Remote is in progress. Run this again when it finishes." >&2
+  exit 1
+fi
+trap 'rm -f "$SUPPORT/update.lock"' EXIT
+
+# Ask again each time round: one quit reaches one copy, and there may be several.
 for _ in $(seq 1 30); do
   pgrep -f "$PROCESS" >/dev/null || break
+  osascript -e 'quit app "AI Session Remote"' >/dev/null 2>&1 || true
   sleep 0.5
 done
 if pgrep -f "$PROCESS" >/dev/null; then
@@ -76,4 +86,13 @@ printf '%s\n' "$here" >"$STAMP"
 # A clean environment: the app passes its own to the conversations it starts, so launched
 # from inside a conversation it carried that conversation's PATH on to the next ones.
 env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" PATH=/usr/bin:/bin:/usr/sbin:/sbin open "$DEST"
+for _ in $(seq 1 20); do
+  copies="$({ pgrep -f "$PROCESS" || true; } | wc -l | tr -d ' ')"
+  [[ "$copies" == 1 ]] && break
+  sleep 0.5
+done
+if [[ "$copies" != 1 ]]; then
+  echo "installed, but ${copies} copies of AI Session Remote are running instead of 1." >&2
+  exit 1
+fi
 echo "$DEST"

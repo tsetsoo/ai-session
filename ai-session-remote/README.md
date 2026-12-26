@@ -113,6 +113,11 @@ that it finished launching. If the new app crashes during startup or fails to
 confirm, the updater restores the previous build. Manual and background updates
 both use the installation in `~/Applications`.
 
+Only one installed copy runs at a time. When the installed app starts, it quits any
+older installed copy, so after an update the new build is the one left. Development
+and test builds are not affected. `rebuild-mac-app.sh` and `deploy-mac-app.sh` report
+an error if more than one copy is running when they finish.
+
 Choose **AI Session Remote → Automatic Updates… → Turn On** once per Mac to
 enable background checks. If macOS asks for approval, allow AI Session Remote
 under Login Items in System Settings. The built-in updater checks at login

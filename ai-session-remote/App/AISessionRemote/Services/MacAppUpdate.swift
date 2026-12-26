@@ -404,6 +404,17 @@ enum MacAppUpdater {
         NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification,
                                                object: nil, queue: .main) { _ in
             recordLaunch()
+            guard isInstalledCopy else { return }
+            Task.detached { await SingleInstance.quitOlderCopies(bundleID: bundleID, isInstalled: isInstalledLocation) }
+        }
+    }
+
+    /// Where the installed app runs from. A copy still running after an update may have been
+    /// moved aside, to `support` or a staging folder in `applications`.
+    private static func isInstalledLocation(_ bundle: URL) -> Bool {
+        let path = bundle.resolvingSymlinksInPath().path
+        return [applications, support, URL(fileURLWithPath: "/Applications")].contains {
+            path.hasPrefix($0.resolvingSymlinksInPath().path + "/")
         }
     }
 

@@ -38,11 +38,11 @@ status() {
         if (command == binary || index(command, binary " ") == 1) {
           arguments = substr(command, length(binary) + 2)
           if (arguments ~ /^--(background-app-update|install-app-update|install-fleet-app-update)( |$)/) next
-          found = 1
+          found++
           if ($1 == pid && length(revision) == 40 && revision !~ /[^0-9a-f]/) matched = 1
         }
       }
-      END { print matched ? revision : (found ? "unknown" : "stopped") }
+      END { print (matched ? revision : (found ? "unknown" : "stopped")) " copies=" found + 0 }
     ')"
   printf 'installed=%s running=%s\n' "${installed:-unknown}" "$running"
 }
