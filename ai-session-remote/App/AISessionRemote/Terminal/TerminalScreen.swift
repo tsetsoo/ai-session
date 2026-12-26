@@ -542,7 +542,10 @@ final class TerminalCoordinator: TerminalViewDelegate {
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         // A frame kept mounted behind the one on screen can be given a useless size. Applying
         // it would resize that tmux session. The real size is sent again when it is shown.
-        guard isShown else { return }
+        guard isShown else {
+            resizeDebouncer.noteUnsentSize(cols: newCols, rows: newRows)
+            return
+        }
         resizeDebouncer.sizeChanged(cols: newCols, rows: newRows) { [weak self] cols, rows in
             guard let self, self.isShown else { return }
             self.session?.resize(cols: cols, rows: rows)

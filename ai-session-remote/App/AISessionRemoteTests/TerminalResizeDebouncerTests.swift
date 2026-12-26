@@ -81,29 +81,53 @@ final class TerminalResizeDebouncerTests: XCTestCase {
         XCTAssertEqual(rowsSent, [26, 27])
     }
 
-    func testLiveUpdateReturningToSentSizeCancelsPending() {
-        let scheduler = ManualScheduler()
-        let debouncer = TerminalResizeDebouncer(scheduler: scheduler.asScheduler, liveUpdates: true)
-        var sent = false
-        debouncer.noteSentSize(cols: 80, rows: 24)
-        debouncer.sizeChanged(cols: 80, rows: 30) { _, _ in sent = true }
-        debouncer.sizeChanged(cols: 80, rows: 24) { _, _ in sent = true }
-        scheduler.fireAll()
-        XCTAssertFalse(sent)
+    /// The grid shrank and regrew before tmux heard about it. tmux has to repaint, and a PTY
+    /// set to the size it already has raises no SIGWINCH, so a different size goes first.
+    func testReturningToTheSentSizeMakesTmuxRepaint() {
+        for live in [true, false] {
+            let scheduler = ManualScheduler()
+            let debouncer = TerminalResizeDebouncer(scheduler: scheduler.asScheduler, liveUpdates: live)
+            var sent: [[Int]] = []
+            debouncer.noteSentSize(cols: 80, rows: 24)
+
+            debouncer.sizeChanged(cols: 80, rows: 10) { sent.append([$0, $1]) }
+            debouncer.sizeChanged(cols: 80, rows: 24) { sent.append([$0, $1]) }
+            scheduler.fireAll()
+            XCTAssertEqual(sent, [[80, 23], [80, 24]], "live: \(live)")
+            XCTAssertEqual(debouncer.lastSentSize?.rows, 24)
+
+            // Repainted once; the same size again is a no-op.
+            debouncer.sizeChanged(cols: 80, rows: 24) { sent.append([$0, $1]) }
+            scheduler.fireAll()
+            XCTAssertEqual(sent.count, 2, "live: \(live)")
+        }
     }
 
-    func testReturningToLastSentSizeCancelsPendingResize() {
+    func testSizeTakenWhileHiddenRepaintsOnReturn() {
         let scheduler = ManualScheduler()
         let debouncer = TerminalResizeDebouncer(scheduler: scheduler.asScheduler)
+        var sent: [[Int]] = []
         debouncer.noteSentSize(cols: 80, rows: 24)
-        var sent = false
 
-        debouncer.sizeChanged(cols: 80, rows: 30) { _, _ in sent = true }
-        debouncer.sizeChanged(cols: 80, rows: 24) { _, _ in sent = true }
+        debouncer.noteUnsentSize(cols: 2, rows: 1)
+        debouncer.sizeChanged(cols: 80, rows: 24) { sent.append([$0, $1]) }
         scheduler.fireAll()
+        XCTAssertEqual(sent, [[80, 23], [80, 24]])
+    }
 
-        XCTAssertFalse(sent)
-        XCTAssertEqual(debouncer.lastSentSize?.rows, 24)
+    func testResizeCancelledByHidingRepaintsOnReturn() {
+        let scheduler = ManualScheduler()
+        let debouncer = TerminalResizeDebouncer(scheduler: scheduler.asScheduler, liveUpdates: true)
+        var sent: [[Int]] = []
+        debouncer.noteSentSize(cols: 80, rows: 24)
+
+        debouncer.sizeChanged(cols: 80, rows: 10) { sent.append([$0, $1]) }
+        debouncer.cancelPending()
+        scheduler.fireAll()
+        XCTAssertTrue(sent.isEmpty)
+        debouncer.sizeChanged(cols: 80, rows: 24) { sent.append([$0, $1]) }
+        scheduler.fireAll()
+        XCTAssertEqual(sent, [[80, 23], [80, 24]])
     }
 
     func testSizeChangedAfterSettlingOnANewSizeIsNotSkipped() {
