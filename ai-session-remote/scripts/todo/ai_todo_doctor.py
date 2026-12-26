@@ -12,6 +12,7 @@ symlink it was started through (~/.local/bin/claude, …/current/bin/codex), so 
 version comes from the process's executable (/proc/PID/exe, or the first `txt` of lsof),
 which still names the version folder after an update deleted it.
 """
+import getopt
 import hashlib
 import json
 import os
@@ -362,16 +363,21 @@ def session_of(tool, argv):
     return None
 
 
-def panes():
-    """{tmux session name: [pane pids]}, or None when tmux can't be asked."""
+def tmux_command():
+    """argv that asks the tmux server the app uses, or None when tmux isn't installed."""
     tmux = next((c for c in [shutil.which("tmux"), "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux",
                              "/home/linuxbrew/.linuxbrew/bin/tmux"] if c and os.path.isfile(c)), None)
-    if not tmux:
-        return None
     socket_name = os.environ.get("AI_TODO_TMUX_SOCKET")
+    return [tmux] + (["-L", socket_name] if socket_name else []) if tmux else None
+
+
+def panes():
+    """{tmux session name: [pane pids]}, or None when tmux can't be asked."""
+    command = tmux_command()
+    if not command:
+        return None
     try:
-        listed = subprocess.run([tmux] + (["-L", socket_name] if socket_name else [])
-                                + ["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"],
+        listed = subprocess.run(command + ["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"],
                                 capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -441,6 +447,78 @@ def running_report(installed, table=ASK, sessions=ASK, exes=ASK):
     return found
 
 
+def reachable_tmux():
+    """The pid of the tmux server that answers on the app's socket, 0 when none does, or
+    None when tmux can't be asked."""
+    command = tmux_command()
+    if not command:
+        return None
+    try:
+        asked = subprocess.run(command + ["list-sessions", "-F", "#{pid}"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if asked.returncode:
+        return 0 if "no server running" in asked.stderr or "error connecting" in asked.stderr else None
+    pid = asked.stdout.partition("\n")[0].strip()
+    return int(pid) if pid.isdigit() else None
+
+
+def tmux_socket_of(argv):
+    """The socket name a tmux argv uses ("default" without -L), or None: not tmux, or -S (a path)."""
+    if not argv or os.path.basename(argv[0]) != "tmux":
+        return None
+    try:
+        options, _ = getopt.getopt(argv[1:], "2CDhlNuVvc:f:L:S:T:")
+    except getopt.GetoptError:
+        return None
+    names = dict(options)
+    return None if "-S" in names else names.get("-L", "default")
+
+
+def owned(pid):
+    """Whether this user may signal `pid`: another user's tmux isn't ours to report."""
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def hidden_tmux_report(table, reachable=ASK):
+    """tmux servers still running terminals that nothing can attach to: [{"pid", "terminals",
+    "conversations"}], or None when unknown. When a server's socket is deleted or taken over by
+    a newer server, it keeps its agents and their memory, but no list shows them (2026-12-26:
+    47 terminals for 5 days). Servers on another socket (-L, -S) are someone's choice, not hidden."""
+    if not table:
+        return None
+    socket_name = os.environ.get("AI_TODO_TMUX_SOCKET") or "default"
+    children = {}
+    for pid, (ppid, _) in table.items():
+        children.setdefault(ppid, []).append(pid)
+    # A server's terminals are its children; an attached client has none.
+    servers = [pid for pid, (_, argv) in sorted(table.items())
+               if pid in children and tmux_socket_of(argv) == socket_name and owned(pid)]
+    if reachable is ASK:
+        reachable = reachable_tmux()
+        if reachable == 0 and servers:
+            time.sleep(1)  # a busy server can refuse a connection; ask again before calling it hidden
+            reachable = reachable_tmux()
+    if reachable is None:
+        return None
+
+    def runs_agent(root):
+        stack = [root]
+        while stack:
+            pid = stack.pop()
+            if tool_of(table[pid][1]):
+                return True
+            stack.extend(children.get(pid, []))
+        return False
+
+    return [{"pid": pid, "terminals": len(children[pid]), "conversations": sum(map(runs_agent, children[pid]))}
+            for pid in servers if pid != reachable]
+
+
 def doctor():
     """Everything above plus the status service checks `ai-todo-status doctor` always had."""
     now = time.time_ns()
@@ -485,7 +563,9 @@ def doctor():
     # Kept for older readers: every record still marked pending, whatever the reason.
     result["pending"] = deliveries["in_flight"] + deliveries["unlinked"] + deliveries["failing"]
     result["helpers"] = helpers_report()
-    result["running"] = running_report({tool: value.get("version") for tool, value in tools.items()})
+    table = processes()
+    result["running"] = running_report({tool: value.get("version") for tool, value in tools.items()}, table)
+    result["hidden_tmux"] = hidden_tmux_report(table)
     return result
 
 

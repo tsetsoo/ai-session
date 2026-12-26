@@ -22,6 +22,8 @@ public struct HostHealth: Decodable, Equatable, Sendable {
     public var helpers: Helpers?
     /// nil: tmux couldn't be asked.
     public var running: [Running]?
+    /// tmux servers the app can't reach; nil when unknown or from an older script.
+    public var hiddenTmux: [HiddenTmux]?
 
     public struct ClaudeService: Decodable, Equatable, Sendable {
         public var fresh: Bool?
@@ -102,6 +104,14 @@ public struct HostHealth: Decodable, Equatable, Sendable {
         public var id: String { tmux }
     }
 
+    /// A tmux server that lost its socket: its terminals still run, but nothing can list or
+    /// attach to them.
+    public struct HiddenTmux: Decodable, Equatable, Sendable {
+        public var pid: Int
+        public var terminals: Int
+        public var conversations: Int
+    }
+
     /// The doctor's JSON as `ai-todo-status doctor` prints it.
     public static func decode(_ data: Data) throws -> HostHealth {
         try TodoHubClient.makeDecoder().decode(HostHealth.self, from: data)
@@ -147,6 +157,11 @@ public struct HostHealth: Decodable, Equatable, Sendable {
             let age = deliveries?.oldestFailingS.map { " (oldest \(HostHealth.duration($0)))" } ?? ""
             found.append(.init(kind: .deliveries, text: "\(failing) status update\(failing == 1 ? " hasn't" : "s haven't") reached the hub\(age)."))
         }
+        for server in hiddenTmux ?? [] {
+            let terminals = "\(server.terminals) terminal\(server.terminals == 1 ? "" : "s")"
+            let conversations = server.conversations == 0 ? "" : " (\(server.conversations) conversation\(server.conversations == 1 ? "" : "s"))"
+            found.append(.init(kind: .hiddenTmux, text: "A tmux server this app can't reach is still running, with \(terminals)\(conversations). They use memory but aren't listed here. If you don't need them, run “kill \(server.pid)” on the computer to close them all."))
+        }
         let outdated = outdatedRunning.count
         if outdated > 0 {
             found.append(.init(kind: .outdated, text: "\(outdated) conversation\(outdated == 1 ? " runs" : "s run") an older version than the one installed."))
@@ -185,7 +200,7 @@ public struct HostHealth: Decodable, Equatable, Sendable {
 }
 
 public struct HealthProblem: Equatable, Sendable, Hashable {
-    public enum Kind: String, Sendable { case oldScript, loggedOut, monitor, hooks, deliveries, outdated }
+    public enum Kind: String, Sendable { case oldScript, loggedOut, monitor, hooks, deliveries, hiddenTmux, outdated }
     public var kind: Kind
     public var text: String
 }
