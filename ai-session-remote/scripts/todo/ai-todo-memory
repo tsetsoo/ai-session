@@ -70,8 +70,8 @@
 #
 # Test hooks (not for normal use):
 #   AI_TODO_CLAUDE_BIN, AI_TODO_SESSIONS_BIN, AI_TODO_HUB_CONF, AI_TODO_MEMORY_STATE_DIR,
-#   AI_TODO_NOW (epoch seconds), AI_TODO_MEMORY_CHUNK_CHARS, AI_TODO_HOSTNAME (comma-separated
-#   host names instead of asking tailscale / hostname)
+#   AI_TODO_NOW (epoch seconds), AI_TODO_MEMORY_CHUNK_CHARS, AI_TODO_MEMORY_RETRY_SECONDS,
+#   AI_TODO_HOSTNAME (comma-separated host names instead of asking tailscale / hostname)
 AI_TODO_LIB_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P) && export AI_TODO_LIB_DIR
 # Tool directories a non-interactive SSH session often lacks, ahead of the rest, each
 # directory once. Copies piled up when launches nested (a tmux session started from
@@ -195,6 +195,10 @@ class HubError(Exception):
 
 class ExtractError(Exception):
     pass
+
+
+class ClaudeFailed(ExtractError):
+    """Claude itself failed (its service, the sign-in, a limit), so trying again can help."""
 
 
 def die(message, code):
@@ -835,6 +839,34 @@ def find_claude():
     return candidates[-1] if candidates else None
 
 
+def claude_envelope(stdout):
+    """The result message of `claude -p --output-format json`; None when there is none."""
+    try:
+        envelope = json.loads(stdout)
+    except ValueError:
+        return None
+    if isinstance(envelope, list):  # some versions print every message; the result is last
+        envelope = next((m for m in reversed(envelope) if isinstance(m, dict) and m.get("type") == "result"), None)
+    return envelope if isinstance(envelope, dict) else None
+
+
+def claude_reason(envelope, stderr=""):
+    """": why" for the log, from Claude's own error message, else its last line on stderr.
+    Only an error's text: a normal result could quote the transcript. Log it with failure_text."""
+    envelope = envelope or {}
+    said = envelope.get("result") if envelope.get("is_error") else None
+    lines = [line for line in stderr.splitlines() if line.strip()]
+    parts = [str(envelope.get("api_error_status") or ""), said if isinstance(said, str) else "",
+             "" if said else (lines[-1] if lines else "")]
+    reason = one_line(" ".join(part for part in parts if part))
+    return ": " + reason if reason else ""
+
+
+def failure_text(error, redact):
+    """For the log. Redacted before it is cut: half a secret would not be recognised."""
+    return redact(str(error))[:220]
+
+
 def run_claude(model, message):
     claude = find_claude()
     if not claude:
@@ -855,16 +887,13 @@ def run_claude(model, message):
         raise ExtractError("claude timed out")
     except OSError as e:
         raise ExtractError("claude failed to start (%s)" % type(e).__name__)
+    envelope = claude_envelope(result.stdout)
     if result.returncode != 0:
-        raise ExtractError("claude exit %d" % result.returncode)
-    try:
-        envelope = json.loads(result.stdout)
-    except ValueError:
+        raise ClaudeFailed("claude exit %d%s" % (result.returncode, claude_reason(envelope, result.stderr)))
+    if envelope is None:
         raise ExtractError("claude output is not JSON")
-    if isinstance(envelope, list):  # some versions print every message; the result is last
-        envelope = next((m for m in reversed(envelope) if isinstance(m, dict) and m.get("type") == "result"), None)
-    if not isinstance(envelope, dict) or envelope.get("is_error"):
-        raise ExtractError("claude reported an error")
+    if envelope.get("is_error"):
+        raise ClaudeFailed("claude reported an error" + claude_reason(envelope))
     output = envelope.get("structured_output")
     if not isinstance(output, dict) or not isinstance(output.get("memories"), list):
         raise ExtractError("no structured_output")
@@ -910,6 +939,7 @@ class Context:
         self.touched_projects = set()
         self.printed = []
         self.per_session_stats = True
+        self.retry_after = None  # seconds to wait before trying a failed claude call once more
         Log.enabled = not self.dry
         if not conf.get("TODO_HUB_URL"):
             raise Refused("no TODO_HUB_URL in %s" % conf.path)
@@ -1201,11 +1231,19 @@ def process_session(ctx, tool, sid, mode, hint=None):
         message = redact(message)
         try:
             ran += 1
-            raw, chunk_used = run_claude(model, message)
+            try:
+                raw, chunk_used = run_claude(model, message)
+            except ClaudeFailed as e:
+                if ctx.retry_after is None:
+                    raise
+                Log.write("retry", step="extract", tool=tool, session=sid, chunk=n, error=failure_text(e, redact))
+                delay, ctx.retry_after = ctx.retry_after, None
+                time.sleep(delay)
+                raw, chunk_used = run_claude(model, message)
             memories, dropped = clean_memories(raw, min_conf, redact, renderer)
             last_stamp = chunk["last"]
         except ExtractError as e:
-            Log.write("error", step="extract", tool=tool, session=sid, chunk=n, error=e)
+            Log.write("error", step="extract", tool=tool, session=sid, chunk=n, error=failure_text(e, redact))
             ctx.errors += 1
             break
         known_ids = {m.get("id") for m in found + known}
@@ -1894,6 +1932,8 @@ def cmd_nightly(args):
     conf = Config()
     ctx = Context(conf, set(), conf.number("AI_TODO_MEMORY_MAX_CHUNKS_NIGHT"))
     ctx.per_session_stats = False  # pushed for every changed conversation in step 1
+    # Once a night, so a limit that fails every conversation doesn't add a wait to each.
+    ctx.retry_after = int(os.environ.get("AI_TODO_MEMORY_RETRY_SECONDS") or 60)
     lock = take_lock(blocking=True)
     try:
         path = os.path.join(STATE_DIR, "nightly.json")
