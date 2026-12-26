@@ -2424,6 +2424,19 @@ mem run claude "$M6" >/dev/null || fail "run after the failures failed"
 [[ "$(offset_of claude "$M6")" == "$(size_of "$(cfile $M6)")" ]] || fail "offset not saved after recovery"
 grep -q "step=extract" "${M_STATE}/memory.log" || fail "claude failures not logged"
 ! grep -q "failure prompt" "${M_STATE}/memory.log" || fail "memory.log holds transcript text"
+grep -q "step=extract.*claude reported an error: boom" "${M_STATE}/memory.log" || fail "claude's own error message not logged"
+M6R=d0d0d0d0-0000-4000-8000-0000000000a6
+python3 "$TRANSCRIPT" claude "$(cfile $M6R)" "$M_APP" "$M6R" --turn "reason prompt" "answer"
+printf '[{"type":"system"},{"type":"result","is_error":true,"api_error_status":529,"result":"Overloaded for hub-token-secret-1\\nsecond line"}]' >"${SANDBOX}/reply-529.json"
+if FAKE_CLAUDE_EXIT=1 FAKE_CLAUDE_REPLY="${SANDBOX}/reply-529.json" mem run claude "$M6R" >/dev/null 2>&1; then fail "run succeeded although claude exited 1"; fi
+grep "$M6R" "${M_STATE}/memory.log" | grep -q "claude exit 1: 529 Overloaded for .* second line" || fail "the reason for claude's exit is not logged"
+! grep -q "hub-token-secret-1" "${M_STATE}/memory.log" || fail "memory.log holds a secret from claude's error"
+# A normal reply with a failing exit could quote the transcript: only the exit is logged.
+printf '{"type":"result","is_error":false,"result":"quoted reason prompt"}' >"${SANDBOX}/reply-quoting.json"
+if FAKE_CLAUDE_EXIT=1 FAKE_CLAUDE_REPLY="${SANDBOX}/reply-quoting.json" mem run claude "$M6R" >/dev/null 2>&1; then fail "run succeeded although claude exited 1"; fi
+! grep -q "reason prompt" "${M_STATE}/memory.log" || fail "memory.log holds claude's normal reply"
+mem run claude "$M6R" >/dev/null || fail "run after the reported error failed"
+pass "claude_failure_reason: claude's error message is logged on one line, without secrets or a normal reply's text"
 pass "claude_failure_keeps_offset: exit 1, is_error or no structured_output -> no post, offset unchanged, non-zero exit, logged without transcript text"
 
 long_turns() { # <session id> <count>
@@ -3273,6 +3286,22 @@ PY
 pass "nightly_pushes_stats_then_extracts_oldest_first_within_cap"
 ! grep -q "Transcripts are parsed with the stdlib only" "${M_APP}/AGENTS.md" 2>/dev/null || fail "nightly wrote a digest"
 pass "nightly_writes_no_digest"
+
+N4=d0d0d0d0-0000-4000-8000-0000000000f4
+N5=d0d0d0d0-0000-4000-8000-0000000000f5
+mem nightly >/dev/null 2>&1 || fail "nightly before the retry test failed"
+python3 "$TRANSCRIPT" claude "$(cfile $N4)" "$M_APP" "$N4" --turn "nightly prompt 4" "answer"
+touch -t "$(ago 5)" "$(cfile $N4)"
+base=$(calls)
+AI_TODO_MEMORY_RETRY_SECONDS=1 FAKE_CLAUDE_EXIT=1 FAKE_CLAUDE_EXIT_AT=$((base + 1)) mem nightly >/dev/null 2>&1 || fail "nightly failed although the second try worked"
+[[ $(calls) -eq $((base + 2)) && "$(offset_of claude "$N4")" == "$(size_of "$(cfile $N4)")" ]] || fail "nightly did not try the failed call once more"
+grep "$N4" "${M_STATE}/memory.log" | grep -q " retry step=extract" || fail "the retry is not logged"
+for id in "$N4" "$N5"; do python3 "$TRANSCRIPT" claude "$(cfile $id)" "$M_APP" "$id" --turn "nightly prompt 5" "answer"; done
+base=$(calls)
+if AI_TODO_MEMORY_RETRY_SECONDS=1 FAKE_CLAUDE_EXIT=1 mem nightly >/dev/null 2>&1; then fail "nightly succeeded although every claude call failed"; fi
+[[ $(calls) -eq $((base + 3)) ]] || fail "two failing conversations made $(( $(calls) - base )) calls, expected 3 (one retry a night)"
+mem nightly >/dev/null 2>&1 || fail "nightly after the failures failed"
+pass "nightly_retries_once: a failed claude call is tried again, one time a night"
 
 H1=d0d0d0d0-0000-4000-8000-0000000000a1
 python3 "$TRANSCRIPT" claude "$(cfile $H1)" "$M_APP" "$H1" --turn "hub down prompt" "answer"
