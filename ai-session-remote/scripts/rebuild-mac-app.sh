@@ -67,9 +67,10 @@ fi
 trap 'rm -f "$SUPPORT/update.lock"' EXIT
 
 # Ask again each time round: one quit reaches one copy, and there may be several.
+# The time limit is for a frozen app, which would otherwise hold each request for minutes.
 for _ in $(seq 1 30); do
   pgrep -f "$PROCESS" >/dev/null || break
-  osascript -e 'quit app "AI Session Remote"' >/dev/null 2>&1 || true
+  osascript -e 'with timeout of 2 seconds' -e 'quit app "AI Session Remote"' -e 'end timeout' >/dev/null 2>&1 || true
   sleep 0.5
 done
 if pgrep -f "$PROCESS" >/dev/null; then
