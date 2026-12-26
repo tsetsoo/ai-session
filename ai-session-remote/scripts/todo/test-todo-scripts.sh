@@ -2431,6 +2431,11 @@ printf '[{"type":"system"},{"type":"result","is_error":true,"api_error_status":5
 if FAKE_CLAUDE_EXIT=1 FAKE_CLAUDE_REPLY="${SANDBOX}/reply-529.json" mem run claude "$M6R" >/dev/null 2>&1; then fail "run succeeded although claude exited 1"; fi
 grep "$M6R" "${M_STATE}/memory.log" | grep -q "claude exit 1: 529 Overloaded for .* second line" || fail "the reason for claude's exit is not logged"
 ! grep -q "hub-token-secret-1" "${M_STATE}/memory.log" || fail "memory.log holds a secret from claude's error"
+# A secret across the point where the message is cut must not leave its first half behind.
+python3 -c 'import json; print(json.dumps({"type": "result", "is_error": True, "result": "x" * 195 + " hub-token-secret-1 " + "y" * 200}))' >"${SANDBOX}/reply-long.json"
+if FAKE_CLAUDE_EXIT=1 FAKE_CLAUDE_REPLY="${SANDBOX}/reply-long.json" mem run claude "$M6R" >/dev/null 2>&1; then fail "run succeeded although claude exited 1"; fi
+grep -q "claude exit 1: x\{195\}" "${M_STATE}/memory.log" || fail "the long reason is not logged"
+! grep -qE "hub-|y{30}" "${M_STATE}/memory.log" || fail "memory.log holds part of a secret, or an uncut message"
 # A normal reply with a failing exit could quote the transcript: only the exit is logged.
 printf '{"type":"result","is_error":false,"result":"quoted reason prompt"}' >"${SANDBOX}/reply-quoting.json"
 if FAKE_CLAUDE_EXIT=1 FAKE_CLAUDE_REPLY="${SANDBOX}/reply-quoting.json" mem run claude "$M6R" >/dev/null 2>&1; then fail "run succeeded although claude exited 1"; fi

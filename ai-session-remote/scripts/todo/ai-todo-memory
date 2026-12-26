@@ -70,8 +70,8 @@
 #
 # Test hooks (not for normal use):
 #   AI_TODO_CLAUDE_BIN, AI_TODO_SESSIONS_BIN, AI_TODO_HUB_CONF, AI_TODO_MEMORY_STATE_DIR,
-#   AI_TODO_NOW (epoch seconds), AI_TODO_MEMORY_CHUNK_CHARS, AI_TODO_MEMORY_RETRY_SECONDS, AI_TODO_HOSTNAME (comma-separated
-#   host names instead of asking tailscale / hostname)
+#   AI_TODO_NOW (epoch seconds), AI_TODO_MEMORY_CHUNK_CHARS, AI_TODO_MEMORY_RETRY_SECONDS,
+#   AI_TODO_HOSTNAME (comma-separated host names instead of asking tailscale / hostname)
 AI_TODO_LIB_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P) && export AI_TODO_LIB_DIR
 # Tool directories a non-interactive SSH session often lacks, ahead of the rest, each
 # directory once. Copies piled up when launches nested (a tmux session started from
@@ -852,14 +852,19 @@ def claude_envelope(stdout):
 
 def claude_reason(envelope, stderr=""):
     """": why" for the log, from Claude's own error message, else its last line on stderr.
-    Only an error's text: a normal result could quote the transcript."""
+    Only an error's text: a normal result could quote the transcript. Log it with failure_text."""
     envelope = envelope or {}
     said = envelope.get("result") if envelope.get("is_error") else None
     lines = [line for line in stderr.splitlines() if line.strip()]
     parts = [str(envelope.get("api_error_status") or ""), said if isinstance(said, str) else "",
              "" if said else (lines[-1] if lines else "")]
     reason = one_line(" ".join(part for part in parts if part))
-    return ": " + reason[:200] if reason else ""
+    return ": " + reason if reason else ""
+
+
+def failure_text(error, redact):
+    """For the log. Redacted before it is cut: half a secret would not be recognised."""
+    return redact(str(error))[:220]
 
 
 def run_claude(model, message):
@@ -1231,14 +1236,14 @@ def process_session(ctx, tool, sid, mode, hint=None):
             except ClaudeFailed as e:
                 if ctx.retry_after is None:
                     raise
-                Log.write("retry", step="extract", tool=tool, session=sid, chunk=n, error=redact(str(e)))
+                Log.write("retry", step="extract", tool=tool, session=sid, chunk=n, error=failure_text(e, redact))
                 delay, ctx.retry_after = ctx.retry_after, None
                 time.sleep(delay)
                 raw, chunk_used = run_claude(model, message)
             memories, dropped = clean_memories(raw, min_conf, redact, renderer)
             last_stamp = chunk["last"]
         except ExtractError as e:
-            Log.write("error", step="extract", tool=tool, session=sid, chunk=n, error=redact(str(e)))
+            Log.write("error", step="extract", tool=tool, session=sid, chunk=n, error=failure_text(e, redact))
             ctx.errors += 1
             break
         known_ids = {m.get("id") for m in found + known}
