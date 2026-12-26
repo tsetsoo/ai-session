@@ -61,6 +61,9 @@ struct AISessionRemoteApp: App {
                 // Notification permission is asked only from Settings → Notifications.
                 .onAppear {
                     model.installSystemEntryPoints()
+                    #if os(macOS)
+                    MacAppUpdater.startIdleUpdates(model: model)
+                    #endif
                     // The Mac's Dock icon resets every launch; iOS keeps its alternate icon.
                     SkinIcon.apply(SkinStore.shared.skin)
                     #if DEBUG

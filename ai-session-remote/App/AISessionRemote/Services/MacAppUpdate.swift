@@ -30,7 +30,7 @@ struct MacAppUpdateCommand: View {
         alert.messageText = "Automatic Updates"
         switch service.status {
         case .enabled:
-            alert.informativeText = "AI Session Remote checks for updates every 15 minutes and installs them when the app is closed."
+            alert.informativeText = "AI Session Remote checks for updates every 15 minutes and installs them when the app is closed or this Mac hasn’t been used for 15 minutes."
             alert.addButton(withTitle: "Done")
             alert.addButton(withTitle: "Turn Off")
             if alert.runModal() == .alertSecondButtonReturn {
@@ -43,7 +43,7 @@ struct MacAppUpdateCommand: View {
             alert.addButton(withTitle: "Cancel")
             if alert.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
         default:
-            alert.informativeText = "Check every 15 minutes and install verified updates when the app is closed."
+            alert.informativeText = "Check every 15 minutes and install verified updates when the app is closed or this Mac hasn’t been used for 15 minutes."
             alert.addButton(withTitle: "Turn On")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -261,7 +261,69 @@ enum MacAppUpdater {
         }
     }
 
-    static func startInstaller(update: Prepared, waitingFor pid: Int32) throws {
+    // MARK: Updating while the app is open
+
+    private static let idleLimit: TimeInterval = 15 * 60
+    private static let returnKey = "update.returnTo"
+    @MainActor private static var idleUpdates: Task<Void, Never>?
+
+    /// With automatic updates on, installs a new release while the app is open and nobody is
+    /// using this Mac. The background updater covers the app being closed.
+    @MainActor
+    static func startIdleUpdates(model: AppModel) {
+        guard isInstalledCopy, idleUpdates == nil else { return }
+        returnToConversation(model: model)
+        idleUpdates = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(idleLimit))
+                do { try await updateIfIdle(model: model) }
+                catch { log.error("Idle update: \(error.localizedDescription, privacy: .public)") }
+            }
+        }
+    }
+
+    @MainActor
+    private static func updateIfIdle(model: AppModel) async throws {
+        guard automaticUpdatesService.status == .enabled, reasonToWait(model: model) == nil else { return }
+        guard let update = try await Task.detached(operation: { try await prepare(skipRejected: true) }).value else { return }
+        var handedOff = false
+        defer { if !handedOff { update.remove() } }
+        // The download takes a while, and after sleep the first check can come before the first key press.
+        if let reason = reasonToWait(model: model) {
+            log.info("Update \(update.revision, privacy: .public) waits: \(reason, privacy: .public)")
+            return
+        }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        try startInstaller(update: update, waitingFor: pid, inBackground: !NSApp.isActive)
+        handedOff = true
+        rememberConversation(model: model)
+        NSApp.terminate(nil)
+    }
+
+    @MainActor
+    private static func reasonToWait(model: AppModel) -> String? {
+        // The job form keeps its draft while another list is on screen.
+        if model.jobDraftIsDirty { return "a job form has changes" }
+        return RestartSafety.reasonToWait(idleFor: idleLimit)
+    }
+
+    @MainActor
+    private static func rememberConversation(model: AppModel) {
+        guard model.appMode == .sessions || model.showsTodayConversation, let todo = model.selectedTodoID else { return }
+        UserDefaults.standard.set(["todo": todo, "at": Date.now] as [String: Any], forKey: returnKey)
+    }
+
+    /// After an update that ran by itself: back to the conversation that was open.
+    @MainActor
+    private static func returnToConversation(model: AppModel) {
+        guard let saved = UserDefaults.standard.dictionary(forKey: returnKey) else { return }
+        UserDefaults.standard.removeObject(forKey: returnKey)
+        guard let todo = saved["todo"] as? String, let at = saved["at"] as? Date,
+              Date.now.timeIntervalSince(at) < 5 * 60 else { return }
+        Task { await model.openFromNotification(todo) }
+    }
+
+    static func startInstaller(update: Prepared, waitingFor pid: Int32, inBackground: Bool = false) throws {
         guard let executable = Bundle.main.executableURL else { throw Failure("The app executable is missing.") }
         let process = Process()
         let output = Pipe()
@@ -269,7 +331,7 @@ enum MacAppUpdater {
         process.arguments = [
             "--install-app-update", update.directory.lastPathComponent,
             update.revision, update.previousRevision, String(pid)
-        ]
+        ] + (inBackground ? [inBackgroundFlag] : [])
         process.standardOutput = output
         try process.run()
         let ready = Data("ready\n".utf8)
@@ -289,8 +351,11 @@ enum MacAppUpdater {
                         revision: args[2], previousRevision: args[3])
     }
 
+    private static let inBackgroundFlag = "--in-background"
+
     private static func installAfterExit(_ args: [String]) throws {
-        guard isInstalledCopy, args.count == 5, let pid = Int32(args[4]), pid > 1 else {
+        let inBackground = args.count == 6 && args[5] == inBackgroundFlag
+        guard isInstalledCopy, args.count == 5 || inBackground, let pid = Int32(args[4]), pid > 1 else {
             throw Failure("Invalid restart installer arguments.")
         }
         let update = try preparedUpdate(args)
@@ -303,7 +368,7 @@ enum MacAppUpdater {
         guard wait(seconds: 30, until: { kill(pid, 0) != 0 && errno == ESRCH }) else {
             throw Failure("The app did not quit in time.")
         }
-        try installAndValidate(update, keepRunning: true)
+        try installAndValidate(update, keepRunning: true, inBackground: inBackground)
     }
 
     private static func installFleetBuild(_ args: [String]) throws {
@@ -334,7 +399,7 @@ enum MacAppUpdater {
         try installAndValidate(update, keepRunning: false)
     }
 
-    private static func installAndValidate(_ update: Prepared, keepRunning: Bool) throws {
+    private static func installAndValidate(_ update: Prepared, keepRunning: Bool, inBackground: Bool = false) throws {
         var swapped = false
         var trialPID: pid_t?
         let token = UUID().uuidString
@@ -351,7 +416,7 @@ enum MacAppUpdater {
                 throw error
             }
             swapped = true
-            let options = keepRunning ? ["-n"] : ["-n", "-g", "-j"]
+            let options = keepRunning ? (inBackground ? ["-n", "-g"] : ["-n"]) : ["-n", "-g", "-j"]
             try run("/usr/bin/open", options + [destination.path, "--args", "--confirm-app-update", token])
             guard wait(seconds: 30, until: {
                 guard let text = try? String(contentsOf: receipt, encoding: .utf8) else { return false }

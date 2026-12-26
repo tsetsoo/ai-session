@@ -122,7 +122,10 @@ Choose **AI Session Remote → Automatic Updates… → Turn On** once per Mac t
 enable background checks. If macOS asks for approval, allow AI Session Remote
 under Login Items in System Settings. The built-in updater checks at login
 and every 15 minutes in a logged-in session. It updates when the app is closed,
-verifies startup in a hidden launch, and then closes the app. It retries failed downloads on the
+verifies startup in a hidden launch, and then closes the app. If the app is open, it
+updates itself once nobody has used the Mac for 15 minutes, and reopens on the same
+conversation. It waits while a dialog, a sheet or a second window is open, or while a
+text field or a changed job form holds something unsent. It retries failed downloads on the
 next check and skips a build that already failed startup until a new release
 appears or you retry manually.
 
