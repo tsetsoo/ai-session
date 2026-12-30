@@ -225,11 +225,15 @@ pub(crate) fn queue_debug_runs(conn: &Connection, job: &Job, now: DateTime<Utc>)
         if failed_recently {
             continue;
         }
+        // The daily limit is for automatic starts: "Try again" is the user asking for one now.
         if watch.watcher == "scrape-health" && !group.is_empty() {
             let investigated: bool = conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM watch_issues i JOIN job_runs r ON r.id = i.taken_run_id
                      WHERE i.watcher = ?1 AND i.state = 'open' AND i.outcome IS NOT NULL
-                       AND COALESCE(i.folder, '') = ?2 AND i.investigation_group = ?3 AND r.started_at >= ?4)",
+                       AND COALESCE(i.folder, '') = ?2 AND i.investigation_group = ?3 AND r.started_at >= ?4)
+                   AND NOT EXISTS (SELECT 1 FROM watch_issues i WHERE i.watcher = ?1 AND i.state = 'open' AND i.taken_run_id IS NULL
+                       AND COALESCE(i.folder, '') = ?2 AND i.investigation_group = ?3 AND i.investigation_eligible
+                       AND i.retry_requested_at IS NOT NULL)",
                 params![watch.watcher, folder, group, sql_time(now - Duration::hours(SCRAPE_GROUP_WAIT_HOURS))],
                 |r| r.get(0),
             )?;
@@ -359,7 +363,7 @@ fn report_for_computer(conn: &Connection, run_id: &str, report: &WatchReport, no
                 out.changed = true;
                 tx.execute(
                     "UPDATE watch_issues SET state = 'open', title = ?2, details = ?3, url = ?4, folder = ?5, job_id = ?6, last_seen = ?7,
-                         first_seen = ?7, cleared_at = NULL, resolve_error = NULL, updated_at = ?7,
+                         first_seen = ?7, cleared_at = NULL, resolve_error = NULL, retry_requested_at = NULL, updated_at = ?7,
                          takes = CASE WHEN ?8 THEN takes ELSE 0 END,
                          commits = CASE WHEN ?8 THEN commits END,
                          taken_run_id = CASE WHEN ?8 THEN taken_run_id END, outcome = CASE WHEN ?8 THEN outcome END,
@@ -375,7 +379,7 @@ fn report_for_computer(conn: &Connection, run_id: &str, report: &WatchReport, no
                 if let Some(generation) = generation {
                     let replaced = tx.execute(
                         "UPDATE watch_issues SET first_seen = ?3, taken_run_id = NULL, takes = 0,
-                             outcome = NULL, outcome_note = NULL, commits = NULL, updated_at = ?3
+                             outcome = NULL, outcome_note = NULL, commits = NULL, retry_requested_at = NULL, updated_at = ?3
                          WHERE id = ?1 AND incident_generation IS NOT ?2",
                         params![id, generation, stamp],
                     )?;
@@ -711,7 +715,8 @@ pub(crate) fn retry_db(conn: &Connection, id: &str, now: DateTime<Utc>) -> Resul
         return Err(WatchError::Conflict("Its conversation is still on it; answer it there, or try again once it's done"));
     }
     let changed = tx.execute(
-        "UPDATE watch_issues SET taken_run_id = NULL, outcome = NULL, outcome_note = NULL, takes = 0, updated_at = ?2
+        "UPDATE watch_issues SET taken_run_id = NULL, outcome = NULL, outcome_note = NULL, takes = 0,
+             retry_requested_at = ?2, updated_at = ?2
          WHERE id = ?1 AND state = 'open' AND outcome IN ('needs_you','cant_fix','fixed')",
         params![id, sql_time(now)],
     )?;

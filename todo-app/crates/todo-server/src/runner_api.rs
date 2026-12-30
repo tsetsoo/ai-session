@@ -579,7 +579,7 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
         // The launchers pass the first prompt as one process argument. Start Sentry
         // backlogs in smaller batches so expanded event details fit in that argument.
         let n = tx.execute(
-            "UPDATE watch_issues SET taken_run_id = ?1, takes = takes + 1, updated_at = datetime('now')
+            "UPDATE watch_issues SET taken_run_id = ?1, takes = takes + 1, retry_requested_at = NULL, updated_at = datetime('now')
              WHERE id IN (
                  SELECT id FROM watch_issues
                  WHERE watcher = ?2 AND state = 'open' AND taken_run_id IS NULL AND COALESCE(folder, '') = ?3
@@ -1889,6 +1889,68 @@ mod watch_runner_tests {
         report_db(&conn, &running_check(&conn, "c5"), &legacy, chrono::Utc::now()).ok().unwrap();
         assert_eq!(issue(&conn, "silent").0, "cleared");
         assert_eq!(issue(&conn, "failed").0, "open");
+    }
+
+    #[actix_web::test]
+    async fn scrape_retry_skips_the_daily_limit_and_waits_for_room() {
+        let (_db, pool) = pool("runner");
+        let conn = pool.get().unwrap();
+        seed_watch(&conn, Some("claude"));
+        conn.execute("UPDATE jobs SET action = json_set(action, '$.watcher', 'scrape-health') WHERE id = 'w'", []).unwrap();
+        let alert = |key: &str, provider: &str| {
+            let mut p = problem(key, key, Some("backend"));
+            p.investigation_group = Some(provider.into());
+            p
+        };
+        let check = |id: &str, problems| {
+            report_db(&conn, &running_check(&conn, id), &scrape_report(problems), chrono::Utc::now()).ok().unwrap().queued_runs
+        };
+        async fn start(pool: &crate::db::DbPool, run: &str) {
+            post(pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await;
+            let (status, _) = post(pool, &format!("/api/runs/{run}/start"),
+                json!({"cwd": "~/worktree", "is_git": true, "read_only_worker": true})).await;
+            assert!(status.is_success(), "{status}");
+        }
+        let booking = || vec![alert("one", "booking"), alert("two", "booking")];
+        let first = check("c1", booking()).remove(0);
+        start(&pool, &first).await;
+        for key in ["one", "two"] {
+            post(&pool, &format!("/api/watch/runs/{first}/outcome"),
+                json!({"key": key, "outcome": "needs_you", "note": "Provider down"})).await;
+        }
+        conn.execute("UPDATE conversations SET status = 'closed'", []).unwrap();
+
+        // Both slots are busy with other providers when the user tries one issue again.
+        let all = || {
+            let mut all = booking();
+            all.extend([alert("a", "hilton"), alert("b", "clockpms")]);
+            all
+        };
+        let others = check("c2", all());
+        assert_eq!(others.len(), 2);
+        for run in &others {
+            start(&pool, run).await;
+        }
+        let id: String = conn.query_row("SELECT id FROM watch_issues WHERE key = 'one'", [], |r| r.get(0)).unwrap();
+        assert!(post(&pool, &format!("/api/watch/issues/{id}/retry"), json!({})).await.0.is_success());
+        assert!(check("c3", all()).is_empty());
+
+        // Once there's room it starts, though its neighbour was reported on today.
+        for key in ["a", "b"] {
+            let run = issue(&conn, key).1.unwrap();
+            post(&pool, &format!("/api/watch/runs/{run}/outcome"),
+                json!({"key": key, "outcome": "needs_you", "note": "Provider down"})).await;
+        }
+        conn.execute("UPDATE conversations SET status = 'closed'", []).unwrap();
+        let again = check("c4", all());
+        assert_eq!(again.len(), 1);
+        start(&pool, &again[0]).await;
+        assert_eq!(issue(&conn, "one").1.as_ref(), Some(&again[0]));
+        assert_eq!(issue(&conn, "two").1.as_ref(), Some(&first));
+
+        // The request is used up: later problems wait for the daily limit again.
+        let waiting: i64 = conn.query_row("SELECT COUNT(*) FROM watch_issues WHERE retry_requested_at IS NOT NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(waiting, 0);
     }
 
     #[actix_web::test]

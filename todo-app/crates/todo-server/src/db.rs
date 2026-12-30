@@ -198,6 +198,10 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
             }
         }
     }
+    if target_version >= 52 && !column_exists(&conn, "watch_issues", "retry_requested_at").expect("Failed to inspect watch issues") {
+        conn.execute_batch("ALTER TABLE watch_issues ADD COLUMN retry_requested_at TEXT;")
+            .expect("Failed to add the watch issue retry timestamp");
+    }
     if version < 43 && target_version >= 43 {
         migrate_antigravity_tools(&conn, db_path, version).expect("Failed to add Antigravity conversations");
     }
@@ -1316,7 +1320,8 @@ fn table_sql(conn: &Connection, table: &str) -> rusqlite::Result<Option<String>>
 /// - v49: guarded handoff review results.
 /// - v50: scrape-health investigation snapshots.
 /// - v51: guarded fix-result notification queue.
-pub const SCHEMA_VERSION: i64 = 51;
+/// - v52: `watch_issues.retry_requested_at`, a "Try again" still waiting for its conversation (additive).
+pub const SCHEMA_VERSION: i64 = 52;
 
 /// The database's schema version. Databases written before versioning (user_version 0)
 /// are classified once by their table definitions; after startup the number is stored.
