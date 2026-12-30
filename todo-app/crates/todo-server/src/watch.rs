@@ -32,6 +32,9 @@ const OVERWHELMED_HOURS: i64 = 24;
 const RESOLVE_TIMEOUT_MINUTES: i64 = 30;
 /// A folder whose debug run failed is not queued again for this long.
 const FAILED_FOLDER_WAIT_MINUTES: i64 = 60;
+/// A scrape provider with an investigated issue still open gets no other conversation for this
+/// long after that investigation started: its other alerts are most likely the same incident.
+const SCRAPE_GROUP_WAIT_HOURS: i64 = 24;
 /// Conversations that may end without reporting on an issue before it's left to the user.
 const MAX_TAKES: i64 = 2;
 /// Check runs that found nothing new are deleted after this.
@@ -222,6 +225,18 @@ pub(crate) fn queue_debug_runs(conn: &Connection, job: &Job, now: DateTime<Utc>)
         if failed_recently {
             continue;
         }
+        if watch.watcher == "scrape-health" && !group.is_empty() {
+            let investigated: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM watch_issues i JOIN job_runs r ON r.id = i.taken_run_id
+                     WHERE i.watcher = ?1 AND i.state = 'open' AND i.outcome IS NOT NULL
+                       AND COALESCE(i.folder, '') = ?2 AND i.investigation_group = ?3 AND r.started_at >= ?4)",
+                params![watch.watcher, folder, group, sql_time(now - Duration::hours(SCRAPE_GROUP_WAIT_HOURS))],
+                |r| r.get(0),
+            )?;
+            if investigated {
+                continue;
+            }
+        }
         let id = Uuid::new_v4().to_string();
         conn.execute(
             "INSERT INTO job_runs (id, job_id, due_at, state, note, watch_investigation_group) VALUES (?1, ?2, ?3, 'due', ?4, ?5)",
@@ -282,7 +297,7 @@ fn report_for_computer(conn: &Connection, run_id: &str, report: &WatchReport, no
         out.changed |= tx.execute(
             "UPDATE watch_issues SET investigation_eligible = 0, investigation_expires_at = NULL
              WHERE job_id = ?1 AND state = 'open' AND investigation_eligible
-               AND (incident_generation IS NOT NULL OR investigation_group != '')",
+               AND incident_generation IS NOT NULL",
             [&job.id],
         )? > 0;
     }
@@ -397,7 +412,7 @@ fn report_for_computer(conn: &Connection, run_id: &str, report: &WatchReport, no
         let open: Vec<(String, String)> = {
             let mut stmt = tx.prepare(
                 "SELECT id, key FROM watch_issues WHERE watcher = ?1 AND state IN ('open','resolving')
-                 AND (?2 OR (incident_generation IS NULL AND investigation_group = ''))",
+                 AND (?2 OR incident_generation IS NULL)",
             )?;
             let rows = stmt.query_map(params![watch.watcher, !scrape || authoritative_failures], |r| Ok((r.get(0)?, r.get(1)?)))?;
             rows.collect::<rusqlite::Result<_>>()?

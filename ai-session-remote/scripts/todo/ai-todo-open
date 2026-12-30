@@ -728,6 +728,23 @@ worker_temp_checked() { # <key>
   printf '%s\n' "$wt_real"
 }
 
+# The access token of the login unsandboxed Claude sessions use, on stdout, when
+# .credentials.json holds one that hasn't expired; else nothing (the login is then the
+# keychain's, which a worker reads itself).
+claude_access_token() {
+  python3 -I -c '
+import json, sys, time
+try:
+    with open(sys.argv[1]) as f:
+        oauth = json.load(f)["claudeAiOauth"]
+    token, expires = oauth["accessToken"], oauth.get("expiresAt")
+    if isinstance(token, str) and token.isprintable() and (expires is None or expires / 1000 > time.time() + 60):
+        print(token)
+except (OSError, ValueError, KeyError, TypeError):
+    pass
+' "${CLAUDE_CONFIG_DIR:-"$HOME/.claude"}/.credentials.json"
+}
+
 sweep_worker_confs() {
   for conf in "$HOME/.ai-remote/read-only-workers/"*.hub.conf "$HOME/.ai-remote/guarded-workers/"*.hub.conf; do
     [ -f "$conf" ] || continue
@@ -751,7 +768,7 @@ sweep_worker_confs() {
         continue
       fi
     fi
-    rm -f "$conf"
+    rm -f "$conf" "${conf%.hub.conf}.login"
   done
   return 0
 }
@@ -1758,6 +1775,22 @@ shift 6;s=$1;shift;exec "$s" -D "PROXY_PORT=$p" "$@"' ai-todo-egress \
   else
     set -- env "AI_TODO_READ_ONLY_WORKER=1" "$@"
   fi
+  # Claude's login: the profile hides .credentials.json, so without this a worker finds only
+  # the keychain's login, which can be an old one or none. It gets the access token alone,
+  # never the refresh token: a worker that used that could not save its replacement, which
+  # would log every other session out. The token lasts hours; a worker open for longer needs
+  # closing and reopening. Handed over in a file removed at start (never in tmux's or ps's
+  # arguments), beside the hub config, where no worker can read it.
+  worker_login="$worker_policy.login"
+  rm -f "$worker_login"
+  if [ "$tool" = claude ] && worker_token=$(claude_access_token) && [ -n "$worker_token" ]; then
+    (umask 077; printf '%s\n' "$worker_token" >"$worker_login") ||
+      { echo "Could not write the $worker_label's login" >&2; exit 90; }
+    # shellcheck disable=SC2016
+    set -- sh -c 'CLAUDE_CODE_OAUTH_TOKEN=$(cat "$1") || exit 1; rm -f "$1"; export CLAUDE_CODE_OAUTH_TOKEN; shift; exec "$@"' \
+      ai-todo-login "$worker_login" "$@"
+  fi
+  unset worker_token
 fi
 # The first message: read from its file inside the session, removed there, and appended as
 # the tool's last argument.

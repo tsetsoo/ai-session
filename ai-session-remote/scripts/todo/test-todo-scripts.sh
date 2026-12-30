@@ -2810,7 +2810,8 @@ s["memories"] = [
     m("d4", "Pushing to main runs the Pi deploy workflow with clippy warnings as errors!", source="manual"),
     m("other", "The iPhone build needs team 233QTK6KCL on the command line."),
     m("stale", "Sundial laptop used to need a VPN for the hub.", use_count=0, last_used_at=None, created_at="2026-07-01 10:00:00"),
-    m("young", "Brand new fact nobody used yet.", use_count=0, last_used_at=None, created_at="2026-10-31 10:00:00"),
+    m("young", "Brand new fact nobody used yet.", use_count=0, last_used_at=None,
+      created_at=__import__("time").strftime("%Y-%m-%d %H:%M:%S", __import__("time").gmtime())),
     m("gone", "Archived already, pushing to main runs the Pi deploy workflow with clippy.", archived=True),
     m("imp", "Pushing to main runs the Pi deploy workflow with clippy warnings as errors.", source="claude-memory"),
     # A chain: c1 ~ c2 and c2 ~ c3, but c1 and c3 share little. Not one group.
@@ -7286,6 +7287,7 @@ sys.exit(1)"
   cat >"$WP_CLAUDE" <<'SH'
 #!/bin/sh
 printf 'arg=%s\n' "$@" >"$TMPDIR/worker-args.out"
+printf '%s\n' "login=${CLAUDE_CODE_OAUTH_TOKEN:-none}" >"$TMPDIR/worker-login.out"
 {
   echo "conf=${AI_TODO_HUB_CONF:-}"
   cat "$AI_TODO_HUB_CONF" >/dev/null 2>&1 && echo "per-run readable"
@@ -7304,6 +7306,9 @@ SH
   mkdir -p "${HOME}/.ai-remote"
   [[ -e "${HOME}/.ai-remote/todo-hub.conf" ]] || echo "TODO_HUB_URL='http://hub.test:8080'" >"${HOME}/.ai-remote/todo-hub.conf"
   WP_SID="aaaaaaaa-0000-4000-8000-0000000000f2"
+  WP_LOGIN="${HOME}/.ai-remote/read-only-workers/todo-wprofile-claude.login"
+  mkdir -p "${HOME}/.claude"
+  echo '{"claudeAiOauth":{"accessToken":"main-access","refreshToken":"main-refresh","expiresAt":9999999999999}}' >"${HOME}/.claude/.credentials.json"
   # tmux exits with its last session, before any session-closed hook could run: keep one.
   tmux -L "$SOCK" new-session -d -s wp-keep -- sleep 300
   mkdir -p "${HOME}/wp-tree"
@@ -7319,6 +7324,12 @@ SH
   WP_ARGS="${WP_OUT%/*}/worker-args.out"
   grep -qx 'arg=--setting-sources' "$WP_ARGS" && grep -qx 'arg=user,project' "$WP_ARGS" \
     || fail "read-only worker should skip local settings: $(cat "$WP_ARGS" 2>/dev/null)"
+  # The main login's access token, only in the agent's environment: not left in the handover
+  # file, and not in the launch arguments ps and tmux show.
+  [[ "$(cat "${WP_OUT%/*}/worker-login.out")" == login=main-access ]] || fail "the worker did not get the main login"
+  [[ ! -e "$WP_LOGIN" ]] || fail "the login handover file was left behind"
+  ! tmux -L "$SOCK" display-message -p -t "=${WP_NAME}:" '#{pane_start_command}' | grep -qE 'main-(access|refresh)' \
+    || fail "the login is in the launch arguments"
   [[ "$(stat -f '%Lp' "$WP_HUB")" == 600 ]] || fail "per-run hub.conf is not mode 600"
   [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] || fail "per-run hub.conf should hold exactly one token line"
   [[ "$(cat "$WP_HUB")" == "TODO_HUB_URL='http://hub.test:8080'"$'\n'"TODO_COMPUTER_ID='c1'"$'\n'"TODO_HELPER_API_TOKEN='helper-token'" ]] \
@@ -7357,12 +7368,17 @@ PY
   # A Mac with only the full token (no helper token yet) gets that one line.
   printf "TODO_HUB_URL='http://hub.test:8080'\nTODO_API_TOKEN='full-token'\n" >"$WP_CONF"
   rm -f "$WP_OUT"
+  # An expired login is not handed over: the worker falls back to the keychain's.
+  echo '{"claudeAiOauth":{"accessToken":"old-access","expiresAt":1000}}' >"${HOME}/.claude/.credentials.json"
   status=0
   AI_TODO_CLAUDE_BIN="$WP_CLAUDE" AI_TODO_HUB_CONF="$WP_CONF" AI_TODO_OPEN_DETACH=1 \
     "$OPEN" --read-only-worker "$WP_NAME" "${HOME}/wp-tree" "$WP_SID" >/dev/null 2>"${WP}/open.err" || status=$?
   [[ $status -eq 0 ]] || fail "read-only worker reopen: $status $(cat "${WP}/open.err")"
   [[ "$(grep -c 'TOKEN=' "$WP_HUB")" -eq 1 ]] && grep -qx "TODO_API_TOKEN='full-token'" "$WP_HUB" \
     || fail "per-run hub.conf with only the full token: $(sed 's/=.*/=…/' "$WP_HUB")"
+  for _ in $(seq 1 50); do [[ -e "$WP_OUT" ]] && break; sleep 0.1; done
+  [[ "$(cat "${WP_OUT%/*}/worker-login.out")" == login=none ]] || fail "an expired login was handed to the worker"
+  rm -f "${HOME}/.claude/.credentials.json"
   tmux -L "$SOCK" kill-session -t "=$WP_NAME"
   # Seatbelt matches real paths. Started through a symlinked HOME, AGENT, RUNTIME and PROJECT
   # still go in as real paths, so the worker can write its TMPDIR (in RUNTIME) and its own
@@ -7940,6 +7956,22 @@ assert d["problems"][0]["title"] == "Silent hotel: clockpms · 13476", d["proble
 assert "Silent hotels" in d["problems"][0]["details"], d["problems"][0]
 assert "2 alert line(s)" in d["problems"][3]["title"] and "Pulling from" in d["problems"][3]["details"], d["problems"][3]
 PY
+cat >"${SH_DIR}/groups.md" <<'EOF'
+# Scrape fleet health — 2026-12-30T11:00:01Z
+
+- **ALERT** silent hotel: hilton | https://b.example/one | 0 | 2 | x (provider | hotel | prices | jobs | last_job)
+- **SCRAPE FAILURE** {"provider":"hilton","hotel":"https://b.example/one","error":"API HTTP 400","failed_at":"2026-12-30T01:00:00Z","job_id":"j1","consecutive_failures":2,"last_successful_job_id":null}
+- **SCRAPE FAILURE** {"provider":"hilton","hotel":"https://b.example/two","error":"Timeout","failed_at":"2026-12-30T09:00:00Z","job_id":"j2","consecutive_failures":2,"last_successful_job_id":null}
+- **SCRAPE FAILURE** {"provider":"clockpms","hotel":"https://s.example","error":"Timeout","failed_at":"2026-12-30T09:00:00Z","job_id":"j3","consecutive_failures":2,"last_successful_job_id":null}
+**Scrape failure snapshot: complete.**
+EOF
+AI_TODO_SCRAPE_HEALTH_PROTOCOL=2 SCRAPE_HEALTH_LOCAL_REPORT="${SH_DIR}/groups.md" "$SH_W" check >"${SH_DIR}/groups.json" || fail "grouping check failed"
+python3 - "${SH_DIR}/groups.json" <<'PY' || fail "scrape-health groups wrong: $(cat "${SH_DIR}/groups.json")"
+import json, sys
+groups = [p["investigation_group"] for p in json.load(open(sys.argv[1]))["problems"]]
+assert len(groups) == 4 and len(set(groups[:3])) == 1 and groups[3] != groups[0], groups
+PY
+pass "scrape_health_groups_by_provider (silent hotels and failures of one provider are one investigation)"
 pass "scrape_health_alerts_become_problems (stable keys, one per hotel, leaked lines are one noise problem)"
 
 touch -t 202001010000 "${SH_DIR}/report.md"

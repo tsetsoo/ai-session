@@ -1837,6 +1837,61 @@ mod watch_runner_tests {
     }
 
     #[actix_web::test]
+    async fn scrape_provider_gets_one_conversation_a_day() {
+        let (_db, pool) = pool("runner");
+        let conn = pool.get().unwrap();
+        seed_watch(&conn, Some("claude"));
+        conn.execute("UPDATE jobs SET action = json_set(action, '$.watcher', 'scrape-health') WHERE id = 'w'", []).unwrap();
+        let alert = |key: &str, provider: &str| {
+            let mut p = problem(key, key, Some("backend"));
+            p.investigation_group = Some(provider.into());
+            p
+        };
+        let failure = |key: &str, provider: &str| {
+            let mut p = alert(key, provider);
+            p.investigation_eligible = Some(true);
+            p.incident_generation = Some("g1".into());
+            p
+        };
+        let check = |id: &str, problems| {
+            report_db(&conn, &running_check(&conn, id), &scrape_report(problems), chrono::Utc::now()).ok().unwrap().queued_runs
+        };
+        // A silent hotel and its failed scrape are one conversation.
+        let runs = check("c1", vec![alert("silent", "booking"), failure("failed", "booking")]);
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        post(&pool, &format!("/api/runs/{run}/claim"), json!({"computer_id": "mac"})).await;
+        let (status, _) = post(&pool, &format!("/api/runs/{run}/start"),
+            json!({"cwd": "~/worktree", "is_git": true, "read_only_worker": true})).await;
+        assert!(status.is_success());
+        for key in ["silent", "failed"] {
+            assert_eq!(issue(&conn, key).1.as_ref(), Some(run));
+            let (status, _) = post(&pool, &format!("/api/watch/runs/{run}/outcome"),
+                json!({"key": key, "outcome": "needs_you", "note": "Provider down"})).await;
+            assert!(status.is_success());
+        }
+        conn.execute("UPDATE conversations SET status = 'closed'", []).unwrap();
+
+        // Another hotel of that provider waits; another provider doesn't.
+        let more = || vec![alert("silent", "booking"), failure("failed", "booking"), failure("later", "booking")];
+        assert!(check("c2", more()).is_empty());
+        let mut with_other = more();
+        with_other.push(failure("other", "hilton"));
+        assert_eq!(check("c3", with_other).len(), 1);
+
+        // Still broken a day later: a new conversation takes what is waiting.
+        conn.execute("UPDATE job_runs SET started_at = datetime('now', '-25 hours') WHERE id = ?1", [run]).unwrap();
+        assert_eq!(check("c4", more()).len(), 1);
+
+        // A plain alert clears even when the failure snapshot isn't authoritative.
+        let mut legacy = scrape_report(vec![]);
+        legacy.scrape_failure_snapshot = false;
+        report_db(&conn, &running_check(&conn, "c5"), &legacy, chrono::Utc::now()).ok().unwrap();
+        assert_eq!(issue(&conn, "silent").0, "cleared");
+        assert_eq!(issue(&conn, "failed").0, "open");
+    }
+
+    #[actix_web::test]
     async fn scrape_failed_or_expired_checks_prevent_queued_investigations_from_starting() {
         let (_db, pool) = pool("runner");
         let conn = pool.get().unwrap();

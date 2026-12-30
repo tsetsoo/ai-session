@@ -101,6 +101,12 @@ def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "alert"
 
 
+def provider_group(provider):
+    """One investigation per provider: a broken provider raises several alerts (silent hotels,
+    failed scrapes, wasted dispatches), and one conversation compares its hotels."""
+    return hashlib.sha256(json.dumps([provider]).encode()).hexdigest()
+
+
 def problem_of(alert, section, report_title):
     """One alert line -> a problem. Kind is the text before the first colon (without its
     parenthesised thresholds); identity is the provider and hotel the line starts with."""
@@ -135,14 +141,6 @@ def problem_of(alert, section, report_title):
         if date_count > len(dates):
             date_summary += " (+%d more)" % (date_count - len(dates))
         identity = json.dumps([provider, hotel])
-        http = re.search(
-            r"\b(?:HTTP(?: status)?[ :]+|(?:client|server) error ['\"]?)([45]\d{2})\b",
-            error,
-            re.IGNORECASE,
-        )
-        # Correlate HTTP errors within six-hour UTC windows. Other errors have
-        # no reliable signature and are investigated per hotel.
-        incident = [provider, http.group(1), int(stamp.timestamp()) // 21600] if http else [provider, hotel]
         return {
             "key": "scrape-health:latest-failed:" + hashlib.sha256(identity.encode()).hexdigest(),
             "title": "Scrape failed: %s · %s" % (provider, row.get("name") or hotel),
@@ -152,7 +150,7 @@ def problem_of(alert, section, report_title):
             "url": "",
             "incident_generation": last_successful_job or "no-success",
             "investigation_eligible": streak >= 2,
-            "investigation_group": hashlib.sha256(json.dumps(incident).encode()).hexdigest(),
+            "investigation_group": provider_group(provider),
         }
     kind, sep, rest = alert.partition(":")
     if not sep:
@@ -174,6 +172,7 @@ def problem_of(alert, section, report_title):
         "title": "%s: %s" % (kind[:1].upper() + kind[1:], who),
         "details": "\n".join(details)[:MAX_DETAILS],
         "url": "",
+        "investigation_group": provider_group(fields[0]),
     }
 
 
