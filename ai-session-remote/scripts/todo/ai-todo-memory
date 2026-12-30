@@ -92,12 +92,18 @@ IFS=$ai_ifs
 export PATH="$ai_path"
 unset ai_path ai_ifs ai_dir
 command -v python3 >/dev/null 2>&1 || { echo "python3 not found" >&2; exit 90; }
-# Python reads its program from stdin below, so a hook's JSON input is handed over here.
+# A hook's JSON input is handed over in the environment.
 if [ "${1:-}" = session-start ]; then
   AI_TODO_HOOK_INPUT=$(head -c 65536)
   export AI_TODO_HOOK_INPUT
 fi
-exec python3 - "$@" <<'PY'
+# Python reads the program below from this file: a here document would need a temp file in
+# /tmp (macOS's sh ignores TMPDIR), which a read-only worker's sandbox denies.
+exec python3 -c 'import sys
+path = sys.argv.pop(1)
+head, mark, body = open(path, encoding="utf-8").read().partition("\n#PYTHON\n")
+exec(compile("\n" * (head + mark).count("\n") + body, path, "exec"))' "$0" "$@" </dev/null
+#PYTHON
 import calendar
 import fcntl
 import getpass
@@ -2697,8 +2703,11 @@ def cmd_session_start(args):
         text, ids = build_index(cache, cwd)
         sid = str(data.get("session_id") or "")
         if ID_LIKE_RE.match(sid):
-            os.makedirs(os.path.join(STATE_DIR, "sessions"), exist_ok=True)
-            write_atomic(shown_path(tool, sid), "".join(i + "\n" for i in ids))
+            try:
+                os.makedirs(os.path.join(STATE_DIR, "sessions"), exist_ok=True)
+                write_atomic(shown_path(tool, sid), "".join(i + "\n" for i in ids))
+            except OSError:  # a sandboxed worker can't write here; it still gets its memories
+                pass
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}},
                          ensure_ascii=False))
     except Exception:  # a hook must never break the session it runs for
@@ -2724,4 +2733,3 @@ def main(argv):
 
 
 main(sys.argv[1:])
-PY

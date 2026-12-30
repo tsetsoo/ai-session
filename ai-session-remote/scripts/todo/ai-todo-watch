@@ -32,7 +32,13 @@ IFS=$ai_ifs
 export PATH="$ai_path"
 unset ai_path ai_ifs ai_dir
 command -v python3 >/dev/null 2>&1 || { echo "python3 not found" >&2; exit 90; }
-exec python3 - "$@" <<'PY'
+# Python reads the program below from this file: a here document would need a temp file in
+# /tmp (macOS's sh ignores TMPDIR), which a read-only worker's sandbox denies.
+exec python3 -c 'import sys
+path = sys.argv.pop(1)
+head, mark, body = open(path, encoding="utf-8").read().partition("\n#PYTHON\n")
+exec(compile("\n" * (head + mark).count("\n") + body, path, "exec"))' "$0" "$@" </dev/null
+#PYTHON
 import json
 import os
 import re
@@ -234,4 +240,3 @@ def main(argv):
 
 
 main(sys.argv[1:])
-PY

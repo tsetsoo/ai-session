@@ -6817,6 +6817,19 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
   wp_allowed "${WP_HOME}/.claude" "cat '${WP_HOME}/.ai-remote/read-only-workers/todo-own-claude.hub.conf'"
   wp_denied "${WP_HOME}/.claude" "cat '${WP_HOME}/.ai-remote/read-only-workers/todo-other-claude.hub.conf'"
   wp_denied "${WP_HOME}/.claude" "cat '${WP_HOME}/.ai-remote/guarded-workers/todo-other-claude.hub.conf'"
+  # The scripts a worker runs start without a here document (its temp file would go to /tmp),
+  # and the memories are shown though the worker can't record which.
+  mkdir -p "${WP_HOME}/.ai-remote/memory-state"
+  python3 - "${WP_HOME}/.ai-remote/memory-state/cache.json" <<'PY'
+import json, sys, time
+json.dump({"fetched_at": time.time(), "projects": [], "memories": []}, open(sys.argv[1], "w"))
+PY
+  wp_env="HOME='${WP_HOME}' AI_TODO_HUB_CONF='${WP_HOME}/.ai-remote/read-only-workers/todo-own-claude.hub.conf'"
+  wp_denied "${WP_HOME}/.claude" "echo x >/tmp/aitodo-wp-denied.$$"
+  wp_allowed "${WP_HOME}/.claude" "echo '{\"session_id\":\"${WP_SESSION}\",\"cwd\":\"${WP_TREE}\"}' | ${wp_env} '${SCRIPT_DIR}/ai-todo-memory' session-start | grep -q 'the user approves it'"
+  [[ ! -e "${WP_HOME}/.ai-remote/memory-state/sessions" ]] || fail "a read-only worker wrote the memory state"
+  wp_allowed "${WP_HOME}/.claude" "${wp_env} '${SCRIPT_DIR}/ai-todo-watch'; [ \$? = 64 ]"
+  pass "worker_scripts_start_in_the_read_only_sandbox (memories shown, ai-todo-watch runs)"
   pass "worker_profile_read_only (secrets unreadable, CLI config unwritable, transcripts/runtime writable, worktree read-only)"
 
   python3 - "${WP_SOCKS}/t.sock" "${WP_SOCKS}/o.sock" <<'PY' &
