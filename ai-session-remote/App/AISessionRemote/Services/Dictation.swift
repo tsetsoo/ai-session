@@ -32,11 +32,14 @@ final class Dictation {
     enum Failure: LocalizedError {
         case notAllowed
         case unavailable
+        /// The microphone is on but no sound comes from it.
+        case silent
 
         var errorDescription: String? {
             switch self {
             case .notAllowed: "Allow Microphone and Speech Recognition in Settings to dictate."
             case .unavailable: "Dictation isn't available right now."
+            case .silent: "No sound is coming from the microphone. Try again, or restart the app."
             }
         }
     }
@@ -142,10 +145,9 @@ final class Dictation {
 @MainActor
 final class LiveSpeechSession: SpeechSession {
     private let recognizer = SFSpeechRecognizer()
-    private let engine = AVAudioEngine()
+    private let microphone = Microphone()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
-    private var tapInstalled = false
     private var ownsAudio = false
 
     func authorize() async -> Bool {
@@ -166,10 +168,7 @@ final class LiveSpeechSession: SpeechSession {
             tearDown()
             throw Dictation.Failure.unavailable
         }
-        VoiceAudio.prepare(engine)
-        // No input (e.g. during a call): installing a tap would raise an exception.
-        let format = engine.inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
+        guard microphone.open() != nil else {
             tearDown()
             throw Dictation.Failure.unavailable
         }
@@ -180,15 +179,12 @@ final class LiveSpeechSession: SpeechSession {
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
         }
-        Self.installTap(on: engine.inputNode, format: format, feeding: request)
-        tapInstalled = true
         self.request = request
-        engine.prepare()
         do {
-            try engine.start()
+            try await microphone.start(makeTap: { _ in Self.tap(feeding: request) }, onLost: { onResult(nil, true) })
         } catch {
             tearDown()
-            throw Dictation.Failure.unavailable
+            throw error
         }
         task = recognizer.recognitionTask(with: request, resultHandler: Self.resultHandler(onResult))
     }
@@ -205,11 +201,7 @@ final class LiveSpeechSession: SpeechSession {
 
     /// Microphone off, tap removed, audio session back to the default. Safe to repeat.
     private func tearDown() {
-        if engine.isRunning { engine.stop() }
-        if tapInstalled {
-            engine.inputNode.removeTap(onBus: 0)
-            tapInstalled = false
-        }
+        microphone.stop()
         request?.endAudio()
         request = nil
         // Only its own: a late cancel must not cut off a newer run's microphone.
@@ -221,11 +213,8 @@ final class LiveSpeechSession: SpeechSession {
 
     // The tap and result callbacks run off the main actor; build them outside it.
 
-    private nonisolated static func installTap(on node: AVAudioInputNode, format: AVAudioFormat,
-                                               feeding request: SFSpeechAudioBufferRecognitionRequest) {
-        node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
-        }
+    private nonisolated static func tap(feeding request: SFSpeechAudioBufferRecognitionRequest) -> Microphone.Tap {
+        { buffer in request.append(buffer) }
     }
 
     private nonisolated static func resultHandler(

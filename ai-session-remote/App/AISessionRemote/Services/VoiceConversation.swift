@@ -73,12 +73,16 @@ final class VoiceConversation {
 @MainActor
 enum VoiceAudio {
     private(set) static var isHeld = false
+    /// No sound came with echo cancellation on, only without: left off until Voice Mode starts
+    /// again. `BargeIn` still tells a reading's echo from the user by its words.
+    static var echoCancellationFails = false
 
     static func hold() throws {
         let audio = AVAudioSession.sharedInstance()
         try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .duckOthers])
         try audio.setActive(true)
         isHeld = true
+        echoCancellationFails = false
     }
 
     /// Gives the session back. Reading or voice processing that was just stopped may still be
@@ -110,7 +114,7 @@ enum VoiceAudio {
     /// the user. Called before the engine reads its input format (voice processing changes it).
     /// Read Aloud's own voice must stay loud, so other audio isn't ducked.
     static func prepare(_ engine: AVAudioEngine) {
-        guard isHeld else { return }
+        guard isHeld, !echoCancellationFails else { return }
         do {
             try engine.inputNode.setVoiceProcessingEnabled(true)
             engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =

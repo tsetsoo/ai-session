@@ -26,6 +26,8 @@ final class AdaptiveSpeechSession: SpeechSession {
             } catch {
                 analyzer.cancel()
                 if cancelled { throw Dictation.Failure.unavailable }
+                // The other engine would hear nothing either.
+                if case Dictation.Failure.silent = error { throw error }
             }
         }
         guard !cancelled else { throw Dictation.Failure.unavailable }
@@ -94,11 +96,10 @@ struct TranscriptAccumulator {
 @MainActor
 final class AnalyzerSpeechSession: SpeechSession {
     private let locale: Locale
-    private let engine = AVAudioEngine()
+    private let microphone = Microphone()
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var resultsTask: Task<Void, Never>?
-    private var tapInstalled = false
     private var ownsAudio = false
     private var cancelled = false
     /// The analyzer is running; until then an ending results stream means a failed start.
@@ -142,27 +143,13 @@ final class AnalyzerSpeechSession: SpeechSession {
             tearDown()
             throw Dictation.Failure.unavailable
         }
-        VoiceAudio.prepare(engine)
-        // No input (e.g. during a call): installing a tap would raise an exception.
-        let micFormat = engine.inputNode.outputFormat(forBus: 0)
-        guard micFormat.sampleRate > 0, micFormat.channelCount > 0,
+        guard let micFormat = microphone.open(),
               let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber],
                                                                                   considering: micFormat),
               !cancelled
         else {
             tearDown()
             throw Dictation.Failure.unavailable
-        }
-        let converter: AVAudioConverter?
-        if micFormat == analyzerFormat {
-            converter = nil
-        } else {
-            guard let made = AVAudioConverter(from: micFormat, to: analyzerFormat) else {
-                tearDown()
-                throw Dictation.Failure.unavailable
-            }
-            made.primeMethod = .none
-            converter = made
         }
 
         let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
@@ -191,16 +178,13 @@ final class AnalyzerSpeechSession: SpeechSession {
             }
         }
 
-        Self.installTap(on: engine.inputNode, format: micFormat, converter: converter,
-                        to: analyzerFormat, feeding: input)
-        tapInstalled = true
-        engine.prepare()
         do {
-            try engine.start()
+            try await microphone.start(makeTap: { Self.tap(from: $0, to: analyzerFormat, feeding: input) },
+                                       onLost: { onResult(nil, true) })
             try await analyzer.start(inputSequence: stream)
         } catch {
             cancel()
-            throw Dictation.Failure.unavailable
+            throw (error as? Dictation.Failure) ?? Dictation.Failure.unavailable
         }
         guard !cancelled, !resultsEndedEarly else {
             cancel()
@@ -229,11 +213,7 @@ final class AnalyzerSpeechSession: SpeechSession {
 
     /// Microphone off, tap removed, input ended, audio session back to the default. Safe to repeat.
     private func tearDown() {
-        if engine.isRunning { engine.stop() }
-        if tapInstalled {
-            engine.inputNode.removeTap(onBus: 0)
-            tapInstalled = false
-        }
+        microphone.stop()
         input?.finish()
         input = nil
         // Only its own: a late cancel must not cut off a newer run's microphone.
@@ -245,14 +225,12 @@ final class AnalyzerSpeechSession: SpeechSession {
 
     // The tap runs on the audio thread; build it outside the main actor.
 
-    private nonisolated static func installTap(on node: AVAudioInputNode, format: AVAudioFormat,
-                                               converter: AVAudioConverter?, to target: AVAudioFormat,
-                                               feeding input: AsyncStream<AnalyzerInput>.Continuation) {
-        node.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-            guard let converter else {
-                input.yield(AnalyzerInput(buffer: buffer))
-                return
-            }
+    private nonisolated static func tap(from format: AVAudioFormat, to target: AVAudioFormat,
+                                        feeding input: AsyncStream<AnalyzerInput>.Continuation) -> Microphone.Tap? {
+        if format == target { return { input.yield(AnalyzerInput(buffer: $0)) } }
+        guard let converter = AVAudioConverter(from: format, to: target) else { return nil }
+        converter.primeMethod = .none
+        return { buffer in
             let ratio = target.sampleRate / format.sampleRate
             let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 1
             guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }

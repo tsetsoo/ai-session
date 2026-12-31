@@ -83,6 +83,8 @@ struct ChatComposer: View {
     /// The draft holds words Voice Mode couldn't send. What is said next isn't sent together
     /// with them unasked.
     @State private var unsentInDraft = false
+    /// Those words, kept out of the draft while it takes the answer to a question.
+    @State private var setAside: String?
     /// "What is it doing?" was asked; the progress loop answers.
     @State private var progressAsked = false
     /// "Stop the agent" worked: what it had written until then isn't read out as its reply.
@@ -210,10 +212,13 @@ struct ChatComposer: View {
                     .overlay(RoundedRectangle(cornerRadius: DS.radius(20)).stroke(Color.secondary.opacity(0.25)))
             }
             if voiceEnabled {
-                Text(voicePreview.isEmpty ? voiceStatus : voicePreview)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if voiceCapture.phase == .running { MicrophoneBars() }
+                    Text(voicePreview.isEmpty ? voiceStatus : voicePreview)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             if let photoStatus {
                 Text(photoStatus).font(.footnote).foregroundStyle(.secondary)
@@ -234,6 +239,7 @@ struct ChatComposer: View {
         .onDisappear {
             dictation.cancel()
             stopVoice()
+            restoreSetAside()
         }
         .onChange(of: voiceAvailable) { _, available in if !available { stopVoice() } }
         .onChange(of: connected) { _, connected in if !connected { stopVoice() } }
@@ -258,6 +264,16 @@ struct ChatComposer: View {
             voiceRest = brief.rest.map { VoiceRest(id: reply.id, text: $0, language: language) }
             let more = brief.rest == nil ? "" : "\n\nThere’s more. Say “read more” to hear it."
             speak(brief.text + more, id: reply.id, language: language)
+        }
+        .onChange(of: mode) { _, mode in
+            if case .answering = mode {
+                guard unsentInDraft, setAside == nil else { return }
+                setAside = draft
+                draft = ""
+                unsentInDraft = false
+            } else {
+                restoreSetAside()
+            }
         }
         .onChange(of: listening) { old, _ in
             if old == .busy { keepCutOffWords() }
@@ -341,6 +357,7 @@ struct ChatComposer: View {
         if ReadAloud.shared.isSpeaking { return "Reading the reply. Talk to interrupt." }
         if attachmentsUploading { return "Uploading attachments…" }
         if !voiceReady || isSending { return "Waiting for the agent…" }
+        if voiceCapture.phase != .running { return "Starting the microphone…" }
         return autoSend ? "Listening. Pause to send." : "End your message with “Voice send now.”"
     }
 
@@ -611,7 +628,19 @@ struct ChatComposer: View {
         return true
     }
 
+    private func restoreSetAside() {
+        guard let words = setAside else { return }
+        setAside = nil
+        draft = QuickAdd.text(typed: words, dictated: draft)
+        unsentInDraft = true
+    }
+
     private func keepUnsent(_ message: String) {
+        // The draft takes an answer now; these words aren't part of it.
+        if case .answering = mode {
+            setAside = QuickAdd.text(typed: setAside ?? "", dictated: message)
+            return
+        }
         draft = QuickAdd.text(typed: draft, dictated: message)
         unsentInDraft = true
     }
@@ -761,6 +790,26 @@ struct ChatComposer: View {
                 dictationError = (error as? Dictation.Failure)?.errorDescription ?? Dictation.Failure.unavailable.errorDescription
             }
         }
+    }
+}
+
+/// Moves with what the microphone hears, so silence and a dead microphone look different from
+/// speech that isn't understood. Its own view: the level changes ten times a second.
+private struct MicrophoneBars: View {
+    private static let shares: [Float] = [0.6, 1, 0.75]
+
+    var body: some View {
+        let level = MicrophoneLevel.shared.value
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(Self.shares.indices, id: \.self) { index in
+                Capsule()
+                    .fill(DS.accentSolid)
+                    .frame(width: 3, height: 3 + 9 * CGFloat(level * Self.shares[index]))
+            }
+        }
+        .frame(height: 12, alignment: .bottom)
+        .animation(.linear(duration: 0.1), value: level)
+        .accessibilityHidden(true)
     }
 }
 #endif
