@@ -1,4 +1,5 @@
 #if os(iOS)
+import AISessionCore
 import AVFoundation
 import Foundation
 import Observation
@@ -42,6 +43,7 @@ final class VoiceConversation {
         keepAlive = Self.silence()
         keepAlive?.play()
         self.owner = owner
+        VoiceNews.shared.restart()
         isOn = true
     }
 
@@ -235,12 +237,16 @@ enum VoiceModeSettings {
     static let soundsKey = "voice.sounds"
     static let progressKey = "voice.progress"
     static let summariesKey = "voice.summaries"
+    static let otherChatsKey = "voice.otherChats"
     static let pauses: [(name: String, value: Double)] = [("Short", 1.5), ("Normal", 2), ("Long", 3)]
 
     static var autoSend: Bool { UserDefaults.standard.object(forKey: autoSendKey) as? Bool ?? true }
     static var sounds: Bool { UserDefaults.standard.object(forKey: soundsKey) as? Bool ?? true }
     static var progress: Bool { UserDefaults.standard.object(forKey: progressKey) as? Bool ?? true }
     static var summaries: Bool { UserDefaults.standard.object(forKey: summariesKey) as? Bool ?? true }
+    static var otherChats: ChatNews.Scope {
+        UserDefaults.standard.string(forKey: otherChatsKey).flatMap(ChatNews.Scope.init) ?? .followed
+    }
     static var pause: Duration {
         let seconds = UserDefaults.standard.object(forKey: pauseKey) as? Double ?? 2
         return .milliseconds(Int(seconds * 1000))

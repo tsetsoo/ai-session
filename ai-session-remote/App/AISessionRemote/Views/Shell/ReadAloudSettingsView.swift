@@ -1,4 +1,5 @@
 #if os(iOS)
+import AISessionCore
 import AVFoundation
 import SwiftUI
 
@@ -11,6 +12,7 @@ struct ReadAloudSettingsView: View {
     @AppStorage(VoiceModeSettings.soundsKey) private var sounds = true
     @AppStorage(VoiceModeSettings.progressKey) private var progress = true
     @AppStorage(VoiceModeSettings.summariesKey) private var summaries = true
+    @AppStorage(VoiceModeSettings.otherChatsKey) private var otherChats = ChatNews.Scope.followed.rawValue
     @State private var voice: VoiceCandidate?
 
     private static let sample = "Here's how replies will sound. The fix is in `ReadAloud.swift`, and the tests pass."
@@ -47,13 +49,19 @@ struct ReadAloudSettingsView: View {
                 Toggle("Sounds", isOn: $sounds)
                 Toggle("Say What the Agent Is Doing", isOn: $progress)
                 Toggle("Short Spoken Summaries", isOn: $summaries)
+                Picker("Tell Me About Other Chats", selection: $otherChats) {
+                    Text("Ones I’ve Messaged").tag(ChatNews.Scope.followed.rawValue)
+                    Text("All").tag(ChatNews.Scope.all.rawValue)
+                    Text("None").tag(ChatNews.Scope.none.rawValue)
+                }
             } header: {
                 Text("Voice Mode")
             } footer: {
                 Text((autoSend
                     ? "Voice Mode is the waveform button in a chat. It sends what you said when you pause, reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked: sounds mark your turn, a sent message and each step the agent takes, and now and then it says what the agent is doing. While Claude or Codex works it listens only for “tell it…”, “stop the agent” and “what is it doing?”. From any chat, “tell the hotel chat to run the tests” sends to another one: it says the chat’s name first, and “stop” cancels."
                     : "Voice Mode is the waveform button in a chat. End a message with “voice send now” to send it. It reads the start of each reply (say “read more” for the rest), and stops reading when you talk over it. It reads the agent’s questions too: answer yes, no, or an option number. It keeps going with the screen locked: sounds mark your turn, a sent message and each step the agent takes, and now and then it says what the agent is doing. While Claude or Codex works it listens only for “tell it…”, “stop the agent” and “what is it doing?”. From any chat, “tell the hotel chat to run the tests” sends to another one: it says the chat’s name first, and “stop” cancels.")
-                    + (summaries ? " With short spoken summaries, Claude and Codex are asked to end each reply with one line to hear, and that is read instead of the start. The request shows in the terminal." : ""))
+                    + (summaries ? " With short spoken summaries, Claude and Codex are asked to end each reply with one line to hear, and that is read instead of the start. The request shows in the terminal." : "")
+                    + " Voice Mode can say when another chat finishes or has a question: one you sent something to by voice, or any. Ask “which chats need me?” at any time.")
             }
         }
         .skinnedList()

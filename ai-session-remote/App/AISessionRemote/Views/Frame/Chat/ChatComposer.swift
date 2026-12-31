@@ -65,6 +65,8 @@ struct ChatComposer: View {
     var voiceChats: () -> [VoiceChat] = { [] }
     /// Sends words to one of them.
     var onRelay: (VoiceChat, String) async -> RelayResult = { _, _ in .failed }
+    /// How they are doing; nil while the hub can't be reached.
+    var chatStates: () -> [ChatNews.Entry]? = { nil }
 
     /// This composer's claim on Voice Mode, which is one at a time across the app.
     @State private var voiceOwner = UUID()
@@ -301,6 +303,9 @@ struct ChatComposer: View {
         .task(id: isWorking) {
             if isWorking { await reportProgress() }
         }
+        .task(id: NewsTask(isOn: voiceEnabled, isTaken: isTaken)) {
+            if voiceEnabled { await tellAboutOthers(isTaken: isTaken) }
+        }
         .task(id: needsScreen) {
             // The hub's status lags behind an answer and ahead of the question on screen.
             guard needsScreen, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
@@ -419,6 +424,31 @@ struct ChatComposer: View {
     private static let promptReadingID = "voice.prompt"
     private static let progressReadingID = "voice.progress"
     private static let relayReadingID = "voice.relay"
+    private static let newsReadingID = "voice.news"
+
+    private struct NewsTask: Equatable {
+        let isOn: Bool, isTaken: Bool
+    }
+
+    /// Something in this chat comes before news of others.
+    private var isTaken: Bool { focused || isSending || promptShowing || prompt != nil }
+
+    /// Says when another chat finishes or has a question. Started anew when `isTaken` changes:
+    /// a running task keeps the values this view had when it began.
+    @MainActor
+    private func tellAboutOthers(isTaken: Bool) async {
+        let reading = ReadAloud.shared
+        let room = VoiceNews.Room(
+            speak: { speak($0, id: Self.newsReadingID, language: nil) },
+            isSpeaking: { reading.speakingID == Self.newsReadingID },
+            isReadingElse: { reading.isSpeaking && reading.speakingID != Self.newsReadingID },
+            isTaken: { isTaken || relay.isPending || !voicePreview.isEmpty }
+        )
+        while !Task.isCancelled, voiceEnabled {
+            VoiceNews.shared.step(chatStates(), scope: VoiceModeSettings.otherChats, in: room)
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
 
     private func setUpRelay() {
         let reading = ReadAloud.shared
@@ -439,6 +469,10 @@ struct ChatComposer: View {
     private func relayTakes(_ phrase: String, heard: String?, over reading: String?, confirmed: Bool, busy: Bool) -> Bool {
         var heard = heard
         if let said = heard, case let .send(message?) = VoiceCommand(said) { heard = message }
+        if let heard, ChatNews.isAsked(heard, over: reading) {
+            speak(VoiceNews.shared.answer(chatStates()), id: Self.relayReadingID, language: nil)
+            return true
+        }
         if let heard, let command = reading.map({ ChatVoice.command(in: heard, over: $0) }) ?? ChatVoice.command(heard),
            relay.start(command, among: voiceChats(), here: { sayHere($0, busy: busy) }) { return true }
         // These have their own meaning, also while a message waits.
@@ -601,7 +635,7 @@ struct ChatComposer: View {
                         voicePreview = mine
                         changedAt = clock.now
                     }
-                    if !heard.isEmpty, clock.now - changedAt >= pause { break }
+                    if !heard.isEmpty, clock.now - changedAt >= pause * pauseShare(after: heard, busy: busy) { break }
                 }
                 if restart {
                     capture.cancel()
@@ -674,6 +708,25 @@ struct ChatComposer: View {
                 return
             }
         }
+    }
+
+    /// Half the pause after a complete command: nothing follows it. A little more in a long
+    /// message, where people stop to think. An answer to a question keeps the full pause:
+    /// "yes" may go on.
+    private func pauseShare(after heard: String, busy: Bool) -> Double {
+        var isCommand = ChatNews.isAsked(heard)
+        switch VoiceCommand(heard) {
+        case .send, .discard, .stop, .readMore: isCommand = true
+        case .quiet, .dictate: break
+        }
+        if busy {
+            switch BusyVoice.command(heard) {
+            case .stopAgent, .progress, .stopVoiceMode: isCommand = true
+            case .tell, nil: break
+            }
+        }
+        if isCommand { return 0.5 }
+        return heard.split(separator: " ").count > 20 ? 1.1 : 1
     }
 
     /// How long after such a cut a phrase may begin and still be the rest of it.
