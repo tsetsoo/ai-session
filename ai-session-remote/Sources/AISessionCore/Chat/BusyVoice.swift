@@ -23,10 +23,10 @@ public enum BusyVoice {
         "what is claude doing", "what's claude doing", "what is codex doing", "what's codex doing",
     ]
     private static let leads: [[String]] = (["it"] + agents).map { ["tell"] + $0.split(separator: " ").map(String.init) }
-    private static let opening: Set<String> = ["ok", "okay", "hey", "please", "and", "also", "um", "uh"]
+    static let opening: Set<String> = ["ok", "okay", "hey", "please", "and", "also", "um", "uh"]
     private static let closing: Set<String> = ["please", "now", "right"]
     /// "Tell it to stop" is not a message.
-    private static let stopWords: Set<String> = ["stop", "stop working", "stop it", "stop that", "cancel"]
+    static let stopWords: Set<String> = ["stop", "stop working", "stop it", "stop that", "cancel"]
 
     /// A phrase heard with nothing being read: it has to start with the command.
     public static func command(_ phrase: String) -> Command? {
@@ -37,24 +37,27 @@ public enum BusyVoice {
     /// else before it means the command is part of a longer sentence ("don't stop the agent"),
     /// and one made with words the reading said itself doesn't count.
     public static func command(in heard: String, over reading: String) -> Command? {
+        let said = " " + words(in: reading).map(\.word).joined(separator: " ") + " "
+        guard let command = afterEcho(in: heard, of: reading, { parse($0, of: heard) }) else { return nil }
+        switch command {
+        case .tell:
+            if leads.contains(where: { said.contains(" " + $0.joined(separator: " ") + " ") }) { return nil }
+        case .stopAgent:
+            // "Stop", then the reading's own "… the agent …", is not "stop the agent".
+            if (agents + ["the task"]).contains(where: { said.contains(" \($0) ") }) { return nil }
+        case .progress, .stopVoiceMode:
+            break
+        }
+        return command
+    }
+
+    /// The first command `parse` finds in `heard` with nothing before it but the reading's echo.
+    static func afterEcho<Found>(in heard: String, of reading: String, _ parse: (ArraySlice<Word>) -> Found?) -> Found? {
         let all = words(in: heard)
-        let read = words(in: reading).map(\.word)
         // "ChatComposer.swift" is heard as "chat composer swift".
-        let echo = Set(read + words(in: spacedNames(reading)).map(\.word))
-        let said = " " + read.joined(separator: " ") + " "
+        let echo = Set((words(in: reading) + words(in: spacedNames(reading))).map(\.word))
         for start in all.indices {
-            if let command = parse(all[start...], of: heard) {
-                switch command {
-                case .tell:
-                    if leads.contains(where: { said.contains(" " + $0.joined(separator: " ") + " ") }) { return nil }
-                case .stopAgent:
-                    // "Stop", then the reading's own "… the agent …", is not "stop the agent".
-                    if (agents + ["the task"]).contains(where: { said.contains(" \($0) ") }) { return nil }
-                case .progress, .stopVoiceMode:
-                    break
-                }
-                return command
-            }
+            if let found = parse(all[start...]) { return found }
             let word = all[start].word
             guard echo.contains(word) || numbers.contains(word) || word.allSatisfy(\.isNumber) else { return nil }
         }
@@ -68,11 +71,11 @@ public enum BusyVoice {
         "sixty", "seventy", "eighty", "ninety", "hundred",
     ]
 
-    private static func spacedNames(_ text: String) -> String {
+    static func spacedNames(_ text: String) -> String {
         text.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
     }
 
-    private typealias Word = (word: String, range: Range<String.Index>)
+    typealias Word = (word: String, range: Range<String.Index>)
 
     private static func parse(_ phrase: ArraySlice<Word>, of text: String) -> Command? {
         var rest = phrase.drop { opening.contains($0.word) }
@@ -96,7 +99,7 @@ public enum BusyVoice {
         return words.map(\.word).joined(separator: " ")
     }
 
-    private static func words(in text: String) -> [Word] {
+    static func words(in text: String) -> [Word] {
         var result: [Word] = []
         var start: String.Index?
         func close(at end: String.Index) {

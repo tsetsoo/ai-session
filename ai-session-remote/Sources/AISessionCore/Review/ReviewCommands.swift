@@ -8,6 +8,8 @@ extension TmuxCommandBuilder {
     public static let reviewNotReadyExitCode: Int32 = 75
     /// Exit status of `send` when the conversation's tmux session isn't running.
     public static let reviewNoSessionExitCode: Int32 = 66
+    /// Exit status of `send --unless-question` while a menu is on that screen.
+    public static let reviewQuestionExitCode: Int32 = 79
     /// Not a git repository, or the folder is gone.
     public static let reviewNoRepositoryExitCode: Int32 = 69
     /// A revision that isn't in the repository (any more), or an empty message.
@@ -52,9 +54,12 @@ extension TmuxCommandBuilder {
 
     /// The message travels base64-encoded, so no byte of it is ever shell syntax. The helper
     /// decodes it itself: `base64 -d` vs `-D` differs between hosts.
-    public static func reviewSend(tmuxName: String, message: String) -> String {
+    /// `unlessQuestion`: refused while a menu is on that screen; a helper that predates the check
+    /// answers 64 instead of sending without it.
+    public static func reviewSend(tmuxName: String, message: String, unlessQuestion: Bool = false) -> String {
         let encoded = Data(message.utf8).base64EncodedString()
-        return wrap("printf '%s' \(shellQuote(encoded)) | \(reviewHelper) send --base64 \(shellQuote(tmuxName))")
+        let flags = unlessQuestion ? "--base64 --unless-question" : "--base64"
+        return wrap("printf '%s' \(shellQuote(encoded)) | \(reviewHelper) send \(flags) \(shellQuote(tmuxName))")
     }
 
     /// Starts a reviewer agent on `from`..`to`, detached; `reviewResult` reads how it went.

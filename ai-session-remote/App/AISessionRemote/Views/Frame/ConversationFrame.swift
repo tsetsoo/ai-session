@@ -527,6 +527,7 @@ struct ConversationFrame: View {
             PhoneConversationView(
                 conversation: conversation ?? open.conversation, config: open.config, store: store,
                 terminal: terminal, inputDestination: inputDestination(for: open), isFrontmost: isFrontmost, status: liveStatus,
+                voiceChats: { voiceChats(onScreen: conversation ?? open.conversation) }, onRelay: { await relay($1, to: $0) },
                 showsChat: $showsChat
             ) {
                 liveTerminal(open)
@@ -574,6 +575,35 @@ struct ConversationFrame: View {
             ))
         }
     }
+
+    #if os(iOS)
+    /// The chats Voice Mode can send to: running, on a todo that isn't done, with an agent whose
+    /// questions the computer can recognize.
+    private func voiceChats(onScreen current: Conversation) -> [VoiceChat] {
+        guard let appModel else { return [] }
+        let todos = Dictionary(store.todos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return appModel.board.open.compactMap { conversation in
+            guard let todo = todos[conversation.todoId], !todo.completed, !conversation.sessionId.isEmpty,
+                  ["claude", "codex"].contains(conversation.tool) else { return nil }
+            let main = store.displayed(forTodo: todo.id, selectedKey: appModel.conversationKey(forTodo: todo.id))
+            let project = conversation.projectId ?? todo.projectId
+            return VoiceChat(
+                id: conversation.listKey, todoID: todo.id, title: todo.title, label: conversation.label,
+                project: project.flatMap { id in store.projects.first { $0.id == id }?.name }, tool: conversation.tool,
+                isMain: main?.listKey == conversation.listKey, isCurrent: conversation.listKey == current.listKey
+            )
+        }
+    }
+
+    private func relay(_ message: String, to chat: VoiceChat) async -> RelayResult {
+        guard let conversation = store.conversations.values.first(where: { $0.listKey == chat.id }) else { return .notRunning }
+        guard let config = try? HostLookup.config(for: conversation.computer, in: hosts) else { return .failed }
+        return await ChatSender(
+            exec: { try await NIOSSHClient().exec(config, command: $0) },
+            transcript: { try await store.conversationMessages(of: conversation, config: config, previous: $0) }
+        ).send(message, to: conversation)
+    }
+    #endif
 
     #if os(macOS)
     private func todoShell(_ open: OpenTodoConversation) -> some View {

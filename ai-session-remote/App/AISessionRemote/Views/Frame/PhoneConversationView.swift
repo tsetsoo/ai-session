@@ -15,6 +15,9 @@ struct PhoneConversationView<TerminalContent: View>: View {
     let inputDestination: String
     let isFrontmost: Bool
     let status: ConversationStatus?
+    /// The running chats, and sending to one of them, for Voice Mode.
+    var voiceChats: () -> [VoiceChat] = { [] }
+    var onRelay: (VoiceChat, String) async -> RelayResult = { _, _ in .failed }
     @Binding var showsChat: Bool
     @ViewBuilder let terminalContent: () -> TerminalContent
 
@@ -272,7 +275,9 @@ struct PhoneConversationView<TerminalContent: View>: View {
                 // Tested with these two: a message sent mid-task joins the work, and Escape stops it.
                 agentListens: isBusy && ["claude", "codex"].contains(conversation.tool),
                 onTell: tellByVoice,
-                onInterrupt: interruptByVoice
+                onInterrupt: interruptByVoice,
+                voiceChats: voiceChats,
+                onRelay: onRelay
             )
         }
         .background(DS.windowBackground ?? Color(uiColor: .systemGroupedBackground))

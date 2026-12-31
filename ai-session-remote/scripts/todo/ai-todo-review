@@ -7,7 +7,7 @@ Usage:
                             [--unified N] [--max-bytes N] [--ref <branch>]
   ai-todo-review keep <cwd> <sha>
   ai-todo-review log <cwd> [--limit N] [--before <ISO time>] [--ref <branch>]
-  ai-todo-review send [--base64] <tmux_name>   (the message on stdin)
+  ai-todo-review send [--base64] [--unless-question] <tmux_name>   (the message on stdin)
   ai-todo-review run <cwd> --from <sha> --to <sha> --tool claude|codex --id <id> [--ref <branch>]
                          [--model M] [--context <path>]... [--brief-base64]   (the brief on stdin)
   ai-todo-review result <id>
@@ -48,6 +48,8 @@ send    pastes stdin into the tmux session `<tmux_name>` as a bracketed paste, t
         Paste end markers (ESC[201~) in the message are dropped, so it can't end the paste
         early. Refused (exit 75) while the program there hasn't turned bracketed paste on:
         line by line, every newline would submit.
+        --unless-question: refused (exit 79) while a menu is on that screen, where Return would
+        pick its highlighted answer. Looked at before the paste and again before Return.
 
 run     starts a reviewer agent on the changes --from..--to, detached, and prints {"id", "state"}
         at once. claude runs as `claude -p` with only Read, Grep and Glob; codex as `codex exec`
@@ -97,7 +99,7 @@ Exit codes: 64 bad arguments, 65 unknown revision or empty message (or nothing t
 67 the PR/MR moved on from --head, 77 gh/glab failed (their words on stderr), 78 some
 GitLab comments were posted before a later step failed, 66 no such tmux
 session, 69 not a git repository (or cwd missing), 70 git failed (its message on stderr),
-75 the pane isn't ready for a paste, 90 git, tmux, claude or codex missing.
+75 the pane isn't ready for a paste, 79 a question is on its screen, 90 git, tmux, claude or codex missing.
 """
 import base64
 import binascii
@@ -466,12 +468,32 @@ PASTE_END = b"\x1b[201~"
 PASTE_SETTLE_SECONDS = float(os.environ.get("AI_TODO_REVIEW_PASTE_SETTLE", "0.3"))
 
 
+MENU_CURSOR = re.compile(r"^\W*[❯›]\s*\d+[.)]\s")
+MENU_FOOTER = re.compile(r"\b(enter|esc|escape) to (confirm|select|cancel|submit)", re.I)
+
+
+def shows_question(target):
+    """Whether a Claude or Codex menu is on the pane (AgentInterruption.mayShowMenu in the app).
+    A pane that can't be read counts as one: nothing is sent unchecked."""
+    # -u: over SSH there may be no locale, and the menu's cursor has to come out as it is.
+    screen = tmux("-u", "capture-pane", "-p", "-t", target)
+    if screen.returncode != 0:
+        return True
+    lines = [row for row in screen.stdout.decode("utf-8", "replace").splitlines() if row.strip()][-12:]
+    if any("esc to interrupt" in row.lower() for row in lines):
+        return False
+    return any(MENU_CURSOR.search(row) or MENU_FOOTER.search(row) for row in lines)
+
+
 def cmd_send(args):
-    encoded = bool(args) and args[0] == "--base64"
-    if encoded:
+    flags = set()
+    while args and args[0] in ("--base64", "--unless-question"):
+        flags.add(args[0])
         args = args[1:]
-    if len(args) != 1 or not args[0]:
-        die("usage: ai-todo-review send [--base64] <tmux_name> < message", 64)
+    encoded = "--base64" in flags
+    careful = "--unless-question" in flags
+    if len(args) != 1 or not args[0] or args[0].startswith("--"):
+        die("usage: ai-todo-review send [--base64] [--unless-question] <tmux_name> < message", 64)
     name = args[0]
     message = sys.stdin.buffer.read()
     if encoded:
@@ -502,6 +524,8 @@ def cmd_send(args):
     flag = tmux("display-message", "-p", "-t", target, "#{bracket_paste_flag}")
     if flag.returncode != 0 or flag.stdout.decode().strip() not in ("1", ""):
         die("%s isn't ready for a paste" % name, 75)
+    if careful and shows_question(target):
+        die("%s has a question on screen" % name, 79)
     buffer = "ai-review-%d" % os.getpid()
     if tmux("load-buffer", "-b", buffer, "-", stdin=message.rstrip(b"\n")).returncode != 0:
         die("couldn't load the message into tmux", 75)
@@ -511,6 +535,8 @@ def cmd_send(args):
         die("couldn't paste into %s" % name, 75)
     # A TUI may still be taking in a long paste; Return inside that would only add a line.
     time.sleep(PASTE_SETTLE_SECONDS)
+    if careful and shows_question(target):
+        die("%s has a question on screen" % name, 79)
     tmux("send-keys", "-t", target, "Enter")
     print(json.dumps({"sent": len(message)}))
 
