@@ -199,4 +199,17 @@ final class TerminalSelectionTests: XCTestCase {
     func testDraggingOverALinkSelectsInsteadOfOpening() throws {
         XCTAssertEqual(try click(on: mouseOn + "https://example.com/a", from: 2, to: 90).links, [])
     }
+
+    func testARelativePathInOutputIsOneLink() throws {
+        XCTAssertEqual(try click(on: mouseOn + "src/app/main.swift:12").links, ["src/app/main.swift:12"])
+    }
+
+    func testClickedPathMenuSaysWhyAndOffersCopy() throws {
+        let (owner, menu) = ClickedPathMenu.testing(path: "/r/a.swift", title: "This file is on mac")
+        withExtendedLifetime(owner) {
+            XCTAssertEqual(menu.items.map(\.title), ["This file is on mac", "/r/a.swift", "", "Copy Path"])
+            XCTAssertEqual(menu.items.map(\.isEnabled).last, true)
+            XCTAssertTrue(menu.items.last?.target === owner)
+        }
+    }
 }

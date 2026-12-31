@@ -599,6 +599,7 @@ struct ConversationFrame: View {
                     )),
                     hostName: open.conversation.computer.name,
                     inputDestination: inputDestination(for: open),
+                    folder: open.conversation.cwd,
                     focusOnConnect: false,
                     isFrontmost: isFrontmost && shellVisible,
                     isOnScreen: (isOnScreen ?? isFrontmost) && shellVisible,
@@ -640,6 +641,7 @@ struct ConversationFrame: View {
                 mode: .attach(attachCommand(for: open)),
                 hostName: conversation.computer.name,
                 inputDestination: inputDestination(for: open),
+                folder: conversation.cwd,
                 focusOnConnect: showsTerminalGrid,
                 handle: terminal,
                 onConnectionFailed: { error in

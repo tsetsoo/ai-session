@@ -92,6 +92,10 @@ final class TerminalCoordinator: TerminalViewDelegate {
     /// The visible rows, at most every `screenCheckDelay` after output arrives. Set it to watch
     /// for a Claude or Codex question (see `TerminalPrompt`).
     var onScreenChange: (([String]) -> Void)?
+    /// The folder the conversation works in, where a clicked relative path starts.
+    var linkFolder: String?
+    /// The computer's name, for a clicked path that is on it and not here.
+    var linkHostName: String?
     /// Pasted photos on their way to the computer; the surface shows their status.
     let photoUploads = PhotoUploads()
     private var screenCheckPending = false
@@ -596,9 +600,26 @@ final class TerminalCoordinator: TerminalViewDelegate {
         #if os(macOS)
         if let view = source as? LocalClipboardTerminalView, !view.shouldOpenClickedLink() { return }
         #endif
-        switch TerminalLink.target(for: request.link) {
+        #if os(macOS)
+        let isLocal = ThisMac.matches(hostConfig)
+        #else
+        let isLocal = false
+        #endif
+        switch TerminalLink.target(for: request.link, folder: linkFolder, isLocal: isLocal) {
         case .web(let url): PlatformSupport.open(url)
         case .file(let url): PlatformSupport.reveal(url)
+        case .missing(let path):
+            #if os(macOS)
+            ClickedPathMenu.show(path: path, title: "File not found", in: source)
+            #else
+            break
+            #endif
+        case .remote(let path):
+            #if os(macOS)
+            ClickedPathMenu.show(path: path, title: "This file is on \(linkHostName ?? hostConfig.host)", in: source)
+            #else
+            break
+            #endif
         case nil: break
         }
     }
