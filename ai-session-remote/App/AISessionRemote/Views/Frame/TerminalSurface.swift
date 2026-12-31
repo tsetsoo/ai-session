@@ -204,6 +204,48 @@ final class LocalClipboardTerminalView: TerminalView {
     }
 }
 
+/// A menu at the pointer for a clicked path Finder can't show: why, and Copy Path. Copying
+/// without asking would let a stray click replace the clipboard.
+final class ClickedPathMenu: NSObject {
+    private let path: String
+
+    private init(path: String) { self.path = path }
+
+    static func show(path: String, title: String, in view: NSView) {
+        // After the click is handled: the menu runs its own event loop until it closes.
+        DispatchQueue.main.async { [weak view] in
+            guard let view, let window = view.window else { return }
+            let owner = ClickedPathMenu(path: path)
+            let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            withExtendedLifetime(owner) {
+                _ = owner.menu(title: title).popUp(positioning: nil, at: point, in: view)
+            }
+        }
+    }
+
+    static func testing(path: String, title: String) -> (owner: ClickedPathMenu, menu: NSMenu) {
+        let owner = ClickedPathMenu(path: path)
+        return (owner, owner.menu(title: title))
+    }
+
+    private func menu(title: String) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for text in [title, path] {
+            let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let copy = NSMenuItem(title: "Copy Path", action: #selector(copyPath), keyEquivalent: "")
+        copy.target = self
+        menu.addItem(copy)
+        return menu
+    }
+
+    @objc private func copyPath() { PlatformSupport.pasteboardString = path }
+}
+
 /// Hosts the terminal and, while disconnected, the Reconnect card in front of it.
 /// The card is a subview, so AppKit hit testing reaches the button. Hidden grids keep their
 /// dimensions until held output has been parsed at the size that produced it.
@@ -502,6 +544,7 @@ struct TerminalSurface: View {
     let mode: TerminalMode
     private let hostName: String?
     private let inputDestination: String
+    private let folder: String?
     private let focusOnConnect: Bool
     private let handle: TerminalHandle?
     private let onDetach: (() -> Void)?
@@ -549,6 +592,7 @@ struct TerminalSurface: View {
 
     /// - Parameters:
     ///   - hostName: shown while connecting; defaults to the config's host.
+    ///   - folder: where the conversation works; a clicked relative path starts there.
     ///   - handle: filled in so the caller's menus can reconnect, copy, paste and focus.
     ///   - onDetach: when set, the disconnected state offers Detach next to Reconnect.
     ///   - disconnectedMessage: the line under "Disconnected" when the connection was lost.
@@ -564,6 +608,7 @@ struct TerminalSurface: View {
         mode: TerminalMode,
         hostName: String? = nil,
         inputDestination: String? = nil,
+        folder: String? = nil,
         focusOnConnect: Bool = true,
         handle: TerminalHandle? = nil,
         onDetach: (() -> Void)? = nil,
@@ -585,6 +630,7 @@ struct TerminalSurface: View {
         self.mode = mode
         self.hostName = hostName
         self.inputDestination = inputDestination ?? hostName ?? config.host
+        self.folder = folder
         self.focusOnConnect = focusOnConnect
         self.handle = handle
         self.onDetach = onDetach
@@ -742,6 +788,10 @@ struct TerminalSurface: View {
         }
         .overlay(alignment: .top) {
             FileAttachmentStatus(attachments: fileAttachments).padding(.top, 8)
+        }
+        .onChange(of: folder, initial: true) { _, folder in
+            coordinator.linkFolder = folder
+            coordinator.linkHostName = hostName
         }
         .onChange(of: connectionState) { _, state in
             if state != .connected { fileAttachments.cancel() }
