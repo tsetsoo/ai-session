@@ -465,4 +465,59 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
  Esc to cancel · Tab to amend
 """#
+
+    // Claude Code 2.1.358: the same menus with their key hints reworded.
+    static let claudeQuestionReordered = #"""
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Team
+ ▝▝   ▝▝   /private/tmp/relay/promptlab
+
+
+❯ Use the AskUserQuestion tool to ask me which colour I prefer, with options Red, Green and Blue.
+  Nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Colour
+
+  Which colour do you prefer?
+  ❯ 1. Red
+       You prefer red.
+    2. Green
+       You prefer green.
+    3. Blue
+       You prefer blue.
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+"""#
+
+    static let claudeEditReordered = #"""
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Team
+ ▝▝   ▝▝   /private/tmp/relay/promptlab
+
+
+❯ Edit a.txt so it says hello world instead of hi, using the Edit tool. Nothing else.
+
+  Read 1 file (ctrl+o to expand)
+
+⏺ Update(a.txt)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ a.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1 -hi
+ 1 +hello world
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to a.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this
+      session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel
+"""#
 }
