@@ -61,10 +61,15 @@ struct ChatComposer: View {
     /// Sends words to the working agent; false when they weren't delivered.
     var onTell: (String) async -> Bool = { _ in false }
     var onInterrupt: () async -> AgentInterruptResult = { .notWorking }
+    /// The running chats, for "tell the hotel chat to …".
+    var voiceChats: () -> [VoiceChat] = { [] }
+    /// Sends words to one of them.
+    var onRelay: (VoiceChat, String) async -> RelayResult = { _, _ in .failed }
 
     /// This composer's claim on Voice Mode, which is one at a time across the app.
     @State private var voiceOwner = UUID()
     @State private var voiceCapture = Dictation()
+    @State private var relay = VoiceRelay()
     @State private var voiceLease: UUID?
     @State private var lastSpokenReply: String?
     @State private var voicePreview = ""
@@ -358,6 +363,7 @@ struct ChatComposer: View {
     private var needsScreen: Bool { voiceEnabled && connected && promptShowing && prompt == nil }
 
     private var voiceStatus: String {
+        if let status = relay.status { return status }
         if focused { return "Voice Mode is paused while you type." }
         if prompt != nil {
             if case .answering = mode { return "Say what to tell it, then pause." }
@@ -384,6 +390,7 @@ struct ChatComposer: View {
             dictationError = nil
             do {
                 try VoiceConversation.shared.start(owner: voiceOwner)
+                setUpRelay()
                 lastSpokenPrompt = nil
                 speakPrompt()
             } catch {
@@ -396,6 +403,7 @@ struct ChatComposer: View {
     /// after Voice Mode ended elsewhere (a call, another chat taking it).
     private func stopVoice() {
         if agentListens { keepTell() }
+        relay.stop()
         voiceLease = nil
         voiceCapture.cancel()
         voicePreview = ""
@@ -410,6 +418,48 @@ struct ChatComposer: View {
 
     private static let promptReadingID = "voice.prompt"
     private static let progressReadingID = "voice.progress"
+    private static let relayReadingID = "voice.relay"
+
+    private func setUpRelay() {
+        let reading = ReadAloud.shared
+        relay.surroundings = VoiceRelay.Surroundings(
+            speak: { if voiceEnabled { speak($0, id: Self.relayReadingID, language: nil) } },
+            isSpeaking: { reading.speakingID == Self.relayReadingID },
+            isReadingElse: { reading.isSpeaking && reading.speakingID != Self.relayReadingID },
+            isHearing: { !voicePreview.isEmpty },
+            isListening: { voiceCapture.phase == .running },
+            deliver: onRelay,
+            keep: keepUnsent,
+            arrived: { if voiceEnabled { VoiceSounds.play(.sent) } }
+        )
+    }
+
+    /// Words for another chat, or about a message waiting to go to one. `heard` is everything the
+    /// recognizer confirmed, `phrase` the user's part of it.
+    private func relayTakes(_ phrase: String, heard: String?, over reading: String?, confirmed: Bool, busy: Bool) -> Bool {
+        var heard = heard
+        if let said = heard, case let .send(message?) = VoiceCommand(said) { heard = message }
+        if let heard, let command = reading.map({ ChatVoice.command(in: heard, over: $0) }) ?? ChatVoice.command(heard),
+           relay.start(command, among: voiceChats(), here: { sayHere($0, busy: busy) }) { return true }
+        // These have their own meaning, also while a message waits.
+        if VoiceCommand(phrase) == .stop { return false }
+        if busy, let heard, (reading.map { BusyVoice.command(in: heard, over: $0) } ?? BusyVoice.command(heard)) != nil { return false }
+        // With a question on screen, "yes" is its answer and not the rest of the message.
+        return relay.hears(phrase, confirmed: confirmed, working: busy || prompt != nil, here: { sayHere($0, busy: busy) })
+    }
+
+    /// The chat named was the one on screen.
+    private func sayHere(_ message: String, busy: Bool) {
+        if prompt != nil || promptShowing || unsentInDraft {
+            keepUnsent(message)
+            speakWhenQuiet(Self.notSent)
+        } else if busy {
+            tellAgent(message)
+        } else {
+            draft = QuickAdd.text(typed: draft, dictated: message)
+            sendVoiceDraft()
+        }
+    }
 
     private func speakPrompt() {
         guard voiceEnabled, let prompt, prompt.signature != lastSpokenPrompt else { return }
@@ -504,6 +554,7 @@ struct ChatComposer: View {
                 let reading = ReadAloud.shared.isSpeaking ? ReadAloud.shared.spokenText ?? "" : nil
                 let bargeIn = reading.map(BargeIn.init(reading:))
                 let pause = autoSend ? VoiceModeSettings.pause : VoiceModeSettings.phrasePause
+                SpeechHints.names = ChatVoice.hints(for: voiceChats())
                 try await capture.start()
                 if bargeIn != nil {
                     turnSounded = false
@@ -589,6 +640,13 @@ struct ChatComposer: View {
                         phrase = ""
                         if !busy { speakWhenQuiet("Please say that again.") }
                     }
+                }
+                if !phrase.isEmpty, userFrom != nil,
+                   relayTakes(phrase, heard: capture.finalTranscript, over: reading, confirmed: confirmed, busy: busy) {
+                    capture.cancel()
+                    voicePreview = ""
+                    try await Task.sleep(for: .milliseconds(350))
+                    continue
                 }
                 if busy {
                     let final = userFrom == nil ? nil : capture.finalTranscript

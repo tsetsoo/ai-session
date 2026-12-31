@@ -156,6 +156,12 @@ final class AnalyzerSpeechSession: SpeechSession {
         self.input = input
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         self.analyzer = analyzer
+        if !SpeechHints.names.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = SpeechHints.names
+            // Only a help: without it names may be spelled differently.
+            try? await analyzer.setContext(context)
+        }
 
         resultsTask = Task { [weak self] in
             var transcript = TranscriptAccumulator()

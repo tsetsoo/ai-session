@@ -57,14 +57,11 @@ public struct TerminalPrompt: Equatable, Sendable {
                 clean($0).trimmingCharacters(in: .whitespaces).lowercased()
             }
             guard let start = tail.indices.first(where: { start in
-                let text = tail[start...]
-                    .joined(separator: " ")
-                return text == "esc to cancel" || text == "esc to cancel · tab to amend" ||
-                    (text.hasPrefix("enter to select ·") && text.hasSuffix("esc to cancel")) ||
-                    text == "press enter to confirm or esc to cancel"
+                let text = tail[start...].joined(separator: " ")
+                return text == "press enter to confirm or esc to cancel" || isFooter(text)
             }) else { return nil }
             footer = tailStart + start
-            approvalLabels = !tail[start].hasPrefix("enter to select")
+            approvalLabels = !tail[start...].joined(separator: " ").contains("enter to select")
         }
         let lines = screen.map(clean)
 
@@ -160,6 +157,15 @@ public struct TerminalPrompt: Equatable, Sendable {
             options: parsed.map { Option(label: stripHint($0.label), detail: $0.detail, needsText: needsText(stripHint($0.label))) },
             selected: cursors[0]
         )
+    }
+
+    private static let footerHints: Set<String> = ["esc to cancel", "tab to amend", "enter to select", "↑/↓ to navigate"]
+
+    /// Claude's key hints under a menu. Their order differs between its versions.
+    private static func isFooter(_ text: String) -> Bool {
+        let hints = text.components(separatedBy: " · ").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard hints.contains("esc to cancel"), let first = hints.first, footerHints.contains(first) else { return false }
+        return hints.contains("enter to select") || hints.allSatisfy(footerHints.contains)
     }
 
     private static func clean(_ line: String) -> String {

@@ -20,6 +20,22 @@ final class TerminalPromptTests: XCTestCase {
         XCTAssertEqual(prompt.options.map(\.needsText), [false, false, false, false])
     }
 
+    func testClaudeKeyHintsInTheirNewerOrder() throws {
+        let edit = try XCTUnwrap(parse(TerminalPromptFixtures.claudeEditReordered))
+        XCTAssertEqual(edit.question, "Do you want to make this edit to a.txt?")
+        XCTAssertEqual(edit.options.count, 3)
+        XCTAssertTrue(edit.options[1].label.hasSuffix("for this session"), edit.options[1].label)
+        let question = try XCTUnwrap(parse(TerminalPromptFixtures.claudeQuestionReordered))
+        XCTAssertEqual(question.question, "Which colour do you prefer?")
+        XCTAssertEqual(question.options.map(\.label), ["Red", "Green", "Blue", "Type something else"])
+        XCTAssertEqual(question.options[0].detail, "You prefer red.")
+        XCTAssertTrue(question.options[3].typesInPlace)
+        // The hints wrapped onto two rows.
+        let narrow = TerminalPromptFixtures.claudeQuestionReordered
+            .replacingOccurrences(of: "enter to select · esc", with: "enter to\n  select · esc")
+        XCTAssertEqual(parse(narrow)?.options.map(\.label), question.options.map(\.label))
+    }
+
     func testClaudeBashPromptAtPhoneWidth() throws {
         let prompt = try XCTUnwrap(parse(TerminalPromptFixtures.claudeBashNarrow))
         XCTAssertEqual(prompt.question, "Do you want to proceed?")

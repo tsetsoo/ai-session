@@ -4629,6 +4629,48 @@ status=0; printf 'x' | PATH="${SANDBOX}/no-tmux" "$rv_python" "$REVIEW" send rv-
 [[ $status -eq 90 && "$(cat "${SANDBOX}/rv-notmux.err")" == "tmux not found" ]] || fail "missing tmux: $status $(cat "${SANDBOX}/rv-notmux.err")"
 pass "review_send_pastes_bracketed_or_refuses"
 
+# send --unless-question: nothing reaches a pane with a menu on it, whichever agent drew it.
+RV_Q_OUT="${SANDBOX}/review-question.out"
+rv_question_pane() { # <screen text>
+  tmux -L "$SOCK" kill-session -t '=rv-question' 2>/dev/null || true
+  rm -f "$RV_Q_OUT"
+  printf '%s\n' "$1" >"${SANDBOX}/review-question.txt"
+  cat >"${SANDBOX}/review-question.sh" <<PANE
+#!/bin/sh
+cat "${SANDBOX}/review-question.txt"
+stty raw -echo
+printf '\033[?2004h'
+exec cat >"$RV_Q_OUT"
+PANE
+  chmod +x "${SANDBOX}/review-question.sh"
+  tmux -L "$SOCK" new-session -d -s rv-question -x 100 -y 30 "${SANDBOX}/review-question.sh"
+  for _ in $(seq 1 50); do
+    [[ "$(tmux -L "$SOCK" display-message -p -t '=rv-question:' '#{bracket_paste_flag}')" == 1 ]] && break
+    sleep 0.1
+  done
+}
+# No locale, as when the app runs it over SSH.
+rv_careful() { status=0; printf 'run the tests' | env -u LANG -u LC_ALL -u LC_CTYPE "$REVIEW" send --unless-question rv-question >/dev/null 2>&1 || status=$?; }
+for rv_menu in $' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend' \
+               $'  Would you like to run the following command?\n› 1. Yes, proceed (y)\n  2. No (esc)' \
+               $'❯ No, exit\n  Yes, I trust this folder\n\n Enter to confirm · Esc to cancel'; do
+  rv_question_pane "$rv_menu"
+  rv_careful
+  [[ $status -eq 79 ]] || fail "send over a question exit $status: $rv_menu"
+  sleep 0.2
+  [[ ! -s "$RV_Q_OUT" ]] || fail "typed into a question: $(od -c "$RV_Q_OUT" | head -3)"
+done
+for rv_screen in $'❯ \n  ⏵⏵ auto mode on' $'› Ask Codex to do anything\n  ? for shortcuts' \
+                 $'✻ Working\n❯ \n  auto mode on · esc to interrupt'; do
+  rv_question_pane "$rv_screen"
+  rv_careful
+  [[ $status -eq 0 ]] || fail "send with no question exit $status: $rv_screen"
+  for _ in $(seq 1 50); do grep -q 'run the tests' "$RV_Q_OUT" 2>/dev/null && break; sleep 0.1; done
+  grep -q 'run the tests' "$RV_Q_OUT" || fail "not typed: $rv_screen"
+done
+tmux -L "$SOCK" kill-session -t '=rv-question' 2>/dev/null || true
+pass "review_send_unless_question"
+
 # ai-todo-review run / result / cancel, with fake reviewers.
 RR_REPO="${SANDBOX}/review-run-repo"
 rr_git() { git -C "$RR_REPO" -c user.name=t -c user.email=t@t "$@"; }

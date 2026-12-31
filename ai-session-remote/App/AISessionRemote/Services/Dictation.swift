@@ -20,6 +20,12 @@ protocol SpeechSession: AnyObject {
     func cancel()
 }
 
+/// Names the recognizer should expect, so they are spelled as the user has them. Set by Voice Mode.
+@MainActor
+enum SpeechHints {
+    static var names: [String] = []
+}
+
 /// In-app speech-to-text for the quick-add field and the chat composer, on-device.
 /// `transcript` grows while it runs.
 /// - `stop()` (a second tap) ends listening and lets the final result land.
@@ -176,6 +182,7 @@ final class LiveSpeechSession: SpeechSession {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
+        request.contextualStrings = SpeechHints.names
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
         }

@@ -51,6 +51,7 @@ final class VoiceConversation {
         owner = nil
         keepAlive?.stop()
         keepAlive = nil
+        SpeechHints.names = []
         ReadAloud.shared.stop()
         // Heard with the screen locked too, e.g. when the connection drops.
         VoiceSounds.play(.ended)
