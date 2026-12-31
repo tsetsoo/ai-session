@@ -590,8 +590,13 @@ final class TerminalCoordinator: TerminalViewDelegate {
 
     func scrolled(source: TerminalView, position: Double) {}
 
-    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        switch TerminalLink.target(for: link) {
+    /// Takes the link as printed. SwiftTerm's default turns a path into a `file:` URL and blocks
+    /// scripts, which matters for opening a file; here a file is only ever revealed.
+    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        #if os(macOS)
+        if let view = source as? LocalClipboardTerminalView, !view.shouldOpenClickedLink() { return }
+        #endif
+        switch TerminalLink.target(for: request.link) {
         case .web(let url): PlatformSupport.open(url)
         case .file(let url): PlatformSupport.reveal(url)
         case nil: break

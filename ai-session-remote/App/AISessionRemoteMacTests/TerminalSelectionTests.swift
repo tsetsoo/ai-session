@@ -117,4 +117,86 @@ final class TerminalSelectionTests: XCTestCase {
         XCTAssertTrue(view.allowMouseReporting, "wheel scrolling must keep remote reporting")
         window.contentView = nil
     }
+
+    // MARK: - Clicks
+
+    /// Collects what the terminal sends and which links it opens.
+    private final class Recorder: TerminalViewDelegate {
+        var sent = ""
+        var links: [String] = []
+        func send(source: TerminalView, data: ArraySlice<UInt8>) { sent += String(decoding: data, as: UTF8.self) }
+        func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+            if (source as? LocalClipboardTerminalView)?.shouldOpenClickedLink() == true { links.append(request.link) }
+        }
+        func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
+        func setTerminalTitle(source: TerminalView, title: String) {}
+        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+        func scrolled(source: TerminalView, position: Double) {}
+        func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+    }
+
+    /// Presses at `from` and releases at `to` on the first row, `count` clicks in a row.
+    private func click(on text: String, from: CGFloat = 30, to: CGFloat? = nil, count: Int = 1,
+                       flags: NSEvent.ModifierFlags = []) throws -> Recorder {
+        let view = LocalClipboardTerminalView(frame: .zero)
+        let recorder = Recorder()
+        view.terminalDelegate = recorder
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 320),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.feed(text: text)
+        // SwiftTerm hands mouse reports to the delegate on a later turn of the main queue.
+        func deliverReports() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        deliverReports()
+        recorder.sent = ""
+        func event(_ type: NSEvent.EventType, _ x: CGFloat, _ clicks: Int) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: view.bounds.height - 8),
+                                             modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                                             context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+        }
+        for clicks in 1...count {
+            view.mouseDown(with: try event(.leftMouseDown, from, clicks))
+            if let to { view.mouseDragged(with: try event(.leftMouseDragged, to, clicks)) }
+            view.mouseUp(with: try event(.leftMouseUp, to ?? from, clicks))
+        }
+        XCTAssertTrue(view.allowMouseReporting)
+        deliverReports()
+        window.contentView = nil
+        return recorder
+    }
+
+    private let mouseOn = "\u{1B}[?1000h\u{1B}[?1002h\u{1B}[?1006h"
+
+    func testPlainClickReachesAProgramThatTakesClicks() throws {
+        let sent = try click(on: mouseOn + "1. Yes").sent
+        XCTAssertEqual(sent.components(separatedBy: "\u{1B}[<0;").count - 1, 2, "one press, one release: \(sent.debugDescription)")
+        XCTAssertTrue(sent.contains("M"))
+        XCTAssertTrue(sent.hasSuffix("m"))
+    }
+
+    func testPlainClickSendsNothingWhenTheProgramTakesNoClicks() throws {
+        XCTAssertEqual(try click(on: "1. Yes").sent, "")
+    }
+
+    func testDragAndSecondClickStayLocal() throws {
+        XCTAssertEqual(try click(on: mouseOn + "copy this text", from: 2, to: 90).sent, "")
+        let double = try click(on: mouseOn + "copy this text", count: 2).sent
+        XCTAssertEqual(double.components(separatedBy: "\u{1B}[<0;").count - 1, 2)
+    }
+
+    func testPlainClickOpensALinkOnceAndIsNotAlsoSent() throws {
+        for text in ["https://example.com/a", "\u{1B}]8;;https://example.com/a\u{1B}\\pull request\u{1B}]8;;\u{1B}\\"] {
+            for count in [1, 2] {
+                let result = try click(on: mouseOn + text, count: count)
+                XCTAssertEqual(result.links, ["https://example.com/a"], "\(count) clicks")
+                XCTAssertEqual(result.sent, "")
+            }
+            XCTAssertEqual(try click(on: mouseOn + text, flags: .command).links, ["https://example.com/a"])
+        }
+    }
+
+    func testDraggingOverALinkSelectsInsteadOfOpening() throws {
+        XCTAssertEqual(try click(on: mouseOn + "https://example.com/a", from: 2, to: 90).links, [])
+    }
 }
