@@ -260,7 +260,7 @@ struct PhoneConversationView<TerminalContent: View>: View {
                 draft: $draft, focused: $composing, mode: $composerMode, editor: draftEditor,
                 connected: terminal.isConnected, promptShowing: prompt != nil || showsFallback,
                 isSending: isSending, attachmentsUploading: attachmentsUploading, onPastePhoto: terminal.isConnected ? pastePhoto : nil,
-                onSend: send, onQuickReply: { send($0, clearsDraft: false) },
+                onSend: { send() }, onVoiceSend: { send(byVoice: true) }, onQuickReply: { send($0, clearsDraft: false) },
                 photoStatus: photoUploads.status,
                 voiceAvailable: shouldPoll,
                 voiceReady: !isBusy && pending.isEmpty,
@@ -341,7 +341,7 @@ struct PhoneConversationView<TerminalContent: View>: View {
     /// Voice Mode's "tell it …", for a working agent. False when it wasn't delivered.
     private func tellByVoice(_ text: String) async -> Bool {
         guard !isSending, !attachmentsUploading, !AgentInterruption.mayShowMenu(terminal.screenTail) else { return false }
-        return await deliver(text, clearsDraft: false)
+        return await deliver(text, clearsDraft: false, byVoice: true)
     }
 
     /// Voice Mode's "stop the agent": Escape, only while its screen says it works and no question
@@ -491,12 +491,12 @@ struct PhoneConversationView<TerminalContent: View>: View {
         Task { _ = try? await NIOSSHClient().exec(config, command: command) }
     }
 
-    private func send() {
+    private func send(byVoice: Bool = false) {
         guard !attachmentsUploading, !isSending else { return }
         if case let .answering(prompt, option) = composerMode {
             sendAnswer(draft, to: prompt, option: option)
         } else {
-            send(draft, clearsDraft: true)
+            send(draft, clearsDraft: true, byVoice: byVoice)
         }
     }
 
@@ -523,20 +523,23 @@ struct PhoneConversationView<TerminalContent: View>: View {
         return false
     }
 
-    private func send(_ text: String, clearsDraft: Bool) {
+    private func send(_ text: String, clearsDraft: Bool, byVoice: Bool = false) {
         guard !attachmentsUploading, !isSending else { return }
         isSending = true
-        sendTask = Task { @MainActor in _ = await deliver(text, clearsDraft: clearsDraft) }
+        sendTask = Task { @MainActor in _ = await deliver(text, clearsDraft: clearsDraft, byVoice: byVoice) }
     }
 
-    private func deliver(_ text: String, clearsDraft: Bool) async -> Bool {
+    /// `byVoice`: Voice Mode reads the reply, so the agent is asked for a line to hear. Only the
+    /// terminal gets that note; the draft and the waiting bubble keep the user's words.
+    private func deliver(_ text: String, clearsDraft: Bool, byVoice: Bool = false) async -> Bool {
         let local = PendingSend(text: text, afterCount: messages.count, midTask: isBusy)
         isSending = true
         sendError = nil
         pending.append(local)
         follow.jumpToLatest()
         defer { isSending = false }
-        if await terminal.sendMessage(text) {
+        let asks = byVoice && VoiceModeSettings.summaries && SpokenSummary.isSupported(tool: conversation.tool)
+        if await terminal.sendMessage(asks ? SpokenSummary.asking(text) : text) {
             sent(text)
             if clearsDraft, draft == text { draft = "" }
             await refresh()

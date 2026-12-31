@@ -11,7 +11,8 @@ public enum ActivityKind: String, Decodable, Sendable {
 
 /// Saved user/assistant text, without terminal line wrapping or padding. Keep text verbatim
 /// so copying a message preserves blank lines, indentation and trailing spaces. With
-/// `--activity`, tool steps arrive as `activity` entries with an empty text.
+/// `--activity`, tool steps arrive as `activity` entries with an empty text. Only what Voice Mode
+/// adds is taken off (`SpokenSummary`).
 public struct ConversationMessage: Decodable, Identifiable, Equatable, Sendable {
     public enum Role: String, Decodable, Sendable {
         case user, assistant, activity
@@ -26,8 +27,10 @@ public struct ConversationMessage: Decodable, Identifiable, Equatable, Sendable 
     public let target: String?
     /// The tool a step called ("Agent", "spawn_agent"); nil from helpers that predate it.
     public let name: String?
+    /// The line a reply ended with for Voice Mode to read (`SpokenSummary`); `text` is without it.
+    public let spoken: String?
 
-    public init(id: String, role: Role, text: String, time: Date? = nil, kind: ActivityKind? = nil, target: String? = nil, name: String? = nil) {
+    public init(id: String, role: Role, text: String, time: Date? = nil, kind: ActivityKind? = nil, target: String? = nil, name: String? = nil, spoken: String? = nil) {
         self.id = id
         self.role = role
         self.text = text
@@ -35,6 +38,7 @@ public struct ConversationMessage: Decodable, Identifiable, Equatable, Sendable 
         self.kind = kind
         self.target = target
         self.name = name
+        self.spoken = spoken
     }
 
     private enum CodingKeys: String, CodingKey { case id, role, text, time, kind, target, name }
@@ -43,7 +47,12 @@ public struct ConversationMessage: Decodable, Identifiable, Equatable, Sendable 
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         role = try container.decode(Role.self, forKey: .role)
-        text = try container.decode(String.self, forKey: .text)
+        let raw = try container.decode(String.self, forKey: .text)
+        switch role {
+        case .user: (text, spoken) = (SpokenSummary.withoutNote(raw), nil)
+        case .assistant: (text, spoken) = SpokenSummary.split(raw)
+        case .activity: (text, spoken) = (raw, nil)
+        }
         time = (try container.decodeIfPresent(String.self, forKey: .time)).flatMap(Self.parseTime)
         kind = try container.decodeIfPresent(ActivityKind.self, forKey: .kind)
         target = try container.decodeIfPresent(String.self, forKey: .target)

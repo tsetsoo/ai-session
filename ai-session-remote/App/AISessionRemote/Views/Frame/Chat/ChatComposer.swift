@@ -39,6 +39,8 @@ struct ChatComposer: View {
     /// A photo pasted into the field; nil where photos can't be sent.
     var onPastePhoto: ((PastedPhoto) -> Void)?
     let onSend: () -> Void
+    /// Sends the draft for Voice Mode.
+    let onVoiceSend: () -> Void
     let onQuickReply: (String) -> Void
     /// "Uploading photo…" or why the last one failed.
     var photoStatus: String?
@@ -68,6 +70,8 @@ struct ChatComposer: View {
     @State private var voicePreview = ""
     /// The part of the last reply not read yet, for "read more".
     @State private var voiceRest: VoiceRest?
+    /// "Read more" was explained after a spoken summary: once is enough, every reply has more.
+    @State private var explainedReadMore = false
     /// The question read out, so it is read once while it stays on screen.
     @State private var lastSpokenPrompt: String?
     /// The question answered by voice: further phrases don't answer it again (a second "yes"
@@ -259,11 +263,19 @@ struct ChatComposer: View {
             guard !stoppedByVoice else { return }
             // A question on screen comes first; the reply before it is old news by then.
             guard prompt == nil else { return }
-            let brief = SpokenText.brief(reply.text)
+            let brief = SpokenSummary.brief(reply)
             let language = SpokenText.language(of: reply.text)
             voiceRest = brief.rest.map { VoiceRest(id: reply.id, text: $0, language: language) }
-            let more = brief.rest == nil ? "" : "\n\nThere’s more. Say “read more” to hear it."
-            speak(brief.text + more, id: reply.id, language: language)
+            var more = ""
+            if brief.rest != nil {
+                if reply.spoken == nil {
+                    more = "\n\nThere’s more. Say “read more” to hear it."
+                } else if !explainedReadMore {
+                    explainedReadMore = true
+                    more = "\n\nSay “read more” for the full reply."
+                }
+            }
+            speak(brief.text + more, id: reply.id, language: reply.spoken.flatMap(SpokenText.language) ?? language)
         }
         .onChange(of: mode) { _, mode in
             if case .answering = mode {
@@ -392,6 +404,7 @@ struct ChatComposer: View {
         talkCutOffAt = nil
         progressAsked = false
         stoppedByVoice = false
+        explainedReadMore = false
         if voiceEnabled { VoiceConversation.shared.stop() }
     }
 
@@ -771,7 +784,7 @@ struct ChatComposer: View {
     private func sendVoiceDraft() {
         if Self.canSend(mode: mode, draft: draft, connected: connected, promptShowing: promptShowing) {
             voiceSending = true
-            onSend()
+            onVoiceSend()
         }
     }
 
