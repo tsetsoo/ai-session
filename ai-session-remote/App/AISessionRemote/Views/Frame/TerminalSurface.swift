@@ -28,8 +28,9 @@ enum TerminalHitTarget: Equatable {
 }
 
 #if os(macOS)
-/// Dragging selects locally even when tmux or the agent requests mouse events. Option-click
-/// still reaches the remote program; wheel events keep their normal remote scrolling.
+/// Dragging selects locally even when tmux or the agent requests mouse events. A plain click
+/// opens the link under it; anywhere else it goes to the remote program, if that takes clicks.
+/// Option sends the whole gesture there; wheel events keep their normal remote scrolling.
 final class LocalClipboardTerminalView: TerminalView {
     /// The conversation's tool, for the bytes Shift+Return sends.
     var tool: String?
@@ -80,10 +81,20 @@ final class LocalClipboardTerminalView: TerminalView {
 
     private var keyMonitor: Any?
     private var reportsPointerGesture = false
+    /// The press of a click that may still go to the remote program.
+    private var pendingClick: NSEvent?
+    private var linkWasHit = false
+    private var clickCount = 0
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         reportsPointerGesture = event.modifierFlags.contains(.option)
+        linkWasHit = false
+        clickCount = event.clickCount
+        // A click that clears a selection, or belongs to a double-click, stays local.
+        let modifiers = event.modifierFlags.intersection([.shift, .command, .control, .option])
+        let isPlainClick = event.clickCount == 1 && modifiers.isEmpty && !selectionActive
+        pendingClick = isPlainClick ? event : nil
         withPointerReporting { super.mouseDown(with: event) }
     }
 
@@ -94,6 +105,30 @@ final class LocalClipboardTerminalView: TerminalView {
     override func mouseUp(with event: NSEvent) {
         withPointerReporting { super.mouseUp(with: event) }
         reportsPointerGesture = false
+        clickCount = 0
+        guard let press = pendingClick else { return }
+        pendingClick = nil
+        // Whether this is a click or a drag is only known now, so the program gets the press
+        // and the release together.
+        guard !linkWasHit, !selectionActive, allowMouseReporting, currentMouseMode != .off else { return }
+        super.mouseDown(with: press)
+        super.mouseUp(with: event)
+    }
+
+    /// Called for a link under the pointer. False when it must not open: the second click of a
+    /// double-click selects the word, and the first one already opened the link.
+    func shouldOpenClickedLink() -> Bool {
+        linkWasHit = true
+        return clickCount <= 1
+    }
+
+    /// Links react to the pointer without ⌘. Set once the view has a size, because SwiftTerm
+    /// tracks the pointer over the frame it has at that moment.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if newSize.width > 0, newSize.height > 0, linkHighlightMode != .hover {
+            linkHighlightMode = .hover
+        }
     }
 
     private func withPointerReporting(_ action: () -> Void) {
