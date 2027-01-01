@@ -195,6 +195,18 @@ enum DemoFixtures {
         conversation("t5", .rates, macStudio, tool: "claude", .idle),
     ]
 
+    /// `-uiDemoSteps`: steps for t1, waiting at the second one.
+    static func chain(todoId: String) -> TodoChain? {
+        guard ProcessInfo.processInfo.arguments.contains("-uiDemoSteps"), todoId == "t1" else { return nil }
+        return TodoChain(id: "chain", todoId: todoId, computerId: macStudio.id, state: "running", cwd: "~/w", branch: "steps/chain", steps: [
+            ChainStep(id: "s1", position: 1, tool: "claude", prompt: "Write a failing test for the rate import, then fix it.",
+                      state: "done", note: "Fixed the currency rounding in import.ts and added a test for it. All tests pass."),
+            ChainStep(id: "s2", position: 2, tool: "codex", prompt: "Review the fix and correct what you find.",
+                      state: "blocked", reason: "Rates without a currency: skip them, or treat them as EUR?"),
+            ChainStep(id: "s3", position: 3, tool: "claude", prompt: "Update the docs."),
+        ])
+    }
+
     /// Never dialed: `DemoTransport` replaces SSH.
     static let config = HostConnectionConfig(
         host: "demo.invalid", port: 22, username: "demo", privateKeyPEM: Data(), hostID: "demo"

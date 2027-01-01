@@ -4432,6 +4432,114 @@ hub_edit "s.pop('watch_status', None)"
 [[ $status -eq 1 ]] || fail "hub refusal exit $status"
 pass "watch_helper_outside_worktree_exits_65 (and a hub refusal exits 1)"
 
+# --- Chained steps: the runner and ai-todo-step ------------------------------------------
+STEP="${SCRIPT_DIR}/ai-todo-step"
+S_CHAIN=c4a10000-0000-4000-8000-000000000001
+CHAIN_TREE="${R_TREES}/proj-app/${S_CHAIN}"
+step_run() { # <run id> [branch] [project]
+  due_run "$1" "${3:-proj-app}" '{"mode":"always"}'
+  hub_edit "s['due_runs'][-1]['step'] = dict(chain_id='$S_CHAIN', **({'branch': '${2:-}'} if '${2:-}' else {}))"
+}
+s_git() { git -C "$CHAIN_TREE" -c user.email=t@t -c user.name=t "$@"; }
+
+runs_reset
+step_run r-step0001
+runner tick || fail "tick failed"
+tail -n +"$((R_MARK + 1))" "$M_HUB_LOG" | grep '/api/runner/due' | grep -q '"steps": "1"' || fail "the runner did not say it knows steps"
+[[ "$(s_git rev-parse --abbrev-ref HEAD)" == steps/c4a10000 ]] || fail "the chain's worktree is not on its branch"
+posts_to start | grep -q "\"cwd\": \"~/.ai-remote/worktrees/proj-app/${S_CHAIN}\", \"is_git\": true, \"branch\": \"steps/c4a10000\"" || fail "step start body wrong: $(posts_to start)"
+posts_to finish | grep -q '"state": "done"' || fail "the step did not start: $(posts_to finish)"
+echo one >"${CHAIN_TREE}/one.txt"; s_git add one.txt; s_git commit -q -m one
+runs_reset
+step_run r-step0002 steps/c4a10000
+runner tick || fail "tick failed"
+posts_to start | grep -q "worktrees/proj-app/${S_CHAIN}\"" || fail "step 2 did not start in the chain's worktree: $(posts_to start)"
+[[ -f "${CHAIN_TREE}/one.txt" && ! -e "${R_TREES}/proj-app/r-step0002" ]] || fail "step 2 does not see step 1's work"
+pass "runner_steps_share_one_worktree"
+
+runs_reset
+step_run r-step0003 steps/c4a10000
+FAKE_OPEN_EXIT=90 runner tick || fail "tick failed"
+posts_to finish | grep -q '"state": "failed"' || fail "a step whose agent is missing was not failed"
+[[ -f "${CHAIN_TREE}/one.txt" ]] || fail "a failed step removed the chain's worktree"
+hub_edit "s['fail'] = {'POST /api/runs/r-step0004/start': 409}"
+runs_reset
+step_run r-step0004 steps/c4a10000
+runner tick || fail "tick failed"
+hub_edit "s.pop('fail')"
+[[ -f "${CHAIN_TREE}/one.txt" ]] || fail "a refused step removed the chain's worktree"
+git -C "$R_REPO" worktree remove --force "$CHAIN_TREE"
+runs_reset
+step_run r-step0005 steps/c4a10000
+runner tick || fail "tick failed"
+[[ -f "${CHAIN_TREE}/one.txt" ]] || fail "a missing worktree was not made again from the chain's branch"
+pass "runner_keeps_and_restores_the_steps_worktree"
+
+git -C "$R_REPO" worktree remove --force "$CHAIN_TREE"
+git -C "$R_REPO" branch -q -m steps/c4a10000 steps/kept
+runs_reset
+step_run r-step0006 steps/c4a10000
+runner tick || fail "tick failed"
+posts_to finish | grep -q 'worktree and branch steps/c4a10000 are gone' || fail "a step started over from a fresh base: $(posts_to finish)"
+[[ ! -e "$CHAIN_TREE" ]] || fail "a fresh worktree was made for a later step"
+runs_reset
+step_run r-step0007 "" proj-plain
+runner tick || fail "tick failed"
+posts_to finish | grep -q 'steps need a git project' && ! posts_to start | grep -q . || fail "a step started outside git: $(posts_to finish)"
+git -C "$R_REPO" branch -q -m steps/kept steps/c4a10000
+pass "runner_never_starts_a_step_without_the_earlier_work (nor outside git)"
+
+tmux -L "$SOCK" new-session -d -s ai/claude/todo-oldstep "sleep 300"
+tmux -L "$SOCK" new-session -d -s ai/claude/todo-oldstep2 "sleep 300"
+runs_reset
+step_run r-step0008 steps/c4a10000
+hub_edit "s['stop_sessions'] = ['ai/claude/todo-oldstep', 'ai/claude/todo-gone']"
+AI_TODO_TMUX_SOCKET="$SOCK" runner tick || fail "tick failed"
+! tmux -L "$SOCK" has-session -t "=ai/claude/todo-oldstep" 2>/dev/null || fail "the replaced agent still runs"
+tmux -L "$SOCK" has-session -t "=ai/claude/todo-oldstep2" 2>/dev/null || fail "another session was ended"
+posts_to finish | grep -q '"state": "done"' || fail "the step did not start after the old agent ended"
+tmux -L "$SOCK" kill-session -t "=ai/claude/todo-oldstep2"
+CHAIN_TMUX="${SANDBOX}/bin/stubborn-tmux"
+printf '#!/bin/sh\nexit 0\n' >"$CHAIN_TMUX"; chmod +x "$CHAIN_TMUX"
+runs_reset
+step_run r-step0009 steps/c4a10000
+due_run r-plain009 proj-plain '{"mode":"always"}'
+AI_TODO_TMUX="$CHAIN_TMUX" runner tick || fail "tick failed"
+! posts_to claim | grep -q r-step0009 || fail "a step started beside an agent that could not be ended"
+posts_to claim | grep -q r-plain009 || fail "other runs were held back too"
+hub_edit "s.pop('stop_sessions')"
+pass "runner_ends_a_replaced_agent_before_the_next_step"
+
+s_hand() { (cd "${CHAIN_CWD:-$CHAIN_TREE}" && AI_TODO_HUB_CONF="$M_CONF" "$STEP" "$@"); }
+runs_reset
+echo two >"${CHAIN_TREE}/two.txt"
+s_status=0; s_hand done r-step0008 "Made two" >/dev/null 2>"${SANDBOX}/step.err" || s_status=$?
+[[ $s_status -eq 66 ]] && grep -q 'two.txt' "${SANDBOX}/step.err" && [[ -z "$(posts_to handover)" ]] || fail "done with uncommitted changes: exit $s_status, $(cat "${SANDBOX}/step.err")"
+s_hand blocked r-step0008 "Which login?" >"${SANDBOX}/step.out" || fail "blocked with uncommitted changes was refused"
+grep -qx "The user is told that you are blocked." "${SANDBOX}/step.out" || fail "blocked printed: $(cat "${SANDBOX}/step.out")"
+s_git add two.txt; s_git commit -q -m two
+printf 'Made two.\nToken LocalTok3n_Value9\n' | MY_SERVICE_TOKEN=LocalTok3n_Value9 s_hand done r-step0008 - >/dev/null || fail "done failed"
+posts_to handover | python3 -c '
+import json, sys
+a, b = [json.loads(l)["body"] for l in sys.stdin]
+assert a == {"state": "blocked", "note": "Which login?"}, a
+assert b["state"] == "done" and b["note"].startswith("Made two.\nToken ") and "LocalTok3n" not in b["note"], b
+' || fail "handover bodies wrong: $(posts_to handover)"
+pass "step_hands_over_committed_work (redacted; blocked needs no commit)"
+
+for s_bad in 'done' 'done r-1' 'maybe r-1 x' 'done ../x y' 'done r-1 " "'; do
+  s_status=0; eval "s_hand $s_bad" >/dev/null 2>&1 || s_status=$?
+  [[ $s_status -eq 64 ]] || fail "ai-todo-step $s_bad exit $s_status"
+done
+s_status=0; CHAIN_CWD="$R_REPO" s_hand blocked r-step0008 x >/dev/null 2>&1 || s_status=$?
+[[ $s_status -eq 65 ]] || fail "ai-todo-step outside a worktree exit $s_status"
+hub_edit "s['fail'] = {'POST /api/runs/r-step0008/handover': 404}"
+s_status=0; s_hand blocked r-step0008 x >/dev/null 2>"${SANDBOX}/step.err" || s_status=$?
+[[ $s_status -eq 1 ]] && grep -q 'not saved: forced failure' "${SANDBOX}/step.err" || fail "a refused hand-over: exit $s_status, $(cat "${SANDBOX}/step.err")"
+hub_edit "s.pop('fail')"
+pass "step_reports_bad_arguments_and_refusals"
+runs_reset
+
 # --- ai-todo-remind ---------------------------------------------------------------------
 REMIND="${SCRIPT_DIR}/ai-todo-remind"
 remind() { AI_TODO_HUB_CONF="$M_CONF" "$REMIND" "$@"; }
@@ -4473,10 +4581,13 @@ for ht_case in helper-only full-only both; do
   [[ "$(last_auth)" == "$ht_want" ]] || fail "$ht_case: ai-todo-watch sent $(last_auth)"
   AI_TODO_HUB_CONF="$HT_CONF" "$IDEA" list --cwd "${HOME}/work/app" >/dev/null || fail "$ht_case: idea list failed"
   [[ "$(last_auth)" == "$ht_want" ]] || fail "$ht_case: ai-todo-idea sent $(last_auth)"
+  (cd "$CHAIN_TREE" && AI_TODO_HUB_CONF="$HT_CONF" "$STEP" blocked r-1 "x") >/dev/null || fail "$ht_case: step failed"
+  [[ "$(last_auth)" == "$ht_want" ]] || fail "$ht_case: ai-todo-step sent $(last_auth)"
   AI_TODO_HUB_CONF="$HT_CONF" "$REMIND" add "Token check" --at "2026-11-06 10:00" >/dev/null || fail "$ht_case: remind add failed"
   [[ "$(last_auth)" == "$ht_want" ]] || fail "$ht_case: ai-todo-remind sent $(last_auth)"
 done
 pass "agent_helpers_send_the_helper_token_else_the_full_one"
+git -C "$R_REPO" worktree remove --force "$CHAIN_TREE"
 for bad in 'add' 'add x --at tomorrow' 'add x --at "2026-11-06 10:00" --repeat hourly' 'person y --kind pet --date 03-14' 'person y --date 3/14' 'nope'; do
   status=0; eval "remind $bad" >/dev/null 2>&1 || status=$?
   [[ $status -eq 64 ]] || fail "remind $bad exit $status"
@@ -5539,6 +5650,7 @@ grep -q "no watcher plugins found" "${SANDBOX}/only-scripts.out" || fail "instal
 pass "install_places_sentry_watcher_keeps_env (and warns when a tarball carries no plugins)"
 A_DIR="${HOME}/.ai-remote/assistant"
 [[ -x "${HOME}/.ai-remote/bin/ai-todo-remind" ]] || fail "ai-todo-remind not installed"
+[[ -x "${HOME}/.ai-remote/bin/ai-todo-step" ]] || fail "ai-todo-step not installed"
 git -C "$A_DIR" rev-parse --verify -q HEAD >/dev/null || fail "the assistant folder is not a git repo with a commit"
 grep -q "ai-todo-remind" "${A_DIR}/AGENTS.md" && grep -q "ai-todo-remind" "${A_DIR}/CLAUDE.md" || fail "the assistant folder's instructions are missing"
 cp "$LAUNCHCTL_LOG" "${SANDBOX}/launchctl.keep3"

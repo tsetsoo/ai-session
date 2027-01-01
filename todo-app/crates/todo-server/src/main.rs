@@ -3,6 +3,7 @@
 
 mod auth;
 mod broadcast;
+mod chains;
 mod conversations;
 mod cron;
 mod daily;
@@ -118,6 +119,12 @@ pub(crate) fn api_routes(cfg: &mut web::ServiceConfig) {
         .route("/api/todos/{id}/conversation/session", web::put().to(conversations::set_conversation_session))
         .route("/api/todos/{id}/conversation", web::delete().to(conversations::delete_conversation))
         .route("/api/todos/{id}/conversation/link", web::post().to(conversations::link_conversation))
+        // Chained steps
+        .route("/api/todos/{id}/chain", web::get().to(chains::get_chain))
+        .route("/api/todos/{id}/chain", web::put().to(chains::put_chain))
+        .route("/api/todos/{id}/chain", web::delete().to(chains::delete_chain))
+        .route("/api/todos/{id}/chain/{action}", web::post().to(chains::act_on_chain))
+        .route("/api/runs/{id}/handover", web::post().to(chains::handover))
         // Push notifications
         .route("/api/push/live-activities/{id}", web::put().to(push::live::register))
         .route("/api/push/live-activities/{id}", web::delete().to(push::live::unregister))

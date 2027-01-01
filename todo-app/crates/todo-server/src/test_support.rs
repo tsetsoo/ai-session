@@ -130,6 +130,7 @@ pub(crate) async fn call_as_with_header(
             .app_data(web::Data::new(scoped))
             .app_data(web::Data::new(pool.clone()))
             .app_data(web::Data::new(Broadcaster::new()))
+            .app_data(web::Data::new(crate::push::PushNotifier::disabled()))
             .configure(crate::api_routes),
     )
     .await;

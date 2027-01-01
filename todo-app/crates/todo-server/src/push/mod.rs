@@ -193,6 +193,13 @@ async fn run(
         if event == Event::AttendedRecheck {
             continue;
         }
+        // A chain tells when it is finished or waits; its agents' turns don't.
+        if matches!(event, Event::Done { .. })
+            && pool.get().is_ok_and(|c| crate::chains::notifies_for(&c, &todo_id, chrono::Utc::now()).unwrap_or(false))
+        {
+            println!("push: {event:?} for {todo_id} left to its steps");
+            continue;
+        }
         let Some((ctx, settings, muted)) = load(&pool, &todo_id) else { continue };
         let decision = decide(
             event,

@@ -17,6 +17,8 @@ final class ConversationRowActions {
     var deleteTarget: Conversation?
     /// The todo whose Rename dialog is up.
     var renameTarget: Todo?
+    /// The todo whose Steps sheet is up.
+    var stepsTarget: Todo?
     /// A working conversation whose Close waits for the user to confirm.
     var closeTarget: Conversation?
     var failure: Failure?
@@ -278,6 +280,7 @@ private struct ConversationActionsPresenter: ViewModifier {
                 HostEditorView(prefill: prefill)
             }
             .todoRename($actions.renameTarget, store: store, hosts: hosts)
+            .todoSteps($actions.stepsTarget, store: store)
             .overlay(alignment: .top) {
                 if actions.showingCopied {
                     CopiedToast().transition(.opacity)
@@ -369,6 +372,7 @@ private struct ConversationRowMenu: ViewModifier {
                 MuteNotificationsButton(todoID: conversation.todoId, actions: actions)
                 if let todo {
                     RenameTodoButton(todo: todo, store: store) { actions.renameTarget = $0 }
+                    TodoStepsButton(todo: todo, store: store) { actions.stepsTarget = $0 }
                 }
                 // Offline, the changing items are left out, like the swipes.
                 if !store.isOffline {

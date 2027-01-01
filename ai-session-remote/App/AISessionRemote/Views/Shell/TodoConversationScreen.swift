@@ -81,6 +81,7 @@ struct TodoConversationScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             if !isSuspended {
+                TodoStepsBar(todo: todo, store: store, isFrontmost: isFrontmost)
                 ConversationSwitcherBar(
                     conversations: todoConversations,
                     selectedKey: shown?.listKey,

@@ -212,7 +212,7 @@ fn helper_route(method: &actix_web::http::Method, path: &str) -> bool {
         (&Method::PUT, ["", "api", "projects", id, "updates" | "weekly", day]) => !id.is_empty() && !day.is_empty(),
         (&Method::PATCH, ["", "api", "ideas" | "memories", id]) => !id.is_empty(),
         (&Method::PUT, ["", "api", "conversations", id, "session"])
-        | (&Method::POST, ["", "api", "runs", id, "claim" | "wait" | "start" | "finish" | "report"])
+        | (&Method::POST, ["", "api", "runs", id, "claim" | "wait" | "start" | "finish" | "report" | "handover"])
         | (&Method::POST, ["", "api", "watch", "runs", id, "handoff-nudge" | "context" | "resolve" | "outcome" | "checkpoint" | "handoff-result" | "release" | "overwhelmed" | "merge-request" | "merge-request-result"])
         | (&Method::POST, ["", "api", "watch", "issues", id, "resolve-result"])
         | (&Method::PUT, ["", "api", "computers", id, "watchers" | "job-templates" | "tools" | "health"]) => !id.is_empty(),

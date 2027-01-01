@@ -33,6 +33,7 @@ struct ProjectDetailView: View {
     @State private var errorMessage: String?
     @State private var newTodoSession: HubSession?
     @State private var renameTarget: Todo?
+    @State private var stepsTarget: Todo?
     @Query(sort: \HostEntity.displayName) private var hosts: [HostEntity]
 
     private var project: Project? { store.project(id: projectId) }
@@ -68,6 +69,7 @@ struct ProjectDetailView: View {
             onDelete: deleteProject
         ))
         .todoRename($renameTarget, store: store, hosts: hosts)
+        .todoSteps($stepsTarget, store: store)
     }
 
     @ToolbarContentBuilder
@@ -194,6 +196,7 @@ struct ProjectDetailView: View {
                 .rowTap { open(todo) }
                 .contextMenu {
                     RenameTodoButton(todo: todo, store: store) { renameTarget = $0 }
+                    TodoStepsButton(todo: todo, store: store) { stepsTarget = $0 }
                     TodoProjectMenu(todo: todo, store: store)
                 }
             }
