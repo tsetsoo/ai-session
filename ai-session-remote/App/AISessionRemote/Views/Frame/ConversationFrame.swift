@@ -70,6 +70,7 @@ struct ConversationFrame: View {
     @State private var copied = TransientValue<Bool>(for: .toast)
     @State private var showingDeleteConfirmation = false
     @State private var renameTarget: Todo?
+    @State private var stepsTarget: Todo?
     @State private var showingCloseConfirmation = false
     @State private var handoffFollowUp: GuardedHandoffStatus?
     @State private var handoffFollowUpSourceID: String?
@@ -316,6 +317,7 @@ struct ConversationFrame: View {
             }
         }
         .todoRename($renameTarget, store: store, hosts: hosts)
+        .todoSteps($stepsTarget, store: store)
     }
 
     private var terminalWithDialogs: some View {
@@ -806,6 +808,11 @@ struct ConversationFrame: View {
                         .disabled(isStarting || !canStartAgents)
                 }
             }
+            if TodoStepsButton.applies(to: todo, store: store) {
+                Button("Run in Steps…", systemImage: TodoStepsButton.symbol) { stepsTarget = todo }
+                    .buttonStyle(.borderless)
+                    .help("Several agents one after another, in the same copy of the project")
+            }
         }
         .frame(maxWidth: 440)
         .padding(DS.spacing.xl)
@@ -1055,6 +1062,7 @@ struct ConversationFrame: View {
             isConnected: isConnected,
             copyInMenu: copyInMenu,
             onRename: { renameTarget = todo },
+            onSteps: TodoStepsButton.applies(to: todo, store: store) ? { stepsTarget = todo } : nil,
             onServers: changeServers,
             onRestart: openRestart,
             onCopy: copyResumeCommand,
@@ -1163,6 +1171,7 @@ struct ConversationFrame: View {
     private func performToolbar(_ command: ConversationToolbarCommand) {
         switch command {
         case .rename: if !store.isOffline { renameTarget = todo }
+        case .steps: if TodoStepsButton.applies(to: todo, store: store) { stepsTarget = todo }
         case .servers: changeServers()
         case .restart: openRestart()
         case .takeover:

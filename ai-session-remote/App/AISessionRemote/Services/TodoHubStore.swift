@@ -1577,6 +1577,44 @@ final class TodoHubStore {
         return outcome.flatMap { ResearchAgents.legacyWarning($0, rows: rows) }
     }
 
+    // --- Steps ---------------------------------------------------------------------------
+
+    /// The steps of the todos that were on screen, as last heard.
+    private(set) var chains: [String: TodoChain] = [:]
+
+    @discardableResult
+    func loadChain(todoId: String) async throws -> TodoChain? {
+        #if DEBUG
+        if demo != nil {
+            let chain = DemoFixtures.chain(todoId: todoId)
+            if chains[todoId] != chain { chains[todoId] = chain }
+            return chain
+        }
+        #endif
+        let chain = try await requireClient().chain(todoId: todoId)
+        setChain(chain, todoId: todoId)
+        return chain
+    }
+
+    func saveChain(todoId: String, _ request: SaveChainRequest) async throws {
+        try await perform { client in setChain(try await client.saveChain(todoId: todoId, request), todoId: todoId) }
+    }
+
+    func actOnChain(todoId: String, _ action: ChainAction) async throws {
+        try await perform { client in setChain(try await client.actOnChain(todoId: todoId, action), todoId: todoId) }
+    }
+
+    func deleteChain(todoId: String) async throws {
+        try await perform { client in
+            try await client.deleteChain(todoId: todoId)
+            setChain(nil, todoId: todoId)
+        }
+    }
+
+    private func setChain(_ chain: TodoChain?, todoId: String) {
+        if chains[todoId] != chain { chains[todoId] = chain }
+    }
+
     /// Retry a research attempt that failed to start.
     func retryAttempt(_ attempt: IdeaAttempt, confirmedUnsent: Bool = false) async throws {
         try await perform { client in

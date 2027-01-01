@@ -233,6 +233,7 @@ struct TodoListView: View {
         .contextMenu {
             MuteNotificationsButton(todoID: todo.id, actions: actions)
             RenameTodoButton(todo: todo, store: store) { actions.renameTarget = $0 }
+            TodoStepsButton(todo: todo, store: store) { actions.stepsTarget = $0 }
             if canChange {
                 TodoHoldButton(todo: todo, store: store)
                 if conversation != nil, let onRestart {

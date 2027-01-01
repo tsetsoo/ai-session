@@ -750,6 +750,37 @@ public struct TodoHubClient: Sendable {
         try await decode(HubReviewItem.self, send("PATCH", "/api/review-items/\(escape(id))", body: request))
     }
 
+    // MARK: Steps
+
+    /// A todo's steps; nil when it has none.
+    public func chain(todoId: String) async throws -> TodoChain? {
+        do {
+            return try await decode(TodoChain.self, send("GET", chainPath(todoId)))
+        } catch TodoHubError.notFound {
+            return nil
+        }
+    }
+
+    /// Replaces the steps that haven't started.
+    public func saveChain(todoId: String, _ request: SaveChainRequest) async throws -> TodoChain {
+        do {
+            return try await decode(TodoChain.self, send("PUT", chainPath(todoId), body: request))
+        } catch let TodoHubError.notFound(message) where message == HTTPURLResponse.localizedString(forStatusCode: 404) {
+            throw TodoHubError.unsupported // no such route: this hub's own 404s say what is missing
+        }
+    }
+
+    public func actOnChain(todoId: String, _ action: ChainAction) async throws -> TodoChain {
+        try await decode(TodoChain.self, send("POST", chainPath(todoId) + "/" + action.rawValue))
+    }
+
+    /// Removes the steps; their chats, worktree and branch stay.
+    public func deleteChain(todoId: String) async throws {
+        _ = try await send("DELETE", chainPath(todoId))
+    }
+
+    private func chainPath(_ todoId: String) -> String { "/api/todos/\(escape(todoId))/chain" }
+
     // MARK: Transport
 
     static func makeDecoder() -> JSONDecoder {

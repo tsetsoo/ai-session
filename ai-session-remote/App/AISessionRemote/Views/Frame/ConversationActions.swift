@@ -104,6 +104,7 @@ enum ConversationToolbar {
 /// the confirmation dialogs and the "Copied" toast.
 enum ConversationToolbarCommand: Equatable {
     case rename
+    case steps
     case servers
     case restart
     case takeover
@@ -179,6 +180,8 @@ struct ConversationMenu: View {
     /// Rename: the hub online (a todo without a conversation can be renamed too).
     let canRename: Bool
     let onRename: () -> Void
+    /// Steps…: nil hides it (a todo that can't have steps).
+    var onSteps: (() -> Void)? = nil
     /// Servers…: a Claude or Codex conversation and the hub online.
     let canChangeServers: Bool
     let onServers: () -> Void
@@ -217,6 +220,11 @@ struct ConversationMenu: View {
                 Label("Rename…", systemImage: "pencil")
             }
             .disabled(!canRename)
+            if let onSteps {
+                Button(action: onSteps) {
+                    Label("Steps…", systemImage: TodoStepsButton.symbol)
+                }
+            }
             if let onCopyResume {
                 Button(action: onCopyResume) {
                     Label("Copy Command to Resume in a Terminal", systemImage: "doc.on.doc")
@@ -371,6 +379,7 @@ struct ConversationToolbarActions: View {
     /// iOS keeps Copy Resume Command in the menu; the Mac has a button for it.
     var copyInMenu: Bool
     var onRename: () -> Void
+    var onSteps: (() -> Void)? = nil
     var onServers: () -> Void
     var onRestart: () -> Void
     var onCopy: () -> Void
@@ -447,6 +456,7 @@ struct ConversationToolbarActions: View {
                 canChange: canChange,
                 canRename: canRename,
                 onRename: onRename,
+                onSteps: onSteps,
                 canChangeServers: canChangeServers,
                 onServers: onServers,
                 canRestart: canRestart,

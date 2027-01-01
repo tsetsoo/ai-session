@@ -1078,6 +1078,7 @@ private struct ConversationColumn: View {
             isConnected: state?.isConnected ?? false,
             copyInMenu: copyInMenu,
             onRename: { send(.rename, for: todo.id) },
+            onSteps: TodoStepsButton.applies(to: todo, store: model.store) ? { send(.steps, for: todo.id) } : nil,
             onServers: { send(.servers, for: todo.id) },
             onRestart: { send(.restart, for: todo.id) },
             onCopy: { send(.copyResume, for: todo.id) },
