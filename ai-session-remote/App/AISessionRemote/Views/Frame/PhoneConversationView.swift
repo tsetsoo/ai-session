@@ -18,6 +18,8 @@ struct PhoneConversationView<TerminalContent: View>: View {
     /// The running chats, and sending to one of them, for Voice Mode.
     var voiceChats: () -> [VoiceChat] = { [] }
     var onRelay: (VoiceChat, String) async -> RelayResult = { _, _ in .failed }
+    /// How the running chats are doing; nil while the hub can't be reached.
+    var chatStates: () -> [ChatNews.Entry]? = { nil }
     @Binding var showsChat: Bool
     @ViewBuilder let terminalContent: () -> TerminalContent
 
@@ -277,7 +279,8 @@ struct PhoneConversationView<TerminalContent: View>: View {
                 onTell: tellByVoice,
                 onInterrupt: interruptByVoice,
                 voiceChats: voiceChats,
-                onRelay: onRelay
+                onRelay: onRelay,
+                chatStates: chatStates
             )
         }
         .background(DS.windowBackground ?? Color(uiColor: .systemGroupedBackground))
@@ -546,6 +549,7 @@ struct PhoneConversationView<TerminalContent: View>: View {
         let asks = byVoice && VoiceModeSettings.summaries && SpokenSummary.isSupported(tool: conversation.tool)
         if await terminal.sendMessage(asks ? SpokenSummary.asking(text) : text) {
             sent(text)
+            if byVoice { VoiceNews.shared.follow(conversation.listKey) }
             if clearsDraft, draft == text { draft = "" }
             await refresh()
             return true

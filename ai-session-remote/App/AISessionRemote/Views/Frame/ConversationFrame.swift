@@ -528,6 +528,7 @@ struct ConversationFrame: View {
                 conversation: conversation ?? open.conversation, config: open.config, store: store,
                 terminal: terminal, inputDestination: inputDestination(for: open), isFrontmost: isFrontmost, status: liveStatus,
                 voiceChats: { voiceChats(onScreen: conversation ?? open.conversation) }, onRelay: { await relay($1, to: $0) },
+                chatStates: { chatStates(onScreen: conversation ?? open.conversation) },
                 showsChat: $showsChat
             ) {
                 liveTerminal(open)
@@ -577,31 +578,50 @@ struct ConversationFrame: View {
     }
 
     #if os(iOS)
-    /// The chats Voice Mode can send to: running, on a todo that isn't done, with an agent whose
-    /// questions the computer can recognize.
+    /// The chats Voice Mode can send to: running, with an agent whose questions the computer can
+    /// recognize.
     private func voiceChats(onScreen current: Conversation) -> [VoiceChat] {
+        runningChats(onScreen: current).filter { conversation, _ in
+            !conversation.sessionId.isEmpty && ["claude", "codex"].contains(conversation.tool)
+        }.map(\.1)
+    }
+
+    /// How the running chats are doing; nil while the hub can't be reached.
+    private func chatStates(onScreen current: Conversation) -> [ChatNews.Entry]? {
+        guard let appModel, !store.isOffline else { return nil }
+        let board = appModel.board
+        return runningChats(onScreen: current).map { conversation, chat in
+            ChatNews.Entry(chat: chat, state: .init(board.status(of: conversation)), stamp: conversation.statusUpdatedAt)
+        }
+    }
+
+    /// The open chats of todos that aren't done.
+    private func runningChats(onScreen current: Conversation) -> [(Conversation, VoiceChat)] {
         guard let appModel else { return [] }
         let todos = Dictionary(store.todos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return appModel.board.open.compactMap { conversation in
-            guard let todo = todos[conversation.todoId], !todo.completed, !conversation.sessionId.isEmpty,
-                  ["claude", "codex"].contains(conversation.tool) else { return nil }
+            guard let todo = todos[conversation.todoId], !todo.completed else { return nil }
             let main = store.displayed(forTodo: todo.id, selectedKey: appModel.conversationKey(forTodo: todo.id))
             let project = conversation.projectId ?? todo.projectId
-            return VoiceChat(
+            return (conversation, VoiceChat(
                 id: conversation.listKey, todoID: todo.id, title: todo.title, label: conversation.label,
                 project: project.flatMap { id in store.projects.first { $0.id == id }?.name }, tool: conversation.tool,
                 isMain: main?.listKey == conversation.listKey, isCurrent: conversation.listKey == current.listKey
-            )
+            ))
         }
     }
 
     private func relay(_ message: String, to chat: VoiceChat) async -> RelayResult {
         guard let conversation = store.conversations.values.first(where: { $0.listKey == chat.id }) else { return .notRunning }
         guard let config = try? HostLookup.config(for: conversation.computer, in: hosts) else { return .failed }
-        return await ChatSender(
+        // From before it is sent: a quick task may be over by the time it is confirmed.
+        let isNew = VoiceNews.shared.follow(chat.id)
+        let result = await ChatSender(
             exec: { try await NIOSSHClient().exec(config, command: $0) },
             transcript: { try await store.conversationMessages(of: conversation, config: config, previous: $0) }
         ).send(message, to: conversation)
+        if isNew, result != .sent, result != .unconfirmed { VoiceNews.shared.unfollow(chat.id) }
+        return result
     }
     #endif
 
