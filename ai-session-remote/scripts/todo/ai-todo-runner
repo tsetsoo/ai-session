@@ -25,11 +25,17 @@
 #      request is merged with HEAD still at its head commit. Before that, each pushed worktree
 #      branch's PR/MR (gh, or glab for GitLab; every 10 minutes) is POSTed to
 #      /api/runner/pull-requests {computer_id, items: [{cwd, url, state}]} when new or changed.
+#      A chained step (the due run has a "step") works in its chain's worktree instead,
+#      ~/.ai-remote/worktrees/<project>/<chain> on branch steps/<chain id first 8>: made for the
+#      first step, used again by the rest.
 #   4. POST /api/runs/<id>/start {cwd, is_git}: the hub creates the scheduled todo and its
 #      conversation and answers the tmux name, session id and first prompt.
 #   5. ai-todo-open --detached --auto-approve --prompt-file <file> <tmux> <cwd> <id|-> <tool>
 #   6. POST /api/runs/<id>/finish {state: done|failed, result}. A failed start removes the
 #      worktree and branch it made.
+#
+# Before any run starts, the tmux sessions in the answer's stop_sessions are ended: closed chats of
+# chained steps, whose agent must not go on in a worktree another one is about to use.
 #
 # Watch runs (job action kind "watch"): claim, run ~/.ai-remote/watchers/<watcher> check with
 # the variables of ~/.ai-remote/watchers/env added (60 s at most), then POST
@@ -332,6 +338,24 @@ def make_worktree(folder, project_id, run_id, job_name, base=None, *, include_lo
         log("local_files", run=run_id, copied=len(entry.get("copied") or {}), linked=len(entry.get("linked") or []),
             skipped=len(entry.get("skipped") or []))
     return path, cwd, True, branch
+
+
+def step_worktree(folder, project_id, step):
+    """(worktree root, cwd, is_git, branch) of a chained step: its chain's worktree, made when
+    missing. Later steps never start from a fresh base: without the chain's branch the earlier
+    work is gone, and the user has to know."""
+    chain_id, kept = step["chain_id"], step.get("branch")
+    branch = kept or "steps/" + chain_id[:8]
+    path = os.path.join(TREES, project_id, chain_id)
+    code, prefix, _ = workspace.git(folder, "rev-parse", "--show-prefix")
+    if code != 0:
+        raise RuntimeError("steps need a git project; %s is not one" % tilde(folder))
+    if kept and not os.path.isdir(path) and workspace.git(
+            folder, "rev-parse", "--verify", "--quiet", "refs/heads/" + kept)[0] != 0:
+        raise RuntimeError("the steps' worktree and branch %s are gone" % kept)
+    workspace.ensure(registry_path(), path, folder, branch)
+    inside = os.path.join(path, prefix.strip().strip("/"))
+    return path, inside.rstrip("/") if os.path.isdir(inside) else path, True, branch
 
 
 def registry_path():
@@ -748,6 +772,28 @@ def handoff_worker_pane(terminal, name):
     return None
 
 
+def end_sessions(names):
+    """End these tmux sessions if they run. Returns the ones that couldn't be ended: no step may
+    start beside the agent it replaces."""
+    if not names:
+        return []
+    import ai_todo_resume as terminal
+
+    stuck = []
+    for name in names:
+        try:
+            if terminal.tmux("has-session", "-t", "=" + name).returncode:
+                continue
+            terminal.tmux("kill-session", "-t", "=" + name)
+            if terminal.tmux("has-session", "-t", "=" + name).returncode:
+                log("session_ended", tmux=name)
+                continue
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log("session_not_ended", tmux=name, error=e)
+        stuck.append(name)
+    return stuck
+
+
 def nudge_handoffs(hub, computer_id, candidates):
     if not candidates:
         return
@@ -837,7 +883,8 @@ def start_run(hub, computer_id, due, folders):
                 pass
     # A research group's runs all start from the group's base commit.
     base = (due.get("group") or {}).get("base_sha") or None
-    root, path, is_git, branch = make_worktree(
+    step = due.get("step")
+    root, path, is_git, branch = step_worktree(folder, action["project_id"], step) if step else make_worktree(
         folder, action["project_id"], run["id"], job.get("name") or "job", base,
         include_local_files=not (sentry_project or guarded_handoff),
     )
@@ -849,7 +896,8 @@ def start_run(hub, computer_id, due, folders):
     # A debugging run reports its issues with ai-todo-watch, which only works in a worktree.
     if (watching or guarded_handoff) and not is_git:
         raise RuntimeError("a debugging run needs a git repo; %s is not one (map the issue to a repo folder)" % tilde(folder))
-    keep_worktree = False
+    # A chain's worktree may hold the earlier steps' work; the sweep removes an unused one.
+    keep_worktree = bool(step)
     try:
         body = {"cwd": tilde(path), "is_git": is_git}
         if watching:
@@ -875,7 +923,7 @@ def start_run(hub, computer_id, due, folders):
             started = hub.request("POST", "/api/runs/%s/start" % run["id"], body=body)
         except HubError as error:
             # The hub may have created the conversation before the reply was lost.
-            keep_worktree = transient_hub_error(error)
+            keep_worktree = bool(step) or transient_hub_error(error)
             raise
         # The conversation now points here. Let the usual sweep decide when the worktree
         # is no longer needed, even if the agent fails to start.
@@ -917,7 +965,7 @@ def start_run(hub, computer_id, due, folders):
             # The conversation may be running in the worktree already: keep it. A research
             # attempt counts as started: failing it would close a conversation that may be
             # working and offer a Retry that starts a second one.
-            if due.get("group"):
+            if due.get("group") or step:
                 return "started %s in %s (ai-todo-open timed out; it may still be starting)" % (
                     started.get("tool") or action.get("tool"), tilde(path))
             raise RuntimeError("ai-todo-open timed out; the worktree is kept")
@@ -1059,10 +1107,11 @@ def cmd_tick(args):
     group_bases = {}
     due = None
     try:
-        due = hub.request("GET", "/api/runner/due", query={"computer_id": computer_id, "guarded_handoff": "1"}) or {}
+        due = hub.request("GET", "/api/runner/due", query={"computer_id": computer_id, "guarded_handoff": "1", "steps": "1"}) or {}
+        stuck = end_sessions(due.get("stop_sessions"))
         nudge_handoffs(hub, computer_id, due.get("handoff_nudges"))
         settings = due.get("settings") or {}
-        runs = due.get("runs") or []
+        runs = [r for r in due.get("runs") or [] if not (stuck and r.get("step"))]
         folders = project_folders(hub) if any(r["job"]["action"].get("kind") != "watch" for r in runs) else {}
         for item in runs:
             if started >= MAX_STARTS:

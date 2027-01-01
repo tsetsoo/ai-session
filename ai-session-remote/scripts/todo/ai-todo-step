@@ -1,0 +1,141 @@
+#!/bin/sh
+# End a chained step: for the agent working on one step of a todo (its prompt names the id).
+#
+# Usage:
+#   ai-todo-step done <id> "<note>"|-        # finished; the note goes to the next step's agent
+#   ai-todo-step blocked <id> "<reason>"|-   # can't go on without the user; the steps wait
+#
+# `-` reads the text from stdin. Run it in the step's worktree: `done` is refused while it has
+# uncommitted changes, which the next agent would otherwise take for its own. Notes are redacted
+# (ai_todo_redact.py) before they leave this computer. Running the same command again is safe.
+#
+# Exit codes: 64 bad arguments, 65 no config or not in a worktree, 66 uncommitted changes,
+# 1 todo-server error (the message says why), 90 missing tools.
+AI_TODO_LIB_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P) && export AI_TODO_LIB_DIR
+ai_path=
+ai_ifs=$IFS
+IFS=:
+set -f
+for ai_dir in /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin /usr/local/bin "$HOME/.local/bin" /usr/sbin /sbin $PATH; do
+  [ -n "$ai_dir" ] || continue
+  case "$ai_dir" in /home/*) if [ -d /System ]; then continue; fi ;; esac
+  case ":$ai_path:" in *":$ai_dir:"*) continue ;; esac
+  ai_path=${ai_path:+$ai_path:}$ai_dir
+done
+set +f
+IFS=$ai_ifs
+export PATH="$ai_path"
+unset ai_path ai_ifs ai_dir
+command -v python3 >/dev/null 2>&1 || { echo "python3 not found" >&2; exit 90; }
+# Python reads its program from stdin below, so piped text is handed over here.
+if [ "${3:-}" = - ]; then
+  AI_TODO_STEP_STDIN=$(cat)
+  export AI_TODO_STEP_STDIN
+fi
+exec python3 - "$@" <<'PY'
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+HOME = os.path.expanduser("~")
+LIB_DIR = os.environ.get("AI_TODO_LIB_DIR") or os.path.join(HOME, ".ai-remote", "bin")
+AI_DIR = os.path.join(HOME, ".ai-remote")
+TREES = os.path.realpath(os.path.join(AI_DIR, "worktrees"))
+MAX_NOTE = 4000
+USAGE = 'usage: ai-todo-step done|blocked <id> "<note>"|-'
+
+
+def die(message, code):
+    print(message, file=sys.stderr)
+    sys.exit(code)
+
+
+def config():
+    path = os.environ.get("AI_TODO_HUB_CONF") or os.path.join(AI_DIR, "todo-hub.conf")
+    values = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                m = re.match(r"\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=(.*)$", line.rstrip("\n"))
+                if m:
+                    raw = m.group(2).strip()
+                    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\"":
+                        raw = raw[1:-1]
+                    values[m.group(1)] = raw
+    except OSError:
+        pass
+    if not values.get("TODO_HUB_URL"):
+        die("ai-todo-step: no TODO_HUB_URL in %s" % path, 65)
+    return values
+
+
+def send(conf, run_id, body):
+    req = urllib.request.Request(conf["TODO_HUB_URL"].rstrip("/") + "/api/runs/%s/handover" % run_id,
+                                 data=json.dumps(body).encode("utf-8"), method="POST")
+    req.add_header("Content-Type", "application/json")
+    token = conf.get("TODO_HELPER_API_TOKEN") or conf.get("TODO_API_TOKEN")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            response.read()
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.loads(e.read()).get("error")
+        except (ValueError, AttributeError, OSError):
+            why = None
+        die("ai-todo-step: not saved: %s" % (why or "HTTP %s" % e.code), 1)
+    except (urllib.error.URLError, OSError) as e:
+        die("ai-todo-step: could not reach todo-server (%s); run the same command again" % type(e).__name__, 1)
+
+
+def redactor(conf):
+    sys.path.insert(0, LIB_DIR)
+    sys.dont_write_bytecode = True
+    try:
+        import ai_todo_redact
+    except ImportError:
+        die("ai_todo_redact.py not found in %s; refusing to send anything" % LIB_DIR, 90)
+    secrets = ai_todo_redact.secret_values_from_env(os.environ)
+    for key in ("TODO_HELPER_API_TOKEN", "TODO_API_TOKEN"):
+        if conf.get(key):
+            secrets.append(conf[key])
+    return lambda text: ai_todo_redact.redact(text, secrets)
+
+
+def worktree():
+    """The step's worktree: the git checkout the command runs in, under ~/.ai-remote/worktrees."""
+    done = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    top = os.path.realpath(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else ""
+    if not top.startswith(TREES + os.sep):
+        die("ai-todo-step: run this in the step's worktree", 65)
+    return top
+
+
+def main(argv):
+    if len(argv) != 3 or argv[0] not in ("done", "blocked") or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", argv[1]):
+        die(USAGE, 64)
+    state, run_id, note = argv
+    if note == "-":
+        note = os.environ.get("AI_TODO_STEP_STDIN", "")
+    if not note.strip():
+        die(USAGE, 64)
+    top = worktree()
+    if state == "done":
+        status = subprocess.run(["git", "-C", top, "status", "--porcelain"], capture_output=True, text=True)
+        if status.returncode:
+            die("ai-todo-step: git status failed: %s" % status.stderr.strip()[:200], 1)
+        if status.stdout.strip():
+            die("ai-todo-step: not saved: these changes are not committed. Commit them, or remove what "
+                "doesn't belong, then run this again:\n" + "\n".join(status.stdout.splitlines()[:20]), 66)
+    conf = config()
+    send(conf, run_id, {"state": state, "note": redactor(conf)(note.strip())[:MAX_NOTE].strip()})
+    print("Handed over." if state == "done" else "The user is told that you are blocked.")
+
+
+main(sys.argv[1:])
+PY

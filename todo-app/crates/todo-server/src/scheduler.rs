@@ -57,6 +57,8 @@ pub(crate) async fn run_tick(pool: &DbPool, broadcaster: &Broadcaster, notifier:
     if outcome.changed() {
         broadcaster.send();
     }
+    // After the tick, which marks the runs that never started.
+    crate::chains::run_tick(pool, broadcaster, notifier).await;
     crate::updates::daily_cleanup(pool, Utc::now());
     // Reminders, dates and the briefing: held through quiet hours by not sending (and not
     // marking) them, so they go out with sound when quiet hours end.

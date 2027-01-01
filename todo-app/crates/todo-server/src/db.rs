@@ -250,6 +250,9 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
     if target_version >= 50 {
         create_watch_investigation_history(&conn).expect("Failed to create scrape investigation history");
     }
+    if target_version >= 53 {
+        create_chains(&conn).expect("Failed to create the chained steps");
+    }
     if target_version >= 51 {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS handoff_result_pushes (
@@ -279,6 +282,47 @@ fn init_pool_through(db_path: &str, target_version: i64) -> DbPool {
     }
 
     pool
+}
+
+/// v53: a todo's chained steps, and the mark of the hidden job whose runs start them.
+fn create_chains(conn: &Connection) -> rusqlite::Result<()> {
+    if !column_exists(conn, "jobs", "steps_project_id")? {
+        conn.execute_batch("ALTER TABLE jobs ADD COLUMN steps_project_id TEXT;")?;
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS chains (
+            id          TEXT PRIMARY KEY,
+            todo_id     TEXT NOT NULL UNIQUE REFERENCES todos(id) ON DELETE CASCADE,
+            computer_id TEXT NOT NULL REFERENCES computers(id) ON DELETE CASCADE,
+            state       TEXT NOT NULL DEFAULT 'draft' CHECK(state IN ('draft','running','done','cancelled')),
+            cwd         TEXT,
+            branch      TEXT,
+            finished_at TEXT,
+            created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE IF NOT EXISTS chain_steps (
+            id              TEXT PRIMARY KEY,
+            chain_id        TEXT NOT NULL REFERENCES chains(id) ON DELETE CASCADE,
+            position        INTEGER NOT NULL,
+            tool            TEXT NOT NULL,
+            model           TEXT,
+            effort          TEXT,
+            prompt          TEXT NOT NULL,
+            state           TEXT NOT NULL DEFAULT 'pending'
+                            CHECK(state IN ('pending','queued','running','blocked','stopped','failed','done','skipped')),
+            note            TEXT,
+            reason          TEXT,
+            run_id          TEXT,
+            conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+            parked_turn_ns  INTEGER,
+            attempts        INTEGER NOT NULL DEFAULT 0,
+            started_at      TEXT,
+            finished_at     TEXT
+        );
+        CREATE INDEX IF NOT EXISTS chain_steps_chain ON chain_steps(chain_id, position);
+        CREATE INDEX IF NOT EXISTS chain_steps_run ON chain_steps(run_id);",
+    )
 }
 
 fn create_watch_investigation_history(conn: &Connection) -> rusqlite::Result<()> {
@@ -1321,7 +1365,8 @@ fn table_sql(conn: &Connection, table: &str) -> rusqlite::Result<Option<String>>
 /// - v50: scrape-health investigation snapshots.
 /// - v51: guarded fix-result notification queue.
 /// - v52: `watch_issues.retry_requested_at`, a "Try again" still waiting for its conversation (additive).
-pub const SCHEMA_VERSION: i64 = 52;
+/// - v53: `chains`, `chain_steps`, `jobs.steps_project_id` (additive).
+pub const SCHEMA_VERSION: i64 = 53;
 
 /// The database's schema version. Databases written before versioning (user_version 0)
 /// are classified once by their table definitions; after startup the number is stored.

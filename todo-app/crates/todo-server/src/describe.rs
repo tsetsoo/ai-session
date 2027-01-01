@@ -446,6 +446,34 @@ fn session_endpoints() -> Vec<Value> {
         }),
         json!({
             "method": "GET",
+            "path": "/api/todos/{id}/chain",
+            "description": "The todo's chained steps: one agent after another, in one shared worktree. state: draft, running, done or cancelled. A step is pending, queued, running, blocked, stopped, failed, done or skipped; a running chain at a blocked, stopped or failed step waits for the user. 404 when the todo has none"
+        }),
+        json!({
+            "method": "PUT",
+            "path": "/api/todos/{id}/chain",
+            "description": "Replace the steps that haven't started, in order (started ones stay; at most 10 in all). id edits an existing step. tool is claude or codex; model and effort are optional. computer_id defaults to the project's computer and is fixed once a step started. 409 when a step with a given id has started or is gone",
+            "example_request": {"steps": [{"tool": "claude", "prompt": "Fix the login bug"}, {"tool": "codex", "prompt": "Review the fix"}]}
+        }),
+        json!({
+            "method": "POST",
+            "path": "/api/todos/{id}/chain/{action}",
+            "description": "action: start (also after a cancel, or after adding steps to a finished chain), continue (run the waiting step again in a new conversation), skip (go on without it) or cancel (close the step's conversation and stop). 409 when it doesn't apply now"
+        }),
+        json!({
+            "method": "DELETE",
+            "path": "/api/todos/{id}/chain",
+            "description": "Remove the steps of a chain that isn't running. Conversations, worktree and branch stay",
+            "response_status": 204
+        }),
+        json!({
+            "method": "POST",
+            "path": "/api/runs/{id}/handover",
+            "description": "From ai-todo-step: the agent of a step's run ends it. done (note goes to the next step) or blocked (note is the reason). Repeating the same one changes nothing; 404 once the step was started again or cancelled",
+            "example_request": {"state": "done", "note": "Fixed in login.rs; the test is login_test.rs"}
+        }),
+        json!({
+            "method": "GET",
             "path": "/api/todos/{id}/usage",
             "description": "Usage of a todo's conversations: own (the conversations themselves) and workers (their sub-agents), by_model and worker_types heaviest first (output + cache-creation tokens), first_activity/last_activity/elapsed_seconds (workers included; own.active_seconds is the busy time), stats_updated_at (the oldest upload among them), unread_conversations and conversations [{conversation_id, tool, session_id, computer_id, label, title, reading: uploaded|cursor|no_session|not_uploaded, removed (no longer on the todo but still counted), own, workers, …}]. Counts, never prices. 404 for an unknown todo",
             "example_response": {"todo_id": "<uuid>", "own": {"sessions": 1, "output_tokens": 51234, "cache_creation_tokens": 402_311, "active_seconds": 5400}, "workers": {"sessions": 3, "output_tokens": 20_100},

@@ -127,6 +127,7 @@ class Hub(BaseHTTPRequestHandler):
                                     {"five_hour": 60, "weekly": 80, "pause_waiting": False},
                                     "runs": state.get("due_runs", []),
                                     "resolves": state.get("resolves", []),
+                                    "stop_sessions": state.get("stop_sessions", []),
                                     **({"keep_worktrees": state["keep_worktrees"]} if "keep_worktrees" in state else {})})
         if path in ("/api/reminders", "/api/people"):
             key = path.rsplit("/", 1)[1]

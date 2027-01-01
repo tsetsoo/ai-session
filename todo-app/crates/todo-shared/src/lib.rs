@@ -465,6 +465,11 @@ impl WorkerStatus {
     pub const STATES: &'static [&'static str] = &["working", "done"];
     /// Most workers one report may list.
     pub const MAX: usize = 50;
+
+    #[must_use]
+    pub fn is_working(&self) -> bool {
+        self.state == "working"
+    }
 }
 
 /// A conversation's pull or merge request.
@@ -2263,6 +2268,89 @@ pub struct ReviewSummary {
     /// When the last finished run started, ISO 8601 as the app sent it.
     #[serde(default)]
     pub last_reviewed_at: Option<String>,
+}
+
+// --- Chained steps ---------------------------------------------------------------
+
+/// A todo's steps, run in order by one agent each, in one shared worktree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Chain {
+    pub id: String,
+    pub todo_id: String,
+    /// The computer every step runs on.
+    pub computer_id: String,
+    /// `draft` (not started), `running`, `done` or `cancelled`. A running chain whose current
+    /// step is `blocked`, `stopped` or `failed` waits for the user.
+    pub state: String,
+    /// The shared worktree and its branch, once the first step started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub steps: Vec<ChainStep>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChainStep {
+    pub id: String,
+    /// 1 for the first step.
+    pub position: u32,
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub prompt: String,
+    /// `pending`, `queued` (waiting for the computer), `running`, `blocked` (the agent said
+    /// why), `stopped` (it ended without handing over), `failed` (it couldn't start), `done`
+    /// or `skipped`.
+    pub state: String,
+    /// What the agent handed to the next step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Why the step is blocked, stopped or failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+}
+
+/// One step in `PUT /api/todos/{id}/chain`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChainStepSpec {
+    /// The step being edited; absent for a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub prompt: String,
+}
+
+/// `PUT /api/todos/{id}/chain`: the steps that haven't started, in order. Started ones stay.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PutChainRequest {
+    /// Absent: the project's computer. Fixed once the first step started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer_id: Option<String>,
+    pub steps: Vec<ChainStepSpec>,
+}
+
+/// `POST /api/runs/{id}/handover`, from `ai-todo-step`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HandoverRequest {
+    /// `done` or `blocked`
+    pub state: String,
+    /// The note for the next step, or the reason.
+    pub note: String,
 }
 
 #[cfg(test)]

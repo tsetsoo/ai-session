@@ -26,6 +26,9 @@ pub struct DueRun {
     /// Research Now with agents: the run's group, whose runs share one base commit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<DueGroup>,
+    /// A chained step: every step of its chain works in one worktree.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<crate::chains::DueStep>,
 }
 
 #[derive(Debug, Serialize)]
@@ -49,6 +52,8 @@ pub struct DueResponse {
     pub(crate) handoff_nudges: Vec<crate::watch::HandoffNudge>,
     /// Worktree folders (`~/.ai-remote/worktrees/...`) of conversations whose todo isn't done.
     pub keep_worktrees: Vec<String>,
+    /// tmux sessions of closed step chats: the runner ends any still running.
+    pub stop_sessions: Vec<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -252,6 +257,15 @@ pub(crate) fn due_db(conn: &Connection, computer_id: &str) -> rusqlite::Result<D
     for id in ids {
         let Some(run) = load_run(conn, &id)? else { continue };
         let Some(job) = jobs.iter().find(|j| j.id == run.job_id) else { continue };
+        // A chained step starts on its chain's computer, whatever else the project runs.
+        if crate::chains::step_of(&run).is_some() {
+            let Some((_, step)) = crate::chains::due_step(conn, &run)?.filter(|(c, _)| c == computer_id) else { continue };
+            let mut job = job.clone();
+            job.last_run = None;
+            apply_attempt(&mut job, &run);
+            runs.push(DueRun { run, job, wait_runs_24h: 0, group: None, step: Some(step) });
+            continue;
+        }
         // A research attempt: every run of its group starts, on the group's computer.
         if let Some((group, pinned)) = run_group(conn, &run)? {
             let computer = match pinned {
@@ -266,7 +280,7 @@ pub(crate) fn due_db(conn: &Connection, computer_id: &str) -> rusqlite::Result<D
             apply_attempt(&mut job, &run);
             let tool = job.action.conversation_parts().map(|p| p.tool.to_string()).unwrap_or_default();
             let wait_runs_24h = wait_runs_24h(conn, &tool)?;
-            runs.push(DueRun { run, job, wait_runs_24h, group: Some(group) });
+            runs.push(DueRun { run, job, wait_runs_24h, group: Some(group), step: None });
             continue;
         }
         // A debugging run: up to 2 of the job's runs at work at once, in the issue's repo.
@@ -303,7 +317,7 @@ pub(crate) fn due_db(conn: &Connection, computer_id: &str) -> rusqlite::Result<D
                     *action_folder = Some(format!("{}/{folder}", base.trim_end_matches('/')));
                 }
             }
-            runs.push(DueRun { run, job, wait_runs_24h: 0, group: None });
+            runs.push(DueRun { run, job, wait_runs_24h: 0, group: None, step: None });
             continue;
         }
         // One run per job at a time, and none while another of its runs is being started.
@@ -315,7 +329,7 @@ pub(crate) fn due_db(conn: &Connection, computer_id: &str) -> rusqlite::Result<D
             if watch.computer_id == computer_id {
                 let mut job = job.clone();
                 job.last_run = None;
-                runs.push(DueRun { run, job, wait_runs_24h: 0, group: None });
+                runs.push(DueRun { run, job, wait_runs_24h: 0, group: None, step: None });
             }
             continue;
         }
@@ -334,7 +348,7 @@ pub(crate) fn due_db(conn: &Connection, computer_id: &str) -> rusqlite::Result<D
         let wait_runs_24h = wait_runs_24h(conn, tool)?;
         let mut job = job.clone();
         job.last_run = None;
-        runs.push(DueRun { run, job, wait_runs_24h, group: None });
+        runs.push(DueRun { run, job, wait_runs_24h, group: None, step: None });
     }
     let resolves = {
         let mut stmt = conn.prepare(
@@ -355,9 +369,10 @@ pub(crate) fn due_db(conn: &Connection, computer_id: &str) -> rusqlite::Result<D
         out
     };
     let keep_worktrees = keep_worktrees(conn, computer_id)?;
+    let stop_sessions = crate::chains::stop_sessions(conn, computer_id)?;
     let handoff_nudges = crate::watch::handoff_nudges(conn, computer_id)?;
     let sentry_merge_requests = crate::watch::due_sentry_merge_requests(conn, computer_id)?;
-    Ok(DueResponse { scrape_health_protocol: 2, settings, runs, resolves, sentry_merge_requests, handoff_nudges, keep_worktrees })
+    Ok(DueResponse { scrape_health_protocol: 2, settings, runs, resolves, sentry_merge_requests, handoff_nudges, keep_worktrees, stop_sessions })
 }
 
 /// The folders of this computer's conversations that work in a worktree and whose todo isn't
@@ -385,6 +400,18 @@ impl From<rusqlite::Error> for RunError {
     }
 }
 
+impl From<crate::chains::ChainError> for RunError {
+    fn from(e: crate::chains::ChainError) -> Self {
+        use crate::chains::ChainError;
+        match e {
+            ChainError::NotFound(m) => RunError::NotFound(m),
+            ChainError::Conflict(m) => RunError::Conflict(m),
+            ChainError::BadRequest(_) => RunError::BadRequest("The step can't be started"),
+            ChainError::Db(e) => RunError::Db(e),
+        }
+    }
+}
+
 fn respond(e: RunError) -> HttpResponse {
     match e {
         RunError::BadRequest(m) => bad_request(m),
@@ -400,7 +427,9 @@ fn require_run_destination(conn: &Connection, id: &str, computer: &str) -> Resul
     let run = load_run(conn, id)?.ok_or(RunError::NotFound("Run not found"))?;
     let job = load_job(conn, &run.job_id)?.ok_or(RunError::NotFound("Run not found"))?;
     let pinned = run_group(conn, &run)?.and_then(|(_, pinned)| pinned);
-    let destination = if let Some(pinned) = pinned {
+    let destination = if crate::chains::step_of(&run).is_some() {
+        crate::chains::due_step(conn, &run)?.map(|(computer, _)| computer)
+    } else if let Some(pinned) = pinned {
         Some(pinned)
     } else if let Some(watch) = watch_parts(&job) {
         Some(watch.computer_id.to_string())
@@ -473,7 +502,8 @@ fn claim_in(conn: &Connection, run_id: &str, computer_id: &str, base_sha: Option
         conn.execute("UPDATE run_groups SET base_sha = COALESCE(base_sha, ?2) WHERE id = ?1", params![group_id, base])?;
     }
     let group = run_group(conn, &run)?.map(|(g, _)| g);
-    Ok(DueRun { run, job, wait_runs_24h: 0, group })
+    let step = crate::chains::due_step(conn, &run)?.map(|(_, step)| step);
+    Ok(DueRun { run, job, wait_runs_24h: 0, group, step })
 }
 
 fn wait_db(conn: &Connection, run_id: &str, reason: &str, helper: Option<&str>) -> Result<(), RunError> {
@@ -511,6 +541,11 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
     require_claimed_computer(&run, helper)?;
     if run.state != "running" || run.todo_id.is_some() {
         return Err(RunError::Conflict("Run is not claimed, or already started"));
+    }
+    if crate::chains::step_of(&run).is_some() {
+        let response = start_step(&tx, &run, req)?;
+        tx.commit()?;
+        return Ok(response);
     }
     let computer_id = run.computer_id.clone().ok_or(RunError::Conflict("Run is not claimed"))?;
     let mut job = load_job(&tx, &run.job_id)?.ok_or(RunError::NotFound("Job not found"))?;
@@ -807,6 +842,35 @@ fn start_db(conn: &Connection, run_id: &str, req: &StartRequest, helper: Option<
     })
 }
 
+/// A chained step: its chat joins the todo, in the chain's worktree.
+fn start_step(tx: &Transaction, run: &JobRun, req: &StartRequest) -> Result<StartResponse, RunError> {
+    if !req.is_git {
+        return Err(RunError::Conflict("Steps need a git project"));
+    }
+    let step = crate::chains::start(tx, run, req.cwd.trim(), req.branch.as_deref())?;
+    tx.execute(
+        "UPDATE job_runs SET todo_id = ?2, tool = ?3, limit_mode = 'always', started_at = ?4, updated_at = ?4, branch = ?5,
+             conversation_id = ?6 WHERE id = ?1",
+        params![run.id, step.todo_id, step.tool, sql_time(Utc::now()), req.branch.as_deref().map(str::trim), step.conversation_id],
+    )?;
+    let conversation = crate::conversations::load_conversation_by_id(tx, &step.conversation_id)?
+        .ok_or(RunError::NotFound("Conversation not found"))?;
+    Ok(StartResponse {
+        read_only_worker: false,
+        guarded: false,
+        handoff_result_token: None,
+        todo_id: step.todo_id,
+        tmux_name: conversation.tmux_name,
+        session_id: conversation.session_id,
+        tool: step.tool,
+        prompt: step.prompt,
+        model: step.model,
+        effort: step.effort,
+        conversation_id: step.conversation_id,
+        base_sha: None,
+    })
+}
+
 const ANTIGRAVITY_RECONCILIATION: &str = "Antigravity launch needs reconciliation.";
 
 pub(crate) fn group_needs_antigravity_reconciliation(conn: &Connection, group: &str) -> rusqlite::Result<bool> {
@@ -1002,6 +1066,10 @@ pub async fn due(pool: web::Data<DbPool>, query: web::Query<std::collections::Ha
         Ok(mut resp) => {
             if query.get("guarded_handoff").map(String::as_str) != Some("1") {
                 resp.runs.retain(|entry| guarded_handoff(entry.run.note.as_deref()).is_none());
+            }
+            // An older runner would start each step in a fresh worktree of its own.
+            if query.get("steps").map(String::as_str) != Some("1") {
+                resp.runs.retain(|entry| entry.step.is_none());
             }
             HttpResponse::Ok().json(resp)
         }

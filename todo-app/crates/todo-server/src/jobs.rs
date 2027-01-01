@@ -283,9 +283,9 @@ pub(crate) fn update_job_db(conn: &Connection, id: &str, req: &UpdateJobRequest)
 }
 
 /// A `due` run for now: "Run now" (also for disabled jobs).
-/// Jobs the hub runs for itself (a watcher's Debug job): not listed, not run by hand.
+/// Jobs the hub runs for itself (a watcher's Debug job, a project's Steps job): not listed, not run by hand.
 pub(crate) fn hidden_job_ids(conn: &Connection) -> rusqlite::Result<std::collections::HashSet<String>> {
-    let mut stmt = conn.prepare("SELECT id FROM jobs WHERE watch_debug_for IS NOT NULL")?;
+    let mut stmt = conn.prepare("SELECT id FROM jobs WHERE watch_debug_for IS NOT NULL OR steps_project_id IS NOT NULL")?;
     let rows = stmt.query_map([], |r| r.get(0))?;
     rows.collect()
 }
@@ -295,7 +295,7 @@ pub(crate) fn run_now_db(conn: &Connection, id: &str) -> Result<JobRun, JobError
         return Err(JobError::NotFound("Job not found"));
     }
     if hidden_job_ids(conn)?.contains(id) {
-        return Err(JobError::Conflict("This job runs only for its watcher's issues"));
+        return Err(JobError::Conflict("The hub runs this job by itself"));
     }
     let run_id = Uuid::new_v4().to_string();
     conn.execute(
